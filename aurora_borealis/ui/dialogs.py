@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -55,21 +55,23 @@ from ..persistence import encode_portrait_file
 from .ui_helpers import ensure_widgets_fit
 
 
-_PORTRAIT_PIXMAP_CACHE: dict[tuple[str, str, int], QPixmap] = {}
+_PORTRAIT_PIXMAP_CACHE: dict[tuple[str, str, int, int], QPixmap] = {}
 
 
 def pixmap_from_portrait(
     portrait_base64: str,
     portrait_path: str = "",
     size: int = 64,
+    rounded_radius: float = 0.0,
 ) -> Optional[QPixmap]:
-    """Build a scaled QPixmap from base64 portrait data or fallback file path (cached)."""
+    """Build a center-cropped square QPixmap from base64 portrait data or fallback file path (cached)."""
     b64_key = (
         hashlib.sha1(portrait_base64.encode("ascii", errors="ignore")).hexdigest()
         if portrait_base64
         else ""
     )
-    cache_key = (b64_key, portrait_path or "", size)
+    radius_key = round(max(0.0, float(rounded_radius)) * 10)
+    cache_key = (b64_key, portrait_path or "", size, radius_key)
     cached = _PORTRAIT_PIXMAP_CACHE.get(cache_key)
     if cached is not None and not cached.isNull():
         return cached
@@ -91,6 +93,23 @@ def pixmap_from_portrait(
         Qt.AspectRatioMode.KeepAspectRatioByExpanding,
         Qt.TransformationMode.SmoothTransformation,
     )
+    if scaled.width() != size or scaled.height() != size:
+        cx = max(0, (scaled.width() - size) // 2)
+        cy = max(0, (scaled.height() - size) // 2)
+        scaled = scaled.copy(cx, cy, size, size)
+
+    if rounded_radius > 0.0:
+        rounded = QPixmap(size, size)
+        rounded.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(rounded)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        path = QPainterPath()
+        path.addRoundedRect(0.0, 0.0, float(size), float(size), float(rounded_radius), float(rounded_radius))
+        painter.setClipPath(path)
+        painter.drawPixmap(0, 0, scaled)
+        painter.end()
+        scaled = rounded
+
     if len(_PORTRAIT_PIXMAP_CACHE) >= 128:
         _PORTRAIT_PIXMAP_CACHE.clear()
     _PORTRAIT_PIXMAP_CACHE[cache_key] = scaled

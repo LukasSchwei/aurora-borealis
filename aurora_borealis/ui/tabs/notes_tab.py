@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from ...paths import get_os_downloads_dir
 from ...persistence import encode_portrait_file
 from ..dialogs import pixmap_from_portrait
+from ..ui_helpers import configure_dropdown_combo
 
 
 class NotesTabMixin:
@@ -53,10 +54,16 @@ class NotesTabMixin:
         self.txt_player = QLineEdit()
         self.cmb_align = QComboBox()
         self.cmb_deity = QComboBox()
+        self.cmb_deity.setEditable(True)
+        self.cmb_deity.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        configure_dropdown_combo(self.cmb_deity, max_visible=14)
+        if self.cmb_deity.lineEdit() is not None:
+            self.cmb_deity.lineEdit().setPlaceholderText("Select deity or type custom…")
         self._populate_element_combo(self.cmb_align, "Alignment", allow_none=True)
         self._populate_element_combo(self.cmb_deity, "Deity", allow_none=True)
         self.cmb_align.currentIndexChanged.connect(self._on_align_deity_changed)
         self.cmb_deity.currentIndexChanged.connect(self._on_align_deity_changed)
+        self.cmb_deity.editTextChanged.connect(self._on_deity_text_changed)
 
         self.txt_gender = QLineEdit()
         self.txt_faith = QLineEdit()
@@ -114,7 +121,30 @@ class NotesTabMixin:
             self.lbl_notes_portrait.setText("No Image")
 
         self._set_combo_by_data(self.cmb_align, self.state.alignment_id)
-        self._set_combo_by_data(self.cmb_deity, self.state.deity_id)
+        le = self.cmb_deity.lineEdit()
+        deity_focused = le is not None and le.hasFocus()
+        target_deity_text = ""
+        if self.state.deity_id:
+            deity_el = self.repo.get(self.state.deity_id)
+            target_deity_text = deity_el.name if deity_el else self.state.deity_id
+        elif self.state.deity_custom:
+            target_deity_text = self.state.deity_custom
+
+        if not (deity_focused and le is not None and le.text().strip() == target_deity_text.strip()):
+            self.cmb_deity.blockSignals(True)
+            if self.state.deity_id:
+                idx = self.cmb_deity.findData(self.state.deity_id)
+                if idx >= 0:
+                    self.cmb_deity.setCurrentIndex(idx)
+                else:
+                    self.cmb_deity.setCurrentIndex(-1)
+                    self.cmb_deity.setEditText(target_deity_text)
+            elif self.state.deity_custom:
+                self.cmb_deity.setCurrentIndex(-1)
+                self.cmb_deity.setEditText(self.state.deity_custom)
+            else:
+                self.cmb_deity.setCurrentIndex(0)
+            self.cmb_deity.blockSignals(False)
         self.txt_name.setText(self.state.name)
         self.txt_player.setText(self.state.player_name)
         self.txt_gender.setText(self.state.gender)
@@ -134,9 +164,47 @@ class NotesTabMixin:
         if self._updating:
             return
         self.state.alignment_id = self.cmb_align.currentData() or ""
-        self.state.deity_id = self.cmb_deity.currentData() or ""
+        idx = self.cmb_deity.currentIndex()
+        if idx >= 0:
+            sel_id = self.cmb_deity.itemData(idx) or ""
+            self.state.deity_id = sel_id
+            self.state.deity_custom = ""
+        else:
+            raw_txt = self.cmb_deity.currentText().strip()
+            self._apply_deity_text(raw_txt)
         self._mark_dirty()
         self._recalculate_and_refresh()
+
+    def _apply_deity_text(self, text: str) -> bool:
+        """Apply deity text (matching a preset or setting deity_custom); return True if deity_id changed."""
+        cleaned = (text or "").strip()
+        prev_id = self.state.deity_id
+        if not cleaned or cleaned in ("— None —", "None"):
+            self.state.deity_id = ""
+            self.state.deity_custom = ""
+            return prev_id != self.state.deity_id
+
+        low = cleaned.lower()
+        for i in range(self.cmb_deity.count()):
+            item_id = self.cmb_deity.itemData(i) or ""
+            if item_id and self.cmb_deity.itemText(i).strip().lower() == low:
+                self.state.deity_id = item_id
+                self.state.deity_custom = ""
+                return prev_id != self.state.deity_id
+
+        self.state.deity_id = ""
+        self.state.deity_custom = cleaned
+        return prev_id != self.state.deity_id
+
+    def _on_deity_text_changed(self, text: str) -> None:
+        if self._updating:
+            return
+        id_changed = self._apply_deity_text(text)
+        self._mark_dirty()
+        if id_changed:
+            self._recalculate_and_refresh()
+        elif hasattr(self, "_sync_overview_identity_labels"):
+            self._sync_overview_identity_labels()
 
     def _on_notes_changed(self) -> None:
         if self._updating:

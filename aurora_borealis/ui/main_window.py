@@ -8,6 +8,7 @@ from typing import Optional
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
@@ -144,6 +145,10 @@ class MainWindow(
         self._last_resize_edge: Qt.Edge = Qt.Edge(0)
         self._select_view_scale_dirty: bool = False
         self._applied_scale: Optional[float] = None
+        self._tab_scroll_positions: dict[int, dict[int, int]] = {}
+        self._save_flash_timer = QTimer(self)
+        self._save_flash_timer.setSingleShot(True)
+        self._save_flash_timer.timeout.connect(self._finish_save_flash)
 
         # Start new character with NOTHING pre-selected
         self.state = CharacterState()
@@ -175,6 +180,8 @@ class MainWindow(
         if hasattr(self, "title_bar"):
             self.title_bar.set_theme_icon(self.config.theme)
         refresh_themed_icons(self, self.config.theme)
+        for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
+            cat_tab.set_theme(self.config.theme)
         if hasattr(self, "select_view") and hasattr(self.select_view, "set_theme"):
             self.select_view.set_theme(self.config.theme)
         self.apply_scale(self.config.ui_scale, persist=False)
@@ -281,6 +288,8 @@ class MainWindow(
         if hasattr(self, "title_bar"):
             self.title_bar.set_theme_icon(normalized)
         refresh_themed_icons(self, normalized)
+        for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
+            cat_tab.set_theme(normalized)
         if hasattr(self, "select_view") and hasattr(self.select_view, "set_theme"):
             self.select_view.set_theme(normalized)
         if persist:
@@ -376,6 +385,12 @@ class MainWindow(
         if hasattr(self, "sidebar_panel"):
             self.sidebar_panel.setMinimumWidth(round(265 * s))
             self.sidebar_panel.setMaximumWidth(round(340 * s))
+        if hasattr(self, "btn_rail_portrait") and hasattr(self, "_sidebar_portrait_size"):
+            psz = self._sidebar_portrait_size(s)
+            self.btn_rail_portrait.setFixedSize(psz, psz)
+            self.lbl_rail_portrait.setFixedSize(psz, psz)
+            if hasattr(self, "_sync_sidebar"):
+                self._sync_sidebar()
         if hasattr(self, "spn_level"):
             self.spn_level.setFixedWidth(max(68, round(68 * s)))
         if hasattr(self, "ab_spinboxes"):
@@ -496,6 +511,7 @@ class MainWindow(
     def _mark_dirty(self) -> None:
         if not self._updating:
             self._dirty = True
+            self._on_character_marked_dirty()
 
     def confirm_leave_character(self) -> bool:
         if self.screen_stack.currentWidget() is not self.builder_view:
@@ -569,9 +585,13 @@ class MainWindow(
         self.btn_homebrew.clicked.connect(self.open_homebrew_editor)
         btn_bundle = QPushButton("Export Bundle")
         btn_bundle.clicked.connect(self.export_bundle_dialog)
-        btn_save = QPushButton("Save")
-        btn_save.setObjectName("PrimaryBtn")
-        btn_save.clicked.connect(self.save_character)
+        self.btn_save = QPushButton("Save")
+        self.btn_save.setObjectName("PrimaryBtn")
+        self.btn_save.clicked.connect(self.save_character)
+        self.lbl_save_status = QLabel("• Unsaved")
+        self.lbl_save_status.setObjectName("SaveStatusPill")
+        self.lbl_save_status.setProperty("status", "unsaved")
+        self.lbl_save_status.setToolTip("Character save status (Ctrl+S to save)")
         btn_pdf = QPushButton("Export Official PDF")
         btn_pdf.clicked.connect(self.export_pdf_dialog)
         btn_gh = QPushButton("Content (GitHub / 5e.tools)")
@@ -582,7 +602,8 @@ class MainWindow(
         tb_layout.addWidget(self.btn_planner)
         tb_layout.addWidget(self.btn_homebrew)
         tb_layout.addWidget(btn_bundle)
-        tb_layout.addWidget(btn_save)
+        tb_layout.addWidget(self.btn_save)
+        tb_layout.addWidget(self.lbl_save_status)
         tb_layout.addWidget(btn_pdf)
         tb_layout.addWidget(btn_gh)
         self.top_bar_scroll = QScrollArea()
@@ -756,12 +777,35 @@ class MainWindow(
         return root
 
     def _switch_builder_tab(self, index: int) -> None:
+        old_idx = self.builder_tabs_stack.currentIndex()
+        old_page = self.builder_tabs_stack.widget(old_idx)
+        if old_page is not None and old_idx != index:
+            self._tab_scroll_positions[old_idx] = {
+                id(sa): sa.verticalScrollBar().value()
+                for sa in old_page.findChildren(QAbstractScrollArea)
+                if sa.verticalScrollBar() is not None
+            }
+
         self.builder_tabs_stack.setCurrentIndex(index)
         for i, btn in enumerate(self.nav_buttons):
             btn.setProperty("active", i == index)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
             fit_button(btn)
+
+        saved_map = self._tab_scroll_positions.get(index)
+        new_page = self.builder_tabs_stack.widget(index)
+        if saved_map and new_page is not None:
+            def _restore_tab_scrolls() -> None:
+                for sa in new_page.findChildren(QAbstractScrollArea):
+                    pos = saved_map.get(id(sa))
+                    if pos is not None:
+                        sb = sa.verticalScrollBar()
+                        if sb is not None:
+                            sb.setValue(min(pos, sb.maximum()))
+
+            _restore_tab_scrolls()
+            QTimer.singleShot(0, _restore_tab_scrolls)
 
     def _populate_element_combo(
         self, combo: QComboBox, element_type: str, allow_none: bool = False
@@ -773,14 +817,6 @@ class MainWindow(
         for el in self.repo.of_type(element_type):
             combo.addItem(el.name, el.id)
         combo.blockSignals(False)
-
-    def _clear_layout(self, layout: QVBoxLayout) -> None:
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.hide()
-                w.deleteLater()
 
     def _show_element_description(self, el: Element, browser: QTextBrowser) -> None:
         resolved = getattr(self.computed, "resolved_descriptions", {}).get(el.id, "")

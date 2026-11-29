@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from ...bundle import BUNDLE_EXTENSION, export_character_bundle, import_character_bundle
@@ -20,11 +21,59 @@ from ...pdf_export import export_character_pdf, validate_character_for_pdf
 from ...persistence import default_character_extension, load_dnd5e, save_dnd5e
 from ..dialogs import DuplicateReportDialog, NewCharacterDialog
 from ..homebrew_editor import HomebrewEditorDialog
+from ..icons import apply_button_icon
 from ..planner_dialog import BuildPlannerDialog
+from ..ui_helpers import fit_button
 from ..widgets.item_icons import _safe_filename
 
 
 class LibraryIOMixin:
+    def _on_character_marked_dirty(self) -> None:
+        if hasattr(self, "_save_flash_timer") and self._save_flash_timer.isActive():
+            self._save_flash_timer.stop()
+        if hasattr(self, "btn_save") and self.btn_save.text() != "Save":
+            self.btn_save.setText("Save")
+            self.btn_save.setIcon(QIcon())
+            fit_button(self.btn_save)
+        self._set_save_status("unsaved", "• Unsaved")
+
+    def _set_save_status(self, status: str, label: Optional[str] = None) -> None:
+        if not hasattr(self, "lbl_save_status"):
+            return
+        if label is not None:
+            self.lbl_save_status.setText(label)
+        self.lbl_save_status.setProperty("status", status)
+        self.lbl_save_status.style().unpolish(self.lbl_save_status)
+        self.lbl_save_status.style().polish(self.lbl_save_status)
+
+    def _show_saved_feedback(self) -> None:
+        if hasattr(self, "_save_flash_timer"):
+            self._save_flash_timer.stop()
+        self._set_save_status("saved_flash", "✓ Saved!")
+        if hasattr(self, "btn_save"):
+            self.btn_save.setText("✓ Saved")
+            apply_button_icon(
+                self.btn_save,
+                "check",
+                theme=self.config.theme,
+                size=14,
+                fixed_color="#111214" if self.config.theme == "dark" else "#ffffff",
+            )
+            fit_button(self.btn_save)
+        if hasattr(self, "_save_flash_timer"):
+            self._save_flash_timer.start(2200)
+
+    def _finish_save_flash(self) -> None:
+        if hasattr(self, "_save_flash_timer"):
+            self._save_flash_timer.stop()
+        if hasattr(self, "btn_save"):
+            self.btn_save.setText("Save")
+            self.btn_save.setIcon(QIcon())
+            fit_button(self.btn_save)
+        if self._dirty:
+            self._set_save_status("unsaved", "• Unsaved")
+        else:
+            self._set_save_status("saved", "✓ Saved")
     def _characters_dir(self) -> Path:
         return Path(self.config.characters_dir)
 
@@ -234,7 +283,12 @@ class LibraryIOMixin:
             portrait_base64=dlg.portrait_base64,
         )
         self._choices_sig = None
+        self._feat_browser_sig = None
+        self._tab_scroll_positions.clear()
+        for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
+            cat_tab.reset_view()
         self._dirty = True
+        self._set_save_status("unsaved", "• Unsaved")
         self._recalculate_and_refresh()
         self._switch_builder_tab(0)
         self.show_builder()
@@ -245,7 +299,12 @@ class LibraryIOMixin:
         self.current_file = None
         self.state = CharacterState()
         self._choices_sig = None
+        self._feat_browser_sig = None
+        self._tab_scroll_positions.clear()
+        for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
+            cat_tab.reset_view()
         self._dirty = True
+        self._set_save_status("unsaved", "• Unsaved")
         self._recalculate_and_refresh()
         self._switch_builder_tab(0)
         self.show_builder()
@@ -342,9 +401,14 @@ class LibraryIOMixin:
             self.state = load_dnd5e(p, self.repo)
             self.current_file = p
             self._choices_sig = None
+            self._feat_browser_sig = None
             self._equip_catalog_sig = None
             self._spell_catalog_sig = None
+            self._tab_scroll_positions.clear()
+            for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
+                cat_tab.reset_view()
             self._dirty = False
+            self._set_save_status("saved", "✓ Saved")
             self._recalculate_and_refresh()
             self._switch_builder_tab(0)
             self.show_builder()
@@ -382,6 +446,7 @@ class LibraryIOMixin:
             self.current_file = target_file
             self._dirty = False
             self.refresh_library()
+            self._show_saved_feedback()
             self.statusBar().showMessage(f"Saved {self.current_file}")
             return True
         except Exception as exc:

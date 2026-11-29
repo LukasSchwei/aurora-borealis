@@ -342,6 +342,8 @@ class SpellsTabMixin:
                 continue
             shown_ids.append(sid)
 
+        sp_sb = self.tbl_spells.verticalScrollBar()
+        prev_sp_scroll = sp_sb.value() if sp_sb is not None else 0
         self.tbl_spells.setUpdatesEnabled(False)
         self.tbl_spells.setRowCount(len(shown_ids))
 
@@ -467,6 +469,8 @@ class SpellsTabMixin:
         for r in range(self.tbl_spells.rowCount()):
             self.tbl_spells.setRowHeight(r, sp_row_h)
         self.tbl_spells.setUpdatesEnabled(True)
+        if sp_sb is not None:
+            sp_sb.setValue(min(prev_sp_scroll, sp_sb.maximum()))
 
     def _on_spell_header_clicked(self, col: int) -> None:
         if col == self._spell_sort_col:

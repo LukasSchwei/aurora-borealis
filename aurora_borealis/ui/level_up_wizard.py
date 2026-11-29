@@ -37,10 +37,12 @@ from PySide6.QtWidgets import (
 )
 
 from ..engine import (
+    ASI_CHILD_SUFFIXES,
     RulesEngine,
     check_multiclass_prerequisites,
     effective_selection_slot_count,
     is_asi_select_rule,
+    is_selection_optional,
     is_spell_eligible_for_caster,
     is_synthetic_asi_id,
     parse_hit_die,
@@ -648,7 +650,11 @@ class LevelUpWizardDialog(QDialog):
             is_spell = active_sel.rule.type == "Spell"
             if spell_only and not is_spell:
                 continue
-            if not spell_only and (is_spell or is_asi_select_rule(active_sel.rule)):
+            if not spell_only and (
+                is_spell
+                or is_asi_select_rule(active_sel.rule)
+                or active_sel.key.endswith(ASI_CHILD_SUFFIXES)
+            ):
                 continue
             eff_num = effective_selection_slot_count(active_sel, self._draft_state, self._draft_comp)
             if eff_num == 0:
@@ -671,7 +677,7 @@ class LevelUpWizardDialog(QDialog):
                 slot_vals.append("")
 
         card = QFrame()
-        card.setObjectName("ChoiceCard" if (filled >= eff_num or active_sel.rule.optional) else "ChoiceCardPending")
+        card.setObjectName("ChoiceCard" if (filled >= eff_num or is_selection_optional(active_sel.rule)) else "ChoiceCardPending")
         vl = QVBoxLayout(card)
         vl.setContentsMargins(10, 8, 10, 8)
         vl.setSpacing(6)

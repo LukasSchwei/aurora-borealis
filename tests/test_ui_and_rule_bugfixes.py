@@ -545,7 +545,12 @@ class UiAndRuleBugfixTests(unittest.TestCase):
 
     def test_07_level4_asi_options_populated_and_applied(self) -> None:
         from PySide6.QtWidgets import QApplication, QComboBox
-        from aurora_borealis.engine import is_synthetic_asi_id
+        from aurora_borealis.engine import (
+            ASI_MODE_FEAT_ID,
+            ASI_MODE_PLUS1_PLUS1_ID,
+            ASI_MODE_PLUS2_ID,
+            is_synthetic_asi_id,
+        )
         from aurora_borealis.ui.main_window import MainWindow
 
         app = QApplication.instance() or QApplication([])
@@ -609,7 +614,7 @@ class UiAndRuleBugfixTests(unittest.TestCase):
         )
         engine = RulesEngine(repo)
 
-        # (a) Level 6 Fighter gets Lv4 + Lv6 ASI options populated (21 synthetic ASI + 1 Feat = 22)
+        # (a) Level 6 Fighter gets Lv4 + Lv6 ASI mode options (+2, +1/+1, Feat)
         st_f = CharacterState(
             name="Bram",
             ruleset="5e",
@@ -621,11 +626,11 @@ class UiAndRuleBugfixTests(unittest.TestCase):
         asi_sels = [s for s in comp_f0.active_selections if "Ability Score Improvement" in s.rule.name]
         self.assertEqual(len(asi_sels), 2)
         for s in asi_sels:
-            self.assertEqual(len(s.options), 22)
-            self.assertTrue(any(is_synthetic_asi_id(oid) for oid, _ in s.options))
-            self.assertTrue(any(oid == "ID_FEAT_ALERT" for oid, _ in s.options))
+            opt_ids = [oid for oid, _ in s.options]
+            self.assertEqual(opt_ids, [ASI_MODE_PLUS2_ID, ASI_MODE_PLUS1_PLUS1_ID, ASI_MODE_FEAT_ID])
+            self.assertTrue(all(is_synthetic_asi_id(oid) for oid in opt_ids))
 
-        # Selecting +2 STR at Lv4 AND +1 STR / +1 DEX at Lv6 adds +3 STR, +1 DEX
+        # Selecting legacy direct +2 STR at Lv4 AND +1 STR / +1 DEX at Lv6 still works for backwards compatibility
         st_f.selections[asi_sels[0].key] = ["ID_AURORA_ASI_PLUS2_STRENGTH"]
         st_f.selections[asi_sels[1].key] = ["ID_AURORA_ASI_PLUS1_STRENGTH_DEXTERITY"]
         comp_f1 = engine.evaluate(st_f)
@@ -655,7 +660,7 @@ class UiAndRuleBugfixTests(unittest.TestCase):
         comp_c1 = engine.evaluate(st_c)
         self.assertEqual(comp_c1.ability_totals["wisdom"], 17)
 
-        # (c) 5e.tools-style Barbarian with NO XML ASI select still emits Lv4 ASI and skips it if level_up_asi is set
+        # (c) 5e.tools-style Barbarian with NO XML ASI select still emits Lv4 ASI (mode picker) and skips it if level_up_asi is set
         st_b = CharacterState(
             name="Grog",
             classes=[ClassLevel("ID_CLS_BARB_5T", 4)],
@@ -665,7 +670,10 @@ class UiAndRuleBugfixTests(unittest.TestCase):
         comp_b0 = engine.evaluate(st_b)
         b_asi = [s for s in comp_b0.active_selections if "Ability Score Improvement" in s.rule.name]
         self.assertEqual(len(b_asi), 1)
-        st_b.selections[b_asi[0].key] = ["ID_FEAT_ALERT"]
+        st_b.selections[b_asi[0].key] = [ASI_MODE_FEAT_ID]
+        comp_b_feat_prompt = engine.evaluate(st_b)
+        feat_child = next(s for s in comp_b_feat_prompt.active_selections if s.key.endswith("::asi_feat"))
+        st_b.selections[feat_child.key] = ["ID_FEAT_ALERT"]
         comp_b1 = engine.evaluate(st_b)
         self.assertTrue(any(e.id == "ID_FEAT_ALERT" for e in comp_b1.granted_elements))
 
@@ -673,7 +681,8 @@ class UiAndRuleBugfixTests(unittest.TestCase):
         comp_b2 = engine.evaluate(st_b)
         self.assertEqual([s for s in comp_b2.active_selections if "Ability Score Improvement" in s.rule.name], [])
 
-        # (d) MainWindow Choices tab shows all ASI options (not just --Choose--) & allows picking duplicate +2 STR across levels
+        # (d) MainWindow Choices tab shows 3 ASI mode choices (+2, +1/+1, Feat), spawns child dropdowns,
+        # and allows picking duplicate +2 STR across levels!
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
             win = MainWindow(
@@ -693,20 +702,29 @@ class UiAndRuleBugfixTests(unittest.TestCase):
 
             combos = win.selections_container.findChildren(QComboBox)
             self.assertEqual(len(combos), 2)
-            self.assertEqual(combos[0].count(), 23)  # 1 "-- Choose --" + 21 ASI + 1 Feat
-            self.assertEqual(combos[1].count(), 23)
+            self.assertEqual(combos[0].count(), 4)  # "-- Choose --" + (+2, +1/+1, Feat)
+            self.assertEqual(combos[1].count(), 4)
 
-            idx_str2 = combos[0].findData("ID_AURORA_ASI_PLUS2_STRENGTH")
+            # Choose +2 mode at Lv4 -> spawns 1 ability (+2) combo
+            combos[0].setCurrentIndex(combos[0].findData(ASI_MODE_PLUS2_ID))
+            app.processEvents()
+            combos_lv4 = win.selections_container.findChildren(QComboBox)
+            self.assertEqual(len(combos_lv4), 3)
+            idx_str2 = combos_lv4[1].findData("ID_AURORA_ASI_PLUS2_STRENGTH")
             self.assertGreater(idx_str2, 0)
-            combos[0].setCurrentIndex(idx_str2)
+            combos_lv4[1].setCurrentIndex(idx_str2)
             app.processEvents()
             self.assertEqual(win.computed.ability_totals["strength"], 17)
 
-            # Second ASI combo STILL offers ID_AURORA_ASI_PLUS2_STRENGTH (not hidden by taken_ids!)
+            # Choose +2 mode at Lv6 -> spawns second +2 combo that STILL offers Strength (+2)
+            combos_lv4 = win.selections_container.findChildren(QComboBox)
+            combos_lv4[2].setCurrentIndex(combos_lv4[2].findData(ASI_MODE_PLUS2_ID))
+            app.processEvents()
             combos_after = win.selections_container.findChildren(QComboBox)
-            idx_str2_lv6 = combos_after[1].findData("ID_AURORA_ASI_PLUS2_STRENGTH")
+            self.assertEqual(len(combos_after), 4)
+            idx_str2_lv6 = combos_after[3].findData("ID_AURORA_ASI_PLUS2_STRENGTH")
             self.assertGreater(idx_str2_lv6, 0)
-            combos_after[1].setCurrentIndex(idx_str2_lv6)
+            combos_after[3].setCurrentIndex(idx_str2_lv6)
             app.processEvents()
             self.assertEqual(win.computed.ability_totals["strength"], 19)
 

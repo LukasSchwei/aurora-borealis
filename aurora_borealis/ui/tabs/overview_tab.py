@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import random
 
 from PySide6.QtCore import Qt
@@ -10,7 +11,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
     QComboBox,
-    QFormLayout,
+    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -35,13 +36,19 @@ from ...engine import (
     sync_xp_to_level,
     xp_for_level,
 )
-from ...models import ABILITIES, ABILITY_ABBR, ClassLevel
+from ...models import ABILITIES, ABILITY_ABBR, ClassLevel, deity_display_name
+from ...pdf_export import (
+    _compute_weapon_attack_and_damage,
+    _ordered_weapons,
+    categorize_proficiencies,
+)
 from ...rules_55e import DIVINE_ORDER_55E, PRIMAL_ORDER_55E, get_55e_background_abilities
-from ..dialogs import RuleOverridesDialog
+from ..dialogs import RuleOverridesDialog, pixmap_from_portrait
 from ..icons import apply_button_icon
 from ..level_up_wizard import LevelUpWizardDialog
 from ..ui_helpers import fit_button
 from ..widgets.item_icons import _fmt_mod
+from .sidebar import _ClickablePortraitLabel
 
 
 class OverviewTabMixin:
@@ -57,15 +64,48 @@ class OverviewTabMixin:
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(12)
 
-        top_box = QGroupBox("Character Summary && Ruleset")
-        form = QFormLayout(top_box)
-        self.txt_overview_name = QLineEdit()
-        self.txt_overview_name.textChanged.connect(self._on_overview_name_changed)
+        # 1. Hero Identity & Controls Card
+        hero_card = QFrame()
+        hero_card.setObjectName("OverviewHeroCard")
+        hero_row = QHBoxLayout(hero_card)
+        hero_row.setContentsMargins(14, 14, 14, 14)
+        hero_row.setSpacing(14)
 
+        self.btn_overview_portrait = QPushButton("Add\nPhoto")
+        self.btn_overview_portrait.setObjectName("RailPortraitBtn")
+        self.btn_overview_portrait.setFixedSize(88, 88)
+        self.btn_overview_portrait.clicked.connect(self._pick_character_portrait)
+
+        self.lbl_overview_portrait = _ClickablePortraitLabel(self._pick_character_portrait)
+        self.lbl_overview_portrait.setObjectName("PortraitFrame")
+        self.lbl_overview_portrait.setFixedSize(88, 88)
+        self.lbl_overview_portrait.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_overview_portrait.hide()
+
+        hero_row.addWidget(self.btn_overview_portrait, 0, Qt.AlignmentFlag.AlignTop)
+        hero_row.addWidget(self.lbl_overview_portrait, 0, Qt.AlignmentFlag.AlignTop)
+
+        hero_col = QVBoxLayout()
+        hero_col.setSpacing(8)
+
+        name_rs_row = QHBoxLayout()
+        name_rs_row.setSpacing(10)
+        self.txt_overview_name = QLineEdit()
+        self.txt_overview_name.setPlaceholderText("Character Name")
+        self.txt_overview_name.textChanged.connect(self._on_overview_name_changed)
         self.cmb_ruleset = QComboBox()
         self.cmb_ruleset.addItem("D&D 5e (2014)", "5e")
         self.cmb_ruleset.addItem("D&D 5.5e (2024 Revised)", "5.5e")
         self.cmb_ruleset.currentIndexChanged.connect(self._on_ruleset_changed)
+        name_rs_row.addWidget(self.txt_overview_name, 1)
+        name_rs_row.addWidget(QLabel("Ruleset:"))
+        name_rs_row.addWidget(self.cmb_ruleset)
+        hero_col.addLayout(name_rs_row)
+
+        self.lbl_overview_identity = QLabel("Level 1 Adventurer")
+        self.lbl_overview_identity.setObjectName("AccentText")
+        self.lbl_overview_identity.setWordWrap(True)
+        hero_col.addWidget(self.lbl_overview_identity)
 
         lvl_row = QHBoxLayout()
         btn_lm = QPushButton("-")
@@ -80,7 +120,7 @@ class OverviewTabMixin:
         lvl_row.addWidget(btn_lm)
         lvl_row.addWidget(self.lbl_overview_level)
         lvl_row.addWidget(btn_lp)
-        lvl_row.addSpacing(12)
+        lvl_row.addSpacing(10)
         self.btn_overview_level_up = QPushButton("Level Up Wizard")
         apply_button_icon(self.btn_overview_level_up, "arrow-up-circle", size=15)
         self.btn_overview_level_up.clicked.connect(self.open_level_up_wizard)
@@ -94,13 +134,207 @@ class OverviewTabMixin:
         self.spn_xp.valueChanged.connect(self._on_xp_changed)
         lvl_row.addWidget(self.spn_xp)
         lvl_row.addStretch()
+        hero_col.addLayout(lvl_row)
 
-        form.addRow("Character Name:", self.txt_overview_name)
-        form.addRow("Ruleset:", self.cmb_ruleset)
-        form.addRow("Level / XP:", lvl_row)
-        layout.addWidget(top_box)
+        hero_row.addLayout(hero_col, 1)
+        layout.addWidget(hero_card)
 
-        # Hit Points Mode (Average vs Rolled / Manual)
+        # 2. Combat & Vitals Strip
+        vitals_row = QHBoxLayout()
+        vitals_row.setSpacing(10)
+        self.ov_vital_vals: dict[str, QLabel] = {}
+        self.ov_vital_subs: dict[str, QLabel] = {}
+        for key, title in (
+            ("ac", "Armor Class"),
+            ("hp", "Max HP"),
+            ("init", "Initiative"),
+            ("speed", "Speed"),
+            ("prof", "Proficiency"),
+            ("pp", "Passive Perc."),
+        ):
+            pill = QFrame()
+            pill.setObjectName("StatPillBox")
+            pl = QVBoxLayout(pill)
+            pl.setContentsMargins(10, 8, 10, 8)
+            pl.setSpacing(2)
+            lbl_t = QLabel(title)
+            lbl_t.setObjectName("StatLabel")
+            lbl_t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_v = QLabel("0")
+            lbl_v.setObjectName("StatValue")
+            lbl_v.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_s = QLabel("")
+            lbl_s.setObjectName("OverviewSubStat")
+            lbl_s.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_s.setWordWrap(True)
+            pl.addWidget(lbl_t)
+            pl.addWidget(lbl_v)
+            pl.addWidget(lbl_s)
+            vitals_row.addWidget(pill, 1)
+            self.ov_vital_vals[key] = lbl_v
+            self.ov_vital_subs[key] = lbl_s
+        layout.addLayout(vitals_row)
+
+        # 3. Abilities & Saving Throws Strip
+        ab_strip = QGridLayout()
+        ab_strip.setSpacing(10)
+        self.ov_ab_mods: dict[str, QLabel] = {}
+        self.ov_ab_scores: dict[str, QLabel] = {}
+        self.ov_ab_saves: dict[str, QLabel] = {}
+        for idx, ab in enumerate(ABILITIES):
+            box = QFrame()
+            box.setObjectName("StatPillBox")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(8, 8, 8, 8)
+            bl.setSpacing(2)
+            lbl_n = QLabel(ABILITY_ABBR[ab])
+            lbl_n.setObjectName("StatLabel")
+            lbl_n.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_m = QLabel("+0")
+            lbl_m.setObjectName("OverviewBigMod")
+            lbl_m.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_sc = QLabel("Score 10")
+            lbl_sc.setObjectName("OverviewSubStat")
+            lbl_sc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_sv = QLabel("Save +0 ○")
+            lbl_sv.setObjectName("OverviewSubStat")
+            lbl_sv.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            bl.addWidget(lbl_n)
+            bl.addWidget(lbl_m)
+            bl.addWidget(lbl_sc)
+            bl.addWidget(lbl_sv)
+            ab_strip.addWidget(box, 0, idx)
+            self.ov_ab_mods[ab] = lbl_m
+            self.ov_ab_scores[ab] = lbl_sc
+            self.ov_ab_saves[ab] = lbl_sv
+        layout.addLayout(ab_strip)
+
+        # 4. Two-Column Full Character Summary Grid
+        summary_grid = QGridLayout()
+        summary_grid.setSpacing(12)
+        summary_grid.setColumnStretch(0, 1)
+        summary_grid.setColumnStretch(1, 1)
+
+        # Left column: Combat & Spellcasting, Skills & Defenses, Proficiencies & Languages
+        combat_box = QGroupBox("Combat, Attacks && Spellcasting")
+        combat_l = QVBoxLayout(combat_box)
+        combat_l.setSpacing(6)
+        self.lbl_ov_weapons = QLabel("")
+        self.lbl_ov_weapons.setWordWrap(True)
+        self.lbl_ov_weapons.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_ov_spellcasting = QLabel("")
+        self.lbl_ov_spellcasting.setWordWrap(True)
+        self.lbl_ov_spellcasting.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_ov_actions = QLabel("")
+        self.lbl_ov_actions.setWordWrap(True)
+        self.lbl_ov_actions.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        combat_btns = QHBoxLayout()
+        btn_ov_eq = QPushButton("Equipment")
+        btn_ov_eq.setObjectName("CompactCardBtn")
+        btn_ov_eq.clicked.connect(lambda: self._switch_builder_tab(7))
+        btn_ov_sp = QPushButton("Spells")
+        btn_ov_sp.setObjectName("CompactCardBtn")
+        btn_ov_sp.clicked.connect(lambda: self._switch_builder_tab(8))
+        combat_btns.addWidget(btn_ov_eq)
+        combat_btns.addWidget(btn_ov_sp)
+        combat_btns.addStretch()
+        combat_l.addWidget(self.lbl_ov_weapons)
+        combat_l.addWidget(self.lbl_ov_spellcasting)
+        combat_l.addWidget(self.lbl_ov_actions)
+        combat_l.addStretch()
+        combat_l.addLayout(combat_btns)
+
+        skills_box = QGroupBox("Skills, Senses && Defenses")
+        skills_l = QVBoxLayout(skills_box)
+        skills_l.setSpacing(6)
+        self.lbl_ov_skills = QLabel("")
+        self.lbl_ov_skills.setWordWrap(True)
+        self.lbl_ov_skills.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_ov_senses_defenses = QLabel("")
+        self.lbl_ov_senses_defenses.setWordWrap(True)
+        self.lbl_ov_senses_defenses.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        skills_btns = QHBoxLayout()
+        btn_ov_sk = QPushButton("Skills && Traits")
+        btn_ov_sk.setObjectName("CompactCardBtn")
+        btn_ov_sk.clicked.connect(lambda: self._switch_builder_tab(6))
+        skills_btns.addWidget(btn_ov_sk)
+        skills_btns.addStretch()
+        skills_l.addWidget(self.lbl_ov_skills)
+        skills_l.addWidget(self.lbl_ov_senses_defenses)
+        skills_l.addStretch()
+        skills_l.addLayout(skills_btns)
+
+        profs_box = QGroupBox("Proficiencies && Languages")
+        profs_l = QVBoxLayout(profs_box)
+        profs_l.setSpacing(6)
+        self.lbl_ov_profs_langs = QLabel("")
+        self.lbl_ov_profs_langs.setWordWrap(True)
+        self.lbl_ov_profs_langs.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        profs_l.addWidget(self.lbl_ov_profs_langs)
+        profs_l.addStretch()
+
+        # Right column: Features & Feats, Equipment & Currency, Character Details & Notes
+        feats_box = QGroupBox("Features, Traits && Feats")
+        feats_l = QVBoxLayout(feats_box)
+        feats_l.setSpacing(6)
+        self.lbl_ov_features = QLabel("")
+        self.lbl_ov_features.setWordWrap(True)
+        self.lbl_ov_features.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        feats_btns = QHBoxLayout()
+        btn_ov_ft = QPushButton("Inspect Features")
+        btn_ov_ft.setObjectName("CompactCardBtn")
+        btn_ov_ft.clicked.connect(lambda: self._switch_builder_tab(6))
+        feats_btns.addWidget(btn_ov_ft)
+        feats_btns.addStretch()
+        feats_l.addWidget(self.lbl_ov_features)
+        feats_l.addStretch()
+        feats_l.addLayout(feats_btns)
+
+        equip_box = QGroupBox("Equipment, Magic Items && Currency")
+        equip_l = QVBoxLayout(equip_box)
+        equip_l.setSpacing(6)
+        self.lbl_ov_currency = QLabel("")
+        self.lbl_ov_currency.setObjectName("AccentText")
+        self.lbl_ov_currency.setWordWrap(True)
+        self.lbl_ov_equipment = QLabel("")
+        self.lbl_ov_equipment.setWordWrap(True)
+        self.lbl_ov_equipment.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        equip_btns = QHBoxLayout()
+        btn_ov_gear = QPushButton("Manage Gear")
+        btn_ov_gear.setObjectName("CompactCardBtn")
+        btn_ov_gear.clicked.connect(lambda: self._switch_builder_tab(7))
+        equip_btns.addWidget(btn_ov_gear)
+        equip_btns.addStretch()
+        equip_l.addWidget(self.lbl_ov_currency)
+        equip_l.addWidget(self.lbl_ov_equipment)
+        equip_l.addStretch()
+        equip_l.addLayout(equip_btns)
+
+        details_box = QGroupBox("Character Details && Notes")
+        details_l = QVBoxLayout(details_box)
+        details_l.setSpacing(6)
+        self.lbl_ov_details = QLabel("")
+        self.lbl_ov_details.setWordWrap(True)
+        self.lbl_ov_details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        details_btns = QHBoxLayout()
+        btn_ov_det = QPushButton("Edit Details && Notes")
+        btn_ov_det.setObjectName("CompactCardBtn")
+        btn_ov_det.clicked.connect(lambda: self._switch_builder_tab(9))
+        details_btns.addWidget(btn_ov_det)
+        details_btns.addStretch()
+        details_l.addWidget(self.lbl_ov_details)
+        details_l.addStretch()
+        details_l.addLayout(details_btns)
+
+        summary_grid.addWidget(combat_box, 0, 0)
+        summary_grid.addWidget(feats_box, 0, 1)
+        summary_grid.addWidget(skills_box, 1, 0)
+        summary_grid.addWidget(equip_box, 1, 1)
+        summary_grid.addWidget(profs_box, 2, 0)
+        summary_grid.addWidget(details_box, 2, 1)
+        layout.addLayout(summary_grid)
+
+        # 5. Hit Points Mode (Average vs Rolled / Manual)
         self.hp_group = QGroupBox("Hit Points Calculation")
         hp_v = QVBoxLayout(self.hp_group)
         hp_v.setSpacing(8)
@@ -147,7 +381,7 @@ class OverviewTabMixin:
         hp_v.addWidget(self.tbl_hp_rolls)
         layout.addWidget(self.hp_group)
 
-        # 5.5e Rules & Combat Status
+        # 6. 5.5e Rules & Combat Status
         self.rules_55e_group = QGroupBox("5.5e (2024) Mechanics && Orders")
         r55_v = QVBoxLayout(self.rules_55e_group)
         r55_row = QHBoxLayout()
@@ -192,9 +426,10 @@ class OverviewTabMixin:
         r55_v.addWidget(self.lbl_55e_notes)
         layout.addWidget(self.rules_55e_group)
 
-        # Clickable Quick-Jump Step Cards
-        cards_grid = QGridLayout()
-        cards_grid.setSpacing(12)
+        # 7. Clickable Quick-Jump Build Progress Cards
+        progress_box = QGroupBox("Build Progress && Quick Jump")
+        cards_grid = QGridLayout(progress_box)
+        cards_grid.setSpacing(10)
 
         self.btn_card_race = self._make_overview_card("1. Race / Species", "Not selected — click to choose", 1)
         self.btn_card_class = self._make_overview_card("2. Class", "Not selected — click to choose", 2)
@@ -209,7 +444,8 @@ class OverviewTabMixin:
         cards_grid.addWidget(self.btn_card_choices, 1, 1)
         cards_grid.addWidget(self.btn_card_abilities, 2, 0)
         cards_grid.addWidget(self.btn_card_spells, 2, 1)
-        layout.addLayout(cards_grid)
+        layout.addWidget(progress_box)
+
         layout.addStretch()
         scroll.setWidget(tab)
         return scroll
@@ -217,10 +453,291 @@ class OverviewTabMixin:
     def _make_overview_card(self, title: str, subtitle: str, target_tab: int) -> QPushButton:
         btn = QPushButton(f"{title}\n\n{subtitle}")
         btn.setObjectName("OverviewCard")
-        btn.setMinimumHeight(110)
+        btn.setMinimumHeight(80)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.clicked.connect(lambda: self._switch_builder_tab(target_tab))
         return btn
+
+    def _sync_overview_identity_labels(self) -> None:
+        if not hasattr(self, "lbl_overview_identity"):
+            return
+        race_el = self.repo.get(self.state.race_id)
+        bg_el = self.repo.get(self.state.background_id)
+        align_el = self.repo.get(self.state.alignment_id)
+        deity_name = deity_display_name(self.state, self.repo)
+        cls_summary = class_display_summary(self.state, self.repo)
+        archetypes = [e.name for e in self.computed.granted_elements if e.type == "Archetype"]
+        parts = [f"Level {self.state.level}"]
+        if race_el:
+            parts.append(race_el.name)
+        if cls_summary:
+            cls_part = cls_summary
+            if archetypes:
+                cls_part += f" ({', '.join(archetypes)})"
+            parts.append(cls_part)
+        if bg_el:
+            parts.append(bg_el.name)
+        if align_el:
+            parts.append(align_el.name)
+        if deity_name:
+            parts.append(f"Deity: {deity_name}")
+        self.lbl_overview_identity.setText("  •  ".join(parts))
+
+        if hasattr(self, "lbl_ov_details"):
+            det_lines: list[str] = []
+            top_meta: list[str] = []
+            if self.state.player_name:
+                top_meta.append(f"<b>Player:</b> {html.escape(self.state.player_name)}")
+            if align_el:
+                top_meta.append(f"<b>Alignment:</b> {html.escape(align_el.name)}")
+            if deity_name:
+                top_meta.append(f"<b>Deity:</b> {html.escape(deity_name)}")
+            if self.state.faith:
+                top_meta.append(f"<b>Faith:</b> {html.escape(self.state.faith)}")
+            if top_meta:
+                det_lines.append(" &nbsp;|&nbsp; ".join(top_meta))
+
+            app_parts = [
+                f"<b>{lbl}:</b> {html.escape(val)}"
+                for lbl, val in (
+                    ("Gender", self.state.gender),
+                    ("Age", self.state.age),
+                    ("Height", self.state.height),
+                    ("Weight", self.state.weight),
+                    ("Eyes", self.state.eyes),
+                    ("Skin", self.state.skin),
+                    ("Hair", self.state.hair),
+                )
+                if val
+            ]
+            if app_parts:
+                det_lines.append(" &nbsp;•&nbsp; ".join(app_parts))
+
+            story_src = (self.state.backstory or self.state.notes or "").strip()
+            if story_src:
+                excerpt = story_src if len(story_src) <= 220 else story_src[:217].rsplit(" ", 1)[0] + "…"
+                lbl_note = "Backstory" if self.state.backstory.strip() else "Notes"
+                det_lines.append(f"<b>{lbl_note}:</b> {html.escape(excerpt)}")
+            if not det_lines:
+                det_lines.append("<span style='color:#9aa0a6;'>No character details or notes entered yet.</span>")
+            self.lbl_ov_details.setText("<br/>".join(det_lines))
+
+    def _sync_overview_sections(self) -> None:
+        c = self.computed
+
+        # Overview portrait thumbnail
+        if hasattr(self, "btn_overview_portrait"):
+            pix = pixmap_from_portrait(
+                self.state.portrait_base64,
+                self.state.portrait_path,
+                size=88,
+                rounded_radius=10.0,
+            )
+            if pix:
+                self.lbl_overview_portrait.setPixmap(pix)
+                self.lbl_overview_portrait.show()
+                self.btn_overview_portrait.hide()
+            else:
+                self.lbl_overview_portrait.hide()
+                self.btn_overview_portrait.show()
+
+        self._sync_overview_identity_labels()
+
+        # Vitals strip
+        if hasattr(self, "ov_vital_vals"):
+            eq_armor = [it.name for it in self.state.inventory if it.equipped and it.category == "Armor"]
+            self.ov_vital_vals["ac"].setText(str(c.armor_class))
+            self.ov_vital_subs["ac"].setText(", ".join(eq_armor[:2]) if eq_armor else "Base / Unarmored")
+
+            self.ov_vital_vals["hp"].setText(str(c.max_hp))
+            self.ov_vital_subs["hp"].setText(c.hit_dice_summary or c.hit_die or "—")
+
+            self.ov_vital_vals["init"].setText(_fmt_mod(c.initiative))
+            self.ov_vital_subs["init"].setText(f"DEX {_fmt_mod(c.ability_modifiers['dexterity'])}")
+
+            self.ov_vital_vals["speed"].setText(f"{c.speed} ft")
+            extra_spd = [f"{k.title()} {v}" for k, v in c.speeds.items() if k.lower() != "walk"]
+            self.ov_vital_subs["speed"].setText(", ".join(extra_spd[:2]) if extra_spd else "Walking")
+
+            self.ov_vital_vals["prof"].setText(f"+{c.proficiency_bonus}")
+            self.ov_vital_subs["prof"].setText(f"Level {self.state.level}")
+
+            self.ov_vital_vals["pp"].setText(str(c.passive_perception))
+            self.ov_vital_subs["pp"].setText(f"Inv {c.passive_investigation} • Ins {c.passive_insight}")
+
+        # Abilities & Saves strip
+        if hasattr(self, "ov_ab_mods"):
+            for ab in ABILITIES:
+                mod = c.ability_modifiers[ab]
+                tot = c.ability_totals[ab]
+                sv = c.saving_throws[ab]
+                mark = "●" if sv.proficient else "○"
+                self.ov_ab_mods[ab].setText(_fmt_mod(mod))
+                self.ov_ab_scores[ab].setText(f"Score {tot}")
+                self.ov_ab_saves[ab].setText(f"Save {_fmt_mod(sv.bonus)} {mark}")
+
+        # Weapons, Spellcasting & Actions
+        if hasattr(self, "lbl_ov_weapons"):
+            weapons = _ordered_weapons(self.state)
+            if weapons:
+                wpn_rows: list[str] = []
+                for wpn in weapons[:5]:
+                    el = self.repo.get(wpn.element_id)
+                    atk_b, dmg_s, short_t = _compute_weapon_attack_and_damage(wpn, el, c, self.repo)
+                    eq_tag = " [Eq]" if wpn.equipped else ""
+                    dmg_part = f", {dmg_s} {short_t}".strip() if dmg_s else ""
+                    wpn_rows.append(
+                        f"• <b>{html.escape(wpn.name)}</b>{eq_tag}: {_fmt_mod(atk_b)} to hit{html.escape(dmg_part)}"
+                    )
+                if len(weapons) > 5:
+                    wpn_rows.append(f"<span style='color:#9aa0a6;'>+ {len(weapons) - 5} more weapon(s)</span>")
+                self.lbl_ov_weapons.setText("<b>Weapons:</b><br/>" + "<br/>".join(wpn_rows))
+            else:
+                self.lbl_ov_weapons.setText("<b>Weapons:</b> <span style='color:#9aa0a6;'>None in inventory</span>")
+
+            if c.spellcasting:
+                sc = c.spellcasting
+                slots_txt = ", ".join(f"L{k}:{v}" for k, v in sorted(sc.slots.items())) or "Cantrips only"
+                if sc.pact_slots and sc.slots != sc.pact_slots:
+                    slots_txt += " | Pact " + ", ".join(f"L{k}:{v}" for k, v in sorted(sc.pact_slots.items()))
+                total_spells = len(dict.fromkeys([*sc.granted_spell_ids, *self.state.known_spells]))
+                prep_count = len(dict.fromkeys([*sc.always_prepared_spell_ids, *self.state.prepared_spells]))
+                if len(sc.casters) > 1:
+                    sc_hdr = " / ".join(
+                        f"{ca.source_class_name} (DC {ca.save_dc}, {_fmt_mod(ca.attack_bonus)})"
+                        for ca in sc.casters
+                    )
+                else:
+                    sc_hdr = f"{sc.ability} • Save DC {sc.save_dc} • Attack {_fmt_mod(sc.attack_bonus)}"
+                self.lbl_ov_spellcasting.setText(
+                    f"<b>Spellcasting:</b> {html.escape(sc_hdr)}<br/>"
+                    f"<b>Slots:</b> {html.escape(slots_txt)} &nbsp;•&nbsp; "
+                    f"<b>Spells:</b> {total_spells} known, {prep_count} prepared"
+                )
+            else:
+                self.lbl_ov_spellcasting.setText(
+                    "<b>Spellcasting:</b> <span style='color:#9aa0a6;'>None active</span>"
+                )
+
+            if c.sheet_actions:
+                act_txt = ", ".join(
+                    html.escape(sa.name + (f" ({sa.usage})" if sa.usage else ""))
+                    for sa in c.sheet_actions[:5]
+                )
+                if len(c.sheet_actions) > 5:
+                    act_txt += f" (+{len(c.sheet_actions) - 5} more)"
+                self.lbl_ov_actions.setText(f"<b>Actions &amp; Uses:</b> {act_txt}")
+                self.lbl_ov_actions.show()
+            else:
+                self.lbl_ov_actions.hide()
+
+        # Skills, Senses & Defenses
+        if hasattr(self, "lbl_ov_skills"):
+            prof_skills = [
+                (name, sk)
+                for name, sk in c.skills.items()
+                if sk.proficient or sk.expertise
+            ]
+            if prof_skills:
+                sk_chips = [
+                    f"{'◆' if sk.expertise else '●'} <b>{html.escape(name)}</b> {_fmt_mod(sk.bonus)}"
+                    for name, sk in prof_skills
+                ]
+                self.lbl_ov_skills.setText("<b>Proficient Skills:</b><br/>" + " &nbsp;•&nbsp; ".join(sk_chips))
+            else:
+                self.lbl_ov_skills.setText(
+                    "<b>Proficient Skills:</b> <span style='color:#9aa0a6;'>None selected yet</span>"
+                )
+
+            sd_parts: list[str] = []
+            if c.senses:
+                sd_parts.append(
+                    "<b>Senses:</b> "
+                    + ", ".join(f"{html.escape(k.title())} {v} ft." for k, v in c.senses.items())
+                )
+            if c.damage_resistances:
+                sd_parts.append("<b>Resistances:</b> " + html.escape(", ".join(c.damage_resistances)))
+            if c.damage_immunities:
+                sd_parts.append("<b>Immunities:</b> " + html.escape(", ".join(c.damage_immunities)))
+            if c.damage_vulnerabilities:
+                sd_parts.append("<b>Vulnerabilities:</b> " + html.escape(", ".join(c.damage_vulnerabilities)))
+            if c.condition_immunities:
+                sd_parts.append("<b>Condition Immunities:</b> " + html.escape(", ".join(c.condition_immunities)))
+            self.lbl_ov_senses_defenses.setText(
+                "<br/>".join(sd_parts)
+                if sd_parts
+                else "<span style='color:#9aa0a6;'>No special senses or damage defenses.</span>"
+            )
+
+        # Proficiencies & Languages
+        if hasattr(self, "lbl_ov_profs_langs"):
+            cats = categorize_proficiencies(c.proficiencies)
+            pl_lines = [
+                f"<b>Languages:</b> {html.escape(', '.join(c.languages) or 'None')}",
+                f"<b>Armor:</b> {html.escape(', '.join(cats['armor']) or 'None')}",
+                f"<b>Weapons:</b> {html.escape(', '.join(cats['weapons']) or 'None')}",
+                f"<b>Tools &amp; Other:</b> {html.escape(', '.join(cats['tools']) or 'None')}",
+            ]
+            self.lbl_ov_profs_langs.setText("<br/>".join(pl_lines))
+
+        # Features, Traits & Feats
+        if hasattr(self, "lbl_ov_features"):
+            buckets: list[tuple[str, list[str]]] = [
+                ("Class & Subclass", [e.name for e in c.granted_elements if e.type in ("Class Feature", "Archetype", "Archetype Feature")]),
+                ("Race / Species & Background", [e.name for e in c.granted_elements if e.type in ("Racial Trait", "Background Feature")]),
+                ("Feats", [e.name for e in c.granted_elements if e.type == "Feat"]),
+            ]
+            f_lines: list[str] = []
+            for label, names in buckets:
+                if names:
+                    shown = ", ".join(html.escape(n) for n in names[:7])
+                    extra = f" (+{len(names) - 7} more)" if len(names) > 7 else ""
+                    f_lines.append(f"<b>{label} ({len(names)}):</b> {shown}{extra}")
+            self.lbl_ov_features.setText(
+                "<br/>".join(f_lines)
+                if f_lines
+                else "<span style='color:#9aa0a6;'>No class features, traits, or feats granted yet.</span>"
+            )
+
+        # Equipment, Magic Items & Currency
+        if hasattr(self, "lbl_ov_currency"):
+            cur = self.state.currency
+            cur_txt = "  •  ".join(f"{cur.get(k, 0)} {k.upper()}" for k in ("pp", "gp", "ep", "sp", "cp"))
+            att_cnt = sum(1 for it in self.state.inventory if it.attuned)
+            max_att = self._max_attuned_items() if hasattr(self, "_max_attuned_items") else 3
+            self.lbl_ov_currency.setText(
+                f"{cur_txt}  |  Weight: {c.total_weight:.1f} / {c.carrying_capacity:.0f} lb  |  Attuned: {att_cnt}/{max_att}"
+            )
+            if self.state.inventory:
+                eq_rows: list[str] = []
+                # Prioritize equipped & magic items first
+                ordered_inv = sorted(
+                    self.state.inventory,
+                    key=lambda it: (
+                        not it.attuned,
+                        not it.equipped,
+                        not (it.magic_bonus > 0 or (self.repo.get(it.element_id) is not None and self.repo.get(it.element_id).type == "Magic Item")),
+                    ),
+                )
+                for it in ordered_inv[:6]:
+                    tags: list[str] = []
+                    if it.quantity > 1:
+                        tags.append(f"x{it.quantity}")
+                    if it.equipped:
+                        tags.append("Equipped")
+                    if it.attuned:
+                        tags.append("Attuned")
+                    if it.magic_bonus and f"+{it.magic_bonus}" not in it.name:
+                        tags.append(f"+{it.magic_bonus}")
+                    t_str = f" <span style='color:#9aa0a6;'>[{', '.join(tags)}]</span>" if tags else ""
+                    eq_rows.append(f"• {html.escape(it.name)}{t_str}")
+                if len(self.state.inventory) > 6:
+                    eq_rows.append(f"<span style='color:#9aa0a6;'>+ {len(self.state.inventory) - 6} more item(s)</span>")
+                self.lbl_ov_equipment.setText("<br/>".join(eq_rows))
+            else:
+                self.lbl_ov_equipment.setText(
+                    "<span style='color:#9aa0a6;'>Inventory is empty.</span>"
+                )
 
     def _sync_overview_and_selectors(self) -> None:
         is_55e = self.state.ruleset == "5.5e"
@@ -305,8 +822,9 @@ class OverviewTabMixin:
             )
             self.spn_xp.setToolTip(f"Level {self.state.level}: {cur_th:,} XP • {nxt_txt}")
 
+        norm_mc_ids = [cl.class_id for cl in self.state.normalized_classes()[1:]]
         self.tab_race.sync_selected(self.state.race_id)
-        self.tab_class.sync_selected(self.state.class_id)
+        self.tab_class.sync_selected(self.state.class_id, extra_selected_ids=norm_mc_ids)
         self.tab_background.sync_selected(self.state.background_id)
 
         race_el = self.repo.get(self.state.race_id)
@@ -318,6 +836,7 @@ class OverviewTabMixin:
 
         self._sync_hp_panel()
         self._sync_multiclass_panel()
+        self._sync_overview_sections()
 
         self.btn_card_race.setText(
             f"1. {'Species' if is_55e else 'Race'}\n\n"
@@ -397,6 +916,7 @@ class OverviewTabMixin:
         self.lbl_char_name.setText(text or "New Adventurer")
         self.lbl_top_name.setText(text or "New Adventurer")
         self.title_bar.set_breadcrumb(text or "New Adventurer")
+        self._sync_overview_identity_labels()
         self._updating = True
         try:
             self.txt_name.setText(text)

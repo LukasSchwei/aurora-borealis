@@ -19,13 +19,13 @@ Cross-platform (**Linux & Windows**) **D&D 5e (2014) & D&D 5.5e (2024)** charact
 - **Magic / Infused Gear & Attunement Rules**: Create `+1`/`+2`/`+3` magic or Artificer-infused armor, shields, and weapons and enforce standard attunement limits (3 items, scaling up to 6 for high-level Artificers, with manual toggle).
 - **Animal Forms & Custom Forms**: ~52 Beast & Elemental Wild Shape forms with 5e/5.5e Druid & Circle of the Moon eligibility rules, transformed stat blocks, manual rule overrides, and a **Custom Animal Form** creator/editor.
 - **Companions (`.dndcomp`) & Companion Sheet PDFs**: Create companions from templates (Steel Defender, Drake, Primal Companion, Familiar, Steed, Mount, Custom) with owner scaling, edit them in the standalone **Companion Sheet** view, save `.dndcomp` files, and export official AcroForm Companion PDFs.
-- **10-Tab Clickable Builder**: Overview, Race / Species, Class, Background, Abilities (`-`/`+`, Point Buy, Standard Array, 4d6 roll), Choices & Feats, Skills & Features, Equipment, Spells, and Details & Notes. New characters start blank so nothing is pre-selected.
+- **10-Tab Clickable Builder & Full Character Overview**: Full-sheet Overview tab (portrait, vitals, abilities/saves, weapons, spellcasting, categorized proficiencies, features, inventory, and character details), enlarged sidebar portrait, live Save status indicator (`• Unsaved` / `✓ Saved!`), preserved list scroll positions across tab switches, clear active/multiclass highlighting, 2-step ASI selector (`+2`, `+1 / +1`, or `Feat`), optional roleplay choices (Traits/Ideals/Bonds/Flaws), custom Deity text entry, and searchable/categorized Features, Proficiencies & Languages tab.
 - **Multiclassing, Rolled HP & Spellcasting**: Combine classes up to level 20 with PHB prerequisites (and manual override), per-level Average or Rolled HP tracking, combined multiclass spell slots, Warlock Pact Magic, and 1/3-caster subclasses (Eldritch Knight, Arcane Trickster).
 - **Guided 5-Step Level-Up Wizard**: Step through **1. Class & HP**, **2. Features & Choices**, **3. ASI / Feat**, **4. Spells** (with spell swapping), and **5. Review Before/After Diff** before applying a level up.
 - **Manual Rule Overrides, Themes & UI Scaling**: Centralized **Rule Overrides** dialog, Dark/Light theme toggle, and 5 named UI zoom stages (`80%` – `120%`).
 - **Official 5e, 5.5e & Companion PDF Export**:
-  - **5e**: Fills the bundled 3-page D&D 5e AcroForm character sheet via `qpdf` (or `pypdf` pure-Python fallback).
-  - **5.5e (2024)**: Renders a vector overlay onto the bundled 2-page 2024 D&D character sheet via `qpdf --overlay` (or `pypdf` fallback).
+  - **5e**: Fills the bundled 3-page D&D 5e AcroForm character sheet via `qpdf` (or `pypdf` pure-Python fallback) with feature/trait descriptions, magic item descriptions, and collapsed proficiencies.
+  - **5.5e (2024)**: Renders a vector overlay onto the bundled 2-page 2024 D&D character sheet via `qpdf --overlay` (or `pypdf` fallback) with feature/magic-item descriptions and collapsed proficiencies.
   - **Companion**: Fills the bundled AcroForm `companion_sheet.pdf`.
 - **Aurora Legacy & 5e.tools Content Importers**: Syncs official Aurora Legacy GitHub indexes (`core.index`, `supplements.index`, `unearthed-arcana.index`, excluding 3rd-party files) and converts **5e.tools** JSON datasets (from GitHub or a local `data/` folder) into Aurora XML with duplicate detection and source priority.
 
@@ -118,8 +118,11 @@ To uninstall on Windows (keeps your saved characters in Documents), use **Settin
 
 ```bash
 QT_QPA_PLATFORM=offscreen python3 -m unittest \
+  tests/test_ui_overview_proficiencies_pdf.py \
+  tests/test_patch_0_2_1.py \
   tests/test_github_issues_4_5_6.py \
   tests/test_ui_and_rule_bugfixes.py \
+  tests/test_new_features_suite.py \
   tests/test_55e_spells_forms_companions_perf.py \
   tests/test_multiclass_hp_spells_levelup_windows.py \
   tests/test_github_and_library.py -v

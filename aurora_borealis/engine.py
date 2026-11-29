@@ -90,11 +90,20 @@ def sync_xp_to_level(state: CharacterState) -> None:
 
 
 SYNTHETIC_ASI_PREFIX = "ID_AURORA_ASI_"
+ASI_MODE_PLUS2_ID = "ID_AURORA_ASI_MODE_PLUS2"
+ASI_MODE_PLUS1_PLUS1_ID = "ID_AURORA_ASI_MODE_PLUS1_PLUS1"
+ASI_MODE_FEAT_ID = "ID_AURORA_ASI_MODE_FEAT"
+ASI_CHILD_SUFFIXES: tuple[str, ...] = ("::asi_plus2", "::asi_plus1_plus1", "::asi_feat")
 
 
 def is_synthetic_asi_id(eid: str) -> bool:
     """Return True if eid identifies a built-in synthetic ASI option."""
     return bool(eid and eid.startswith(SYNTHETIC_ASI_PREFIX))
+
+
+def is_asi_mode_id(eid: str) -> bool:
+    """Return True if eid identifies a top-level ASI mode choice (+2, +1/+1, or Feat)."""
+    return eid in (ASI_MODE_PLUS2_ID, ASI_MODE_PLUS1_PLUS1_ID, ASI_MODE_FEAT_ID)
 
 
 def effective_selection_slot_count(
@@ -153,7 +162,53 @@ def is_asi_select_rule(sel: SelectRule) -> bool:
     )
 
 
-def _build_synthetic_asi_catalog() -> tuple[dict[str, Element], list[Element], list[Element]]:
+_OPTIONAL_SELECTION_TYPES: frozenset[str] = frozenset({
+    "list",
+    "personality trait",
+    "ideal",
+    "bond",
+    "flaw",
+    "background characteristic",
+    "trinket",
+})
+
+_OPTIONAL_SELECTION_NAMES: frozenset[str] = frozenset({
+    "personality trait",
+    "personality traits",
+    "ideal",
+    "ideals",
+    "bond",
+    "bonds",
+    "flaw",
+    "flaws",
+    "trinket",
+    "trinkets",
+    "specialty",
+    "background specialty",
+    "characteristic",
+    "characteristics",
+    "suggested characteristics",
+    "defining event",
+    "favorite scheme",
+    "guild business",
+    "scam",
+    "routine",
+    "charm",
+})
+
+
+def is_selection_optional(sel: SelectRule) -> bool:
+    """Return True if a selection rule is optional (including roleplay List/Ideals/Bonds/Flaws)."""
+    if sel.optional:
+        return True
+    stype = (sel.type or "").strip().lower()
+    if stype in _OPTIONAL_SELECTION_TYPES:
+        return True
+    sname = (sel.name or "").strip().lower()
+    return sname in _OPTIONAL_SELECTION_NAMES
+
+
+def _build_synthetic_asi_catalog() -> tuple[dict[str, Element], list[Element], list[Element], list[Element]]:
     plus1_list: list[Element] = []
     plus2_list: list[Element] = []
     pair_list: list[Element] = []
@@ -163,7 +218,7 @@ def _build_synthetic_asi_catalog() -> tuple[dict[str, Element], list[Element], l
         plus1_list.append(
             Element(
                 id=f"ID_AURORA_ASI_PLUS1_{ab.upper()}",
-                name=f"Ability Score Increase: {ab_title} +1",
+                name=f"{ab_title} (+1)",
                 type="Ability Score Improvement",
                 source="Core Rules (Built-in)",
                 description_html=(
@@ -176,7 +231,7 @@ def _build_synthetic_asi_catalog() -> tuple[dict[str, Element], list[Element], l
         plus2_list.append(
             Element(
                 id=f"ID_AURORA_ASI_PLUS2_{ab.upper()}",
-                name=f"Ability Score Improvement: {ab_title} +2",
+                name=f"{ab_title} (+2)",
                 type="Ability Score Improvement",
                 source="Core Rules (Built-in)",
                 description_html=(
@@ -205,12 +260,36 @@ def _build_synthetic_asi_catalog() -> tuple[dict[str, Element], list[Element], l
                 )
             )
 
+    mode_elements = [
+        Element(
+            id=ASI_MODE_PLUS2_ID,
+            name="Ability Score Improvement (+2)",
+            type="Ability Score Improvement",
+            source="Core Rules (Built-in)",
+            description_html="<p>Increase one ability score of your choice by <b>2</b> (a new ability selector will appear below).</p>",
+        ),
+        Element(
+            id=ASI_MODE_PLUS1_PLUS1_ID,
+            name="Ability Score Improvement (+1 / +1)",
+            type="Ability Score Improvement",
+            source="Core Rules (Built-in)",
+            description_html="<p>Increase two different ability scores of your choice by <b>1</b> each (two ability selectors will appear below).</p>",
+        ),
+        Element(
+            id=ASI_MODE_FEAT_ID,
+            name="Feat",
+            type="Feat",
+            source="Core Rules (Built-in)",
+            description_html="<p>Forgo the Ability Score Improvement to choose a <b>Feat</b> instead (a feat selector will appear below).</p>",
+        ),
+    ]
+
     full_list = [*plus2_list, *pair_list]
-    by_id = {e.id: e for e in [*plus1_list, *full_list]}
-    return by_id, plus1_list, full_list
+    by_id = {e.id: e for e in [*plus1_list, *full_list, *mode_elements]}
+    return by_id, plus1_list, plus2_list, full_list
 
 
-_SYNTHETIC_ASI_BY_ID, _SYNTHETIC_ASI_PLUS1, _SYNTHETIC_ASI_FULL = _build_synthetic_asi_catalog()
+_SYNTHETIC_ASI_BY_ID, _SYNTHETIC_ASI_PLUS1, _SYNTHETIC_ASI_PLUS2, _SYNTHETIC_ASI_FULL = _build_synthetic_asi_catalog()
 
 
 def get_synthetic_asi_element(eid: str) -> Optional[Element]:
@@ -218,16 +297,22 @@ def get_synthetic_asi_element(eid: str) -> Optional[Element]:
     return _SYNTHETIC_ASI_BY_ID.get(eid)
 
 
+def _asi_mode_options(supports_expr: str = "") -> list[tuple[str, str]]:
+    opts: list[tuple[str, str]] = [
+        (ASI_MODE_PLUS2_ID, "Ability Score Improvement (+2)"),
+        (ASI_MODE_PLUS1_PLUS1_ID, "Ability Score Improvement (+1 / +1)"),
+    ]
+    if "!feat" not in (supports_expr or "").lower():
+        opts.append((ASI_MODE_FEAT_ID, "Feat"))
+    return opts
+
+
 def _synthetic_asi_options(
     repo: ContentRepository, number: int, supports_expr: str = ""
 ) -> list[tuple[str, str]]:
     if number >= 2:
         return [(e.id, e.name) for e in _SYNTHETIC_ASI_PLUS1]
-    opts: list[tuple[str, str]] = [(e.id, e.name) for e in _SYNTHETIC_ASI_FULL]
-    if "!feat" not in (supports_expr or "").lower():
-        for f in repo.of_type("Feat"):
-            opts.append((f.id, f"Feat: {f.name}"))
-    return opts
+    return _asi_mode_options(supports_expr)
 
 
 def _class_asi_levels(class_el: Optional[Element]) -> tuple[int, ...]:
@@ -1177,6 +1262,8 @@ class RulesEngine:
             slot_idx: int,
             owner: Optional[tuple[str, int, bool]],
         ) -> bool:
+            if is_asi_mode_id(cid):
+                return False
             syn_el = get_synthetic_asi_element(cid)
             if syn_el is None:
                 return False
@@ -1198,6 +1285,90 @@ class RulesEngine:
             if owner is not None:
                 element_owners[slot_eid] = owner
             return True
+
+        def emit_asi_mode_child(
+            parent_key: str,
+            parent_rule_name: str,
+            parent_level: int,
+            source_id: str,
+            source_name: str,
+            mode_id: str,
+            owner_tuple: Optional[tuple[str, int, bool]],
+            cascade_feat: bool = False,
+        ) -> bool:
+            child_changed = False
+            if mode_id == ASI_MODE_PLUS2_ID:
+                child_key = f"{parent_key}::asi_plus2"
+                child_rule = SelectRule(
+                    type="Ability Score Improvement",
+                    name=f"↳ {parent_rule_name}: Choose Ability (+2)",
+                    number=1,
+                    level=parent_level,
+                    supports="AURORA_ASI_CHILD",
+                )
+                child_opts = [(e.id, e.name) for e in _SYNTHETIC_ASI_PLUS2]
+                max_slots = 1
+            elif mode_id == ASI_MODE_PLUS1_PLUS1_ID:
+                child_key = f"{parent_key}::asi_plus1_plus1"
+                child_rule = SelectRule(
+                    type="Ability Score Improvement",
+                    name=f"↳ {parent_rule_name}: Choose Two Abilities (+1 / +1)",
+                    number=2,
+                    level=parent_level,
+                    supports="AURORA_ASI_DISTINCT",
+                )
+                child_opts = [(e.id, e.name) for e in _SYNTHETIC_ASI_PLUS1]
+                max_slots = 2
+            elif mode_id == ASI_MODE_FEAT_ID:
+                child_key = f"{parent_key}::asi_feat"
+                child_rule = SelectRule(
+                    type="Feat",
+                    name=f"↳ {parent_rule_name}: Choose Feat",
+                    number=1,
+                    level=parent_level,
+                    supports="AURORA_ASI_CHILD",
+                )
+                child_opts = [(f.id, f.name) for f in self.repo.of_type("Feat")]
+                max_slots = 1
+            else:
+                return False
+
+            if child_key not in seen_select_keys:
+                seen_select_keys.add(child_key)
+                active_selections.append(
+                    ActiveSelection(
+                        key=child_key,
+                        rule=child_rule,
+                        source_element_id=source_id,
+                        source_element_name=source_name,
+                        options=child_opts,
+                    )
+                )
+
+            child_chosen = state.selections.get(child_key, [])
+            for c_idx, c_val in enumerate(child_chosen[:max_slots]):
+                if not c_val:
+                    continue
+                if mode_id in (ASI_MODE_PLUS2_ID, ASI_MODE_PLUS1_PLUS1_ID):
+                    if add_synthetic_asi(c_val, child_key, c_idx, owner_tuple):
+                        child_changed = True
+                elif mode_id == ASI_MODE_FEAT_ID and c_val not in seen_elements:
+                    granted_ids.add(c_val)
+                    add_element(c_val)
+                    child_changed = True
+                    if cascade_feat:
+                        chosen_el = self.repo.get(c_val)
+                        if chosen_el is not None:
+                            process_rules_for_element(
+                                chosen_el.id,
+                                chosen_el.name,
+                                chosen_el.type,
+                                chosen_el.grant_rules,
+                                chosen_el.select_rules,
+                                total_level,
+                                None,
+                            )
+            return child_changed
 
         def process_rules_for_element(
             source_id: str,
@@ -1296,10 +1467,18 @@ class RulesEngine:
                                 element_owners=element_owners,
                                 ruleset=state.ruleset,
                             )
-                        matches = self.repo.find_matching(sel.type, supports_expr)
-                        if not matches and is_asi_select_rule(sel):
-                            options = _synthetic_asi_options(self.repo, sel.number, supports_expr)
+                        if is_asi_select_rule(sel):
+                            if sel.number == 1:
+                                options = _asi_mode_options(supports_expr)
+                            else:
+                                matches = self.repo.find_matching(sel.type, supports_expr)
+                                options = (
+                                    [(m.id, m.name) for m in matches]
+                                    if matches
+                                    else _synthetic_asi_options(self.repo, sel.number, supports_expr)
+                                )
                         else:
+                            matches = self.repo.find_matching(sel.type, supports_expr)
                             options = [(m.id, m.name) for m in matches]
                     active_selections.append(
                         ActiveSelection(
@@ -1332,6 +1511,19 @@ class RulesEngine:
                         chosen = [def_match]
                 for slot_idx, cid in enumerate(chosen[: sel.number]):
                     if not cid or sel.type == "List":
+                        continue
+                    if is_asi_mode_id(cid):
+                        if emit_asi_mode_child(
+                            key,
+                            sel.name,
+                            sel.level,
+                            source_id,
+                            source_name,
+                            cid,
+                            owner_tuple,
+                            cascade_feat=False,
+                        ):
+                            local_changed = True
                         continue
                     if is_synthetic_asi_id(cid):
                         if add_synthetic_asi(cid, key, slot_idx, owner_tuple):
@@ -1443,13 +1635,24 @@ class RulesEngine:
                             ),
                             source_element_id=cl.class_id,
                             source_element_name=cname,
-                            options=_synthetic_asi_options(self.repo, 1, ""),
+                            options=_asi_mode_options(""),
                         )
                     )
                 for slot_idx, cid in enumerate(state.selections.get(syn_key, [])[:1]):
                     if not cid:
                         continue
-                    if is_synthetic_asi_id(cid):
+                    if is_asi_mode_id(cid):
+                        emit_asi_mode_child(
+                            syn_key,
+                            f"Ability Score Improvement (Level {asi_lvl})",
+                            asi_lvl,
+                            cl.class_id,
+                            cname,
+                            cid,
+                            c_owner,
+                            cascade_feat=True,
+                        )
+                    elif is_synthetic_asi_id(cid):
                         add_synthetic_asi(cid, syn_key, slot_idx, c_owner)
                     elif cid not in seen_elements:
                         add_element(cid)

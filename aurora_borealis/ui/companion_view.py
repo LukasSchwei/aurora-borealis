@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -48,7 +48,7 @@ from ..paths import get_os_downloads_dir
 from ..persistence import encode_portrait_file
 from .dialogs import pixmap_from_portrait
 from .icons import apply_button_icon
-from .ui_helpers import ensure_widgets_fit
+from .ui_helpers import ensure_widgets_fit, fit_button
 
 
 def _fmt_mod(val: int) -> str:
@@ -69,6 +69,9 @@ class CompanionEditorView(QWidget):
         self._characters_dir: Optional[Path] = None
         self._updating = False
         self._dirty = False
+        self._save_flash_timer = QTimer(self)
+        self._save_flash_timer.setSingleShot(True)
+        self._save_flash_timer.timeout.connect(self._finish_save_flash)
         self._build_ui()
 
     def set_characters_dir(self, folder: Path) -> None:
@@ -99,6 +102,9 @@ class CompanionEditorView(QWidget):
         self.btn_save = QPushButton("Save (.dndcomp)")
         self.btn_save.setObjectName("PrimaryBtn")
         self.btn_save.clicked.connect(self.save_companion)
+        self.lbl_save_status = QLabel("• Unsaved")
+        self.lbl_save_status.setObjectName("SaveStatusPill")
+        self.lbl_save_status.setProperty("status", "unsaved")
         self.btn_save_as = QPushButton("Save As")
         self.btn_save_as.clicked.connect(self.save_companion_as)
         self.btn_pdf = QPushButton("Export Companion PDF")
@@ -112,6 +118,7 @@ class CompanionEditorView(QWidget):
         tb.addWidget(self.lbl_badge)
         tb.addStretch()
         tb.addWidget(self.btn_save)
+        tb.addWidget(self.lbl_save_status)
         tb.addWidget(self.btn_save_as)
         tb.addWidget(self.btn_pdf)
         tb.addWidget(self.btn_delete)
@@ -372,7 +379,45 @@ class CompanionEditorView(QWidget):
 
         return self.tabs
 
+    def _set_save_status(self, status: str, label: str) -> None:
+        if not hasattr(self, "lbl_save_status"):
+            return
+        self.lbl_save_status.setText(label)
+        self.lbl_save_status.setProperty("status", status)
+        self.lbl_save_status.style().unpolish(self.lbl_save_status)
+        self.lbl_save_status.style().polish(self.lbl_save_status)
+
+    def _show_saved_feedback(self) -> None:
+        self._save_flash_timer.stop()
+        self._set_save_status("saved_flash", "✓ Saved!")
+        self.btn_save.setText("✓ Saved")
+        fit_button(self.btn_save)
+        self._save_flash_timer.start(2200)
+
+    def _finish_save_flash(self) -> None:
+        self._save_flash_timer.stop()
+        self.btn_save.setText("Save (.dndcomp)")
+        fit_button(self.btn_save)
+        if self._dirty:
+            self._set_save_status("unsaved", "• Unsaved")
+        else:
+            self._set_save_status("saved", "✓ Saved")
+
+    def _mark_dirty(self) -> None:
+        self._dirty = True
+        if self._save_flash_timer.isActive():
+            self._save_flash_timer.stop()
+        if self.btn_save.text() != "Save (.dndcomp)":
+            self.btn_save.setText("Save (.dndcomp)")
+            fit_button(self.btn_save)
+        self._set_save_status("unsaved", "• Unsaved")
+
     def _sync_ui(self) -> None:
+        if not self._save_flash_timer.isActive():
+            if self._dirty:
+                self._set_save_status("unsaved", "• Unsaved")
+            else:
+                self._set_save_status("saved", "✓ Saved")
         self._updating = True
         try:
             c = self.comp
@@ -480,7 +525,7 @@ class CompanionEditorView(QWidget):
         c.damage_immunities = self.txt_dmg_imm.text().strip()
         c.condition_immunities = self.txt_cond_imm.text().strip()
         c.notes = self.txt_notes.toPlainText()
-        self._dirty = True
+        self._mark_dirty()
         self._sync_ui()
 
     def _on_traits_actions_edited(self) -> None:
@@ -502,7 +547,7 @@ class CompanionEditorView(QWidget):
             )
             for r in range(self.tbl_actions.rowCount())
         ]
-        self._dirty = True
+        self._mark_dirty()
         self.sheet_browser.setHtml(render_companion_sheet_html(self.comp, for_pdf=False))
 
     def _add_trait_row(self) -> None:
@@ -562,6 +607,7 @@ class CompanionEditorView(QWidget):
         save_dndcomp(self.comp, self.current_file)
         self.comp.file_path = str(self.current_file)
         self._dirty = False
+        self._show_saved_feedback()
         self.saved.emit(self.current_file)
         return True
 

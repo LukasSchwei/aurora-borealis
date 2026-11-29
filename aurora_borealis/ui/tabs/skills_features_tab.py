@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -30,6 +31,30 @@ from PySide6.QtWidgets import (
 from ..ui_helpers import configure_dropdown_combo
 from ..widgets.item_icons import _fmt_mod
 from ...models import ABILITIES, ABILITY_ABBR
+from ...pdf_export import categorize_proficiencies, format_proficiency_label
+
+_FEATURE_TYPE_ORDER: dict[str, int] = {
+    "Class Feature": 0,
+    "Archetype": 1,
+    "Archetype Feature": 2,
+    "Racial Trait": 3,
+    "Background Feature": 4,
+    "Feat": 5,
+    "Vision": 6,
+    "Size": 7,
+    "Proficiency": 8,
+    "Language": 9,
+}
+
+_FEATURE_CORE_TYPES: frozenset[str] = frozenset({
+    "Class Feature",
+    "Archetype",
+    "Archetype Feature",
+    "Racial Trait",
+    "Background Feature",
+    "Feat",
+    "Vision",
+})
 
 
 class SkillsFeaturesTabMixin:
@@ -119,13 +144,29 @@ class SkillsFeaturesTabMixin:
 
         feat_group = QWidget()
         feat_layout = QVBoxLayout(feat_group)
+        feat_layout.setContentsMargins(8, 8, 8, 8)
+        feat_layout.setSpacing(8)
+
+        # Clean categorized Proficiencies & Languages summary card
+        prof_card = QFrame()
+        prof_card.setObjectName("ProfSummaryCard")
+        prof_card_l = QVBoxLayout(prof_card)
+        prof_card_l.setContentsMargins(10, 8, 10, 8)
+        prof_card_l.setSpacing(6)
+        self.lbl_prof_lang_summary = QLabel(
+            "<b>Languages:</b> None<br/><b>Armor:</b> None &nbsp;|&nbsp; <b>Weapons:</b> None &nbsp;|&nbsp; <b>Tools:</b> None"
+        )
+        self.lbl_prof_lang_summary.setWordWrap(True)
+        self.lbl_prof_lang_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        prof_card_l.addWidget(self.lbl_prof_lang_summary)
+
         prof_ov_hdr = QHBoxLayout()
         self.chk_override_proficiencies = QCheckBox(
             "Override Proficiencies (click Save / Skill Prof column, or add below)"
         )
         self.chk_override_proficiencies.stateChanged.connect(self._on_proficiency_override_toggled)
         prof_ov_hdr.addWidget(self.chk_override_proficiencies)
-        feat_layout.addLayout(prof_ov_hdr)
+        prof_card_l.addLayout(prof_ov_hdr)
 
         self.manual_prof_bar = QWidget()
         mp_row = QHBoxLayout(self.manual_prof_bar)
@@ -153,13 +194,40 @@ class SkillsFeaturesTabMixin:
         mp_row.addWidget(self.cmb_manual_prof, 1)
         mp_row.addWidget(btn_add_mp)
         mp_row.addWidget(btn_rem_mp)
-        feat_layout.addWidget(self.manual_prof_bar)
+        prof_card_l.addWidget(self.manual_prof_bar)
+        feat_layout.addWidget(prof_card)
 
+        # Search & Category Filter Bar
+        feat_filter_row = QHBoxLayout()
+        feat_filter_row.setSpacing(6)
+        self.txt_feature_search = QLineEdit()
+        self.txt_feature_search.setPlaceholderText("Search features, traits, feats, proficiencies…")
+        self.txt_feature_search.textChanged.connect(self._refresh_features_list)
+        self.cmb_feature_filter = QComboBox()
+        self.cmb_feature_filter.addItem("Features & Traits", "features")
+        self.cmb_feature_filter.addItem("Class & Subclass", "class")
+        self.cmb_feature_filter.addItem("Race / Species & Background", "race_bg")
+        self.cmb_feature_filter.addItem("Feats", "feats")
+        self.cmb_feature_filter.addItem("Proficiencies & Languages", "profs")
+        self.cmb_feature_filter.addItem("All Elements", "all")
+        configure_dropdown_combo(self.cmb_feature_filter, max_visible=10)
+        self.cmb_feature_filter.currentIndexChanged.connect(self._refresh_features_list)
+        self.lbl_feature_count = QLabel("0 items")
+        self.lbl_feature_count.setObjectName("MutedText")
+        feat_filter_row.addWidget(self.txt_feature_search, 2)
+        feat_filter_row.addWidget(self.cmb_feature_filter, 1)
+        feat_filter_row.addWidget(self.lbl_feature_count)
+        feat_layout.addLayout(feat_filter_row)
+
+        feat_splitter = QSplitter(Qt.Orientation.Vertical)
         self.lst_features = QListWidget()
         self.lst_features.currentItemChanged.connect(self._on_feature_selected)
-        feat_layout.addWidget(self.lst_features, 1)
         self.feat_desc_browser = QTextBrowser()
-        feat_layout.addWidget(self.feat_desc_browser, 1)
+        self.feat_desc_browser.setOpenExternalLinks(True)
+        feat_splitter.addWidget(self.lst_features)
+        feat_splitter.addWidget(self.feat_desc_browser)
+        feat_splitter.setSizes([280, 260])
+        feat_layout.addWidget(feat_splitter, 1)
         self.tab6_right_tabs.addTab(feat_group, "Features, Proficiencies && Languages")
 
         # Sub-tab: Senses, Speeds, Defenses & Sheet Actions (1.F)
@@ -224,26 +292,111 @@ class SkillsFeaturesTabMixin:
                 f"Insight: {c.passive_insight}"
             )
 
-        self.lst_features.setUpdatesEnabled(False)
-        self.lst_features.clear()
-        for el in c.granted_elements:
-            if el.type in ("Level", "Grants", "Support"):
-                continue
-            item = QListWidgetItem(f"[{el.type}] {el.name}")
-            item.setData(Qt.ItemDataRole.UserRole, el.id)
-            self.lst_features.addItem(item)
-        if ov_profs:
-            for mp in self.state.manual_proficiencies:
-                item = QListWidgetItem(f"[Manual Proficiency] {mp}")
-                item.setData(Qt.ItemDataRole.UserRole, f"manual_prof::{mp}")
-                self.lst_features.addItem(item)
-        self.lst_features.setUpdatesEnabled(True)
+        if hasattr(self, "lbl_prof_lang_summary"):
+            cats = categorize_proficiencies(c.proficiencies)
+            langs = ", ".join(c.languages) or "None"
+            armor = ", ".join(cats["armor"]) or "None"
+            weapons = ", ".join(cats["weapons"]) or "None"
+            tools = ", ".join(cats["tools"]) or "None"
+            self.lbl_prof_lang_summary.setText(
+                f"<b>Languages:</b> {html.escape(langs)}<br/>"
+                f"<b>Armor:</b> {html.escape(armor)} &nbsp;|&nbsp; "
+                f"<b>Weapons:</b> {html.escape(weapons)} &nbsp;|&nbsp; "
+                f"<b>Tools &amp; Other:</b> {html.escape(tools)}"
+            )
+
+        self._refresh_features_list()
 
         if hasattr(self, "traits_summary_browser"):
             self.traits_summary_browser.setHtml(self._render_traits_senses_html())
 
         self._sync_animal_forms_tab()
         self._sync_companions_tab()
+
+    def _matches_feature_filter(self, el_type: str, mode: str) -> bool:
+        if mode == "all":
+            return True
+        if mode == "features":
+            return el_type in _FEATURE_CORE_TYPES
+        if mode == "class":
+            return el_type in ("Class Feature", "Archetype", "Archetype Feature")
+        if mode == "race_bg":
+            return el_type in ("Racial Trait", "Background Feature")
+        if mode == "feats":
+            return el_type == "Feat"
+        if mode == "profs":
+            return el_type in ("Proficiency", "Language")
+        return True
+
+    def _refresh_features_list(self) -> None:
+        if not hasattr(self, "lst_features"):
+            return
+        c = self.computed
+        ov_profs = self.state.has_override("override_proficiencies")
+        query = (self.txt_feature_search.text() if hasattr(self, "txt_feature_search") else "").strip().lower()
+        mode = (self.cmb_feature_filter.currentData() if hasattr(self, "cmb_feature_filter") else "features") or "features"
+
+        sb = self.lst_features.verticalScrollBar()
+        prev_scroll = sb.value() if sb is not None else 0
+        cur_item = self.lst_features.currentItem()
+        cur_id = cur_item.data(Qt.ItemDataRole.UserRole) if cur_item is not None else None
+
+        entries: list[tuple[int, str, str, str, str]] = []
+        for el in c.granted_elements:
+            if el.type in ("Level", "Grants", "Support"):
+                continue
+            if not self._matches_feature_filter(el.type, mode):
+                continue
+            disp_name = format_proficiency_label(el.name) if el.type == "Proficiency" else el.name
+            if el.type == "Proficiency" and disp_name.lower() in ("unarmed strike", "unarmed strikes"):
+                continue
+            if query and query not in disp_name.lower() and query not in el.type.lower() and query not in (el.source or "").lower():
+                continue
+            order = _FEATURE_TYPE_ORDER.get(el.type, 50)
+            label = f"{disp_name}  —  {el.type}"
+            tip = f"{disp_name} ({el.type})" + (f" — {el.source}" if el.source else "")
+            entries.append((order, disp_name.lower(), label, el.id, tip))
+
+        if ov_profs and mode in ("features", "profs", "all"):
+            for mp in self.state.manual_proficiencies:
+                if query and query not in mp.lower() and "manual" not in query:
+                    continue
+                entries.append((90, mp.lower(), f"{mp}  —  Manual Proficiency", f"manual_prof::{mp}", f"Manual Proficiency: {mp}"))
+
+        entries.sort(key=lambda row: (row[0], row[1]))
+
+        self.lst_features.setUpdatesEnabled(False)
+        self.lst_features.blockSignals(True)
+        self.lst_features.clear()
+        restore_item: Optional[QListWidgetItem] = None
+        for _ord, _sort_n, label, eid, tip in entries:
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, eid)
+            item.setToolTip(tip)
+            self.lst_features.addItem(item)
+            if cur_id and eid == cur_id:
+                restore_item = item
+
+        if restore_item is not None:
+            self.lst_features.setCurrentItem(restore_item)
+        elif self.lst_features.count() > 0 and cur_id is None:
+            self.lst_features.setCurrentRow(0)
+        self.lst_features.blockSignals(False)
+        self.lst_features.setUpdatesEnabled(True)
+
+        if sb is not None:
+            sb.setValue(min(prev_scroll, sb.maximum()))
+        if hasattr(self, "lbl_feature_count"):
+            cnt = self.lst_features.count()
+            self.lbl_feature_count.setText(f"{cnt} item" if cnt == 1 else f"{cnt} items")
+
+        active_item = self.lst_features.currentItem()
+        if active_item is not None:
+            self._on_feature_selected(active_item)
+        elif hasattr(self, "feat_desc_browser"):
+            self.feat_desc_browser.setHtml(
+                "<p style='color:#9aa0a6;'>Select a feature, trait, feat, or proficiency above to inspect its details.</p>"
+            )
 
     def _render_traits_senses_html(self) -> str:
         c = self.computed
@@ -337,6 +490,28 @@ class SkillsFeaturesTabMixin:
         if current is None:
             return
         eid = current.data(Qt.ItemDataRole.UserRole)
+        if isinstance(eid, str) and eid.startswith("manual_prof::"):
+            mp_name = eid.split("::", 1)[1]
+            self.feat_desc_browser.setHtml(
+                f"<h3>{html.escape(mp_name)}</h3>"
+                "<p style='color:#7dd3fc;'>Manual Proficiency Override</p>"
+                "<p>Granted via manual proficiency override on this character.</p>"
+            )
+            return
         el = self.repo.get(eid)
         if el:
-            self._show_element_description(el, self.feat_desc_browser)
+            resolved = getattr(self.computed, "resolved_descriptions", {}).get(el.id, "")
+            body = resolved or el.description_html or el.sheet_description or "<p>No description available.</p>"
+            meta_bits = [f"{html.escape(el.type)} — {html.escape(el.source or 'Core')}"]
+            for sa in getattr(self.computed, "sheet_actions", []):
+                if sa.source_element_id == el.id:
+                    if sa.action:
+                        meta_bits.append(f"<span style='color:#34d399;'>Action: {html.escape(sa.action)}</span>")
+                    if sa.usage:
+                        meta_bits.append(f"<span style='color:#fbbf24;'>Usage: {html.escape(sa.usage)}</span>")
+                    break
+            self.feat_desc_browser.setHtml(
+                f"<h3>{html.escape(el.name)}</h3>"
+                f"<p style='color:#7dd3fc;'>{' &nbsp;•&nbsp; '.join(meta_bits)}</p>"
+                f"{body}"
+            )

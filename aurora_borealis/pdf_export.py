@@ -16,9 +16,24 @@ from PySide6.QtCore import QMarginsF, QRectF, QSizeF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPageLayout, QPageSize, QPainter, QPdfWriter, QTextDocument
 
 from .animal_forms import find_animal_form
-from .engine import class_display_summary, effective_selection_slot_count, is_equipment_proficient, selection_filled_count
+from .engine import (
+    class_display_summary,
+    effective_selection_slot_count,
+    is_equipment_proficient,
+    is_selection_optional,
+    selection_filled_count,
+)
 from .loader import ContentRepository
-from .models import ABILITIES, ABILITY_ABBR, SKILLS, CharacterState, ComputedCharacter
+from .models import (
+    ABILITIES,
+    ABILITY_ABBR,
+    SKILLS,
+    CharacterState,
+    ComputedCharacter,
+    Element,
+    InventoryItem,
+    deity_display_name,
+)
 from .paths import get_templates_dir
 from .platform_utils import find_executable, is_windows, subprocess_no_window_kwargs
 from .rules_55e import get_weapon_mastery
@@ -99,7 +114,7 @@ def validate_character_for_pdf(
             missing.append(f"5.5e Background Attribute Points (currently +{asi_sum}, expected +3)")
 
     for active_sel in computed.active_selections:
-        if active_sel.rule.optional:
+        if is_selection_optional(active_sel.rule):
             continue
         eff_num = effective_selection_slot_count(active_sel, state, computed)
         if eff_num == 0:
@@ -154,20 +169,371 @@ def format_proficiency_label(name: str) -> str:
     return s
 
 
-def format_proficiencies(proficiencies: list[str]) -> list[str]:
-    """Clean proficiency labels and deduplicate case-insensitively while preserving order."""
-    out: list[str] = []
+_SIMPLE_MELEE_WEAPONS: frozenset[str] = frozenset({
+    "club", "greatclub", "dagger", "handaxe", "javelin", "light hammer",
+    "mace", "quarterstaff", "sickle", "spear",
+})
+
+_SIMPLE_RANGED_WEAPONS: frozenset[str] = frozenset({
+    "light crossbow", "dart", "shortbow", "sling",
+})
+
+_MARTIAL_MELEE_WEAPONS: frozenset[str] = frozenset({
+    "battleaxe", "flail", "glaive", "greataxe", "greatsword", "halberd",
+    "lance", "longsword", "maul", "morningstar", "pike", "rapier",
+    "scimitar", "shortsword", "trident", "war pick", "warhammer", "whip",
+})
+
+_MARTIAL_RANGED_WEAPONS: frozenset[str] = frozenset({
+    "blowgun", "hand crossbow", "heavy crossbow", "longbow", "net",
+})
+
+_FIREARM_WEAPONS: frozenset[str] = frozenset({
+    "pistol", "musket", "blunderbuss", "pepperbox", "bad news", "palm pistol",
+    "hunting rifle", "automatic rifle", "revolver", "shotgun",
+    "laser pistol", "antimatter rifle", "laser rifle",
+})
+
+_LIGHT_ARMORS: frozenset[str] = frozenset({
+    "padded", "padded armor", "leather", "leather armor",
+    "studded", "studded leather", "studded leather armor",
+})
+
+_MEDIUM_ARMORS: frozenset[str] = frozenset({
+    "hide", "hide armor", "chain shirt", "scale mail",
+    "breastplate", "half plate", "half plate armor", "spiked armor",
+})
+
+_HEAVY_ARMORS: frozenset[str] = frozenset({
+    "ring mail", "chain mail", "splint", "splint armor", "plate", "plate armor",
+})
+
+_SHIELD_NAMES: frozenset[str] = frozenset({"shield", "shields", "buckler"})
+
+_WEAPON_COMMA_ALIASES: dict[str, str] = {
+    "crossbow, light": "light crossbow",
+    "crossbows, light": "light crossbow",
+    "crossbow, hand": "hand crossbow",
+    "crossbows, hand": "hand crossbow",
+    "crossbow, heavy": "heavy crossbow",
+    "crossbows, heavy": "heavy crossbow",
+}
+
+
+def _normalize_prof_token(label: str) -> str:
+    s = re.sub(r"\s+", " ", (label or "").strip().lower())
+    if s in _WEAPON_COMMA_ALIASES:
+        return _WEAPON_COMMA_ALIASES[s]
+    if s.endswith("staves"):
+        return s[:-6] + "staff"
+    if s.endswith("es") and s[:-2] in (_SIMPLE_MELEE_WEAPONS | _SIMPLE_RANGED_WEAPONS | _MARTIAL_MELEE_WEAPONS | _MARTIAL_RANGED_WEAPONS | _FIREARM_WEAPONS):
+        return s[:-2]
+    if s.endswith("s") and not s.endswith("ss"):
+        singular = s[:-1]
+        if singular in (
+            _SIMPLE_MELEE_WEAPONS
+            | _SIMPLE_RANGED_WEAPONS
+            | _MARTIAL_MELEE_WEAPONS
+            | _MARTIAL_RANGED_WEAPONS
+            | _FIREARM_WEAPONS
+        ):
+            return singular
+    return s
+
+
+def format_proficiencies(
+    proficiencies: list[str],
+    *,
+    collapse_categories: bool = True,
+    exclude_unarmed: bool = True,
+) -> list[str]:
+    """Clean proficiency labels, collapse covered weapon/armor items, and deduplicate."""
+    cleaned_list: list[str] = []
     seen: set[str] = set()
     for raw in proficiencies:
         cleaned = format_proficiency_label(raw)
         if not cleaned:
             continue
-        key = cleaned.lower()
-        if key in seen:
+        low = cleaned.lower()
+        if exclude_unarmed and low in ("unarmed strike", "unarmed strikes"):
             continue
-        seen.add(key)
-        out.append(cleaned)
+        if low in seen:
+            continue
+        seen.add(low)
+        cleaned_list.append(cleaned)
+
+    if not collapse_categories or not cleaned_list:
+        return cleaned_list
+
+    lower_set = {item.lower() for item in cleaned_list}
+    norm_set = {_normalize_prof_token(item) for item in cleaned_list}
+
+    has_all_weapons = "all weapons" in lower_set or "weapons" in lower_set
+    has_simple_weapons = has_all_weapons or "simple weapons" in lower_set
+    has_simple_melee = has_simple_weapons or "simple melee weapons" in lower_set
+    has_simple_ranged = has_simple_weapons or "simple ranged weapons" in lower_set
+    has_martial_weapons = has_all_weapons or "martial weapons" in lower_set
+    has_martial_melee = has_martial_weapons or "martial melee weapons" in lower_set
+    has_martial_ranged = has_martial_weapons or "martial ranged weapons" in lower_set
+    has_firearms = has_all_weapons or "firearms" in lower_set or "firearm" in lower_set
+
+    has_all_armor = "all armor" in lower_set or "armor" in lower_set
+    has_light_armor = has_all_armor or "light armor" in lower_set
+    has_medium_armor = has_all_armor or "medium armor" in lower_set
+    has_heavy_armor = has_all_armor or "heavy armor" in lower_set
+    has_shields_plural = "shields" in lower_set
+    has_shields = has_shields_plural or "shield" in lower_set
+
+    covered_weapons: set[str] = set()
+    if has_simple_melee:
+        covered_weapons |= _SIMPLE_MELEE_WEAPONS
+    if has_simple_ranged:
+        covered_weapons |= _SIMPLE_RANGED_WEAPONS
+    if has_martial_melee:
+        covered_weapons |= _MARTIAL_MELEE_WEAPONS
+    if has_martial_ranged:
+        covered_weapons |= _MARTIAL_RANGED_WEAPONS
+    if has_firearms:
+        covered_weapons |= _FIREARM_WEAPONS
+
+    covered_armors: set[str] = set()
+    if has_light_armor:
+        covered_armors |= _LIGHT_ARMORS
+    if has_medium_armor:
+        covered_armors |= _MEDIUM_ARMORS
+    if has_heavy_armor:
+        covered_armors |= _HEAVY_ARMORS
+
+    out: list[str] = []
+    for item in cleaned_list:
+        low = item.lower()
+        norm = _normalize_prof_token(item)
+        if has_simple_weapons and low in ("simple melee weapons", "simple ranged weapons"):
+            continue
+        if has_martial_weapons and low in ("martial melee weapons", "martial ranged weapons"):
+            continue
+        if has_all_weapons and low in ("simple weapons", "martial weapons", "firearms"):
+            continue
+        if norm in covered_weapons:
+            continue
+        if has_all_armor and low in ("light armor", "medium armor", "heavy armor"):
+            continue
+        if low in covered_armors or norm in covered_armors:
+            continue
+        if has_shields_plural and low == "shield":
+            continue
+        if has_shields and low == "buckler":
+            continue
+        out.append(item)
     return out
+
+
+def categorize_proficiencies(proficiencies: list[str]) -> dict[str, list[str]]:
+    """Group cleaned & collapsed proficiencies into armor, weapons, and tools."""
+    cleaned = format_proficiencies(proficiencies)
+    armor: list[str] = []
+    weapons: list[str] = []
+    tools: list[str] = []
+    all_weapons = (
+        _SIMPLE_MELEE_WEAPONS
+        | _SIMPLE_RANGED_WEAPONS
+        | _MARTIAL_MELEE_WEAPONS
+        | _MARTIAL_RANGED_WEAPONS
+        | _FIREARM_WEAPONS
+    )
+    all_armors = _LIGHT_ARMORS | _MEDIUM_ARMORS | _HEAVY_ARMORS | _SHIELD_NAMES
+    for item in cleaned:
+        low = item.lower()
+        norm = _normalize_prof_token(item)
+        if (
+            "armor" in low
+            or low in all_armors
+            or norm in all_armors
+        ):
+            armor.append(item)
+        elif (
+            "weapon" in low
+            or low in ("firearms", "firearm")
+            or norm in all_weapons
+            or low in all_weapons
+        ):
+            weapons.append(item)
+        else:
+            tools.append(item)
+    return {"armor": armor, "weapons": weapons, "tools": tools}
+
+
+def _html_to_plain_text(raw_html: str) -> str:
+    """Convert Aurora HTML snippets to clean single-line/multi-sentence plain text."""
+    if not raw_html:
+        return ""
+    txt = re.sub(r"<\s*br\s*/?\s*>", " ", raw_html, flags=re.IGNORECASE)
+    txt = re.sub(r"<\s*li\b[^>]*>", " • ", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"</\s*(?:p|div|li|tr|h[1-6]|ul|ol)\s*>", " ", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    txt = html.unescape(txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    txt = re.sub(r"\s+([,.;:!?])", r"\1", txt)
+    return txt
+
+
+def _trim_clean(text: str, max_chars: int) -> str:
+    """Trim text cleanly at a sentence or word boundary if it exceeds max_chars."""
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    sub = text[:max_chars]
+    min_sentence_idx = int(max_chars * 0.55)
+    for punct in (". ", "! ", "? "):
+        idx = sub.rfind(punct)
+        if idx >= min_sentence_idx:
+            return sub[: idx + 1].strip()
+    sp = sub.rfind(" ")
+    if sp > int(max_chars * 0.45):
+        return sub[:sp].rstrip(" ,;:-") + "…"
+    return sub.rstrip() + "…"
+
+
+def _extract_feature_description(
+    el: Element,
+    computed: ComputedCharacter,
+    max_html_chars: int = 280,
+) -> str:
+    """Return concise plain-text description for a feature, trait, or feat."""
+    sdesc = getattr(computed, "resolved_descriptions", {}).get(el.id, "") or el.sheet_description
+    if sdesc:
+        plain = _html_to_plain_text(sdesc)
+        if plain:
+            plain = _trim_clean(plain, 460)
+    else:
+        plain = _trim_clean(_html_to_plain_text(el.description_html), max_html_chars)
+
+    if not plain:
+        return ""
+    name_low = el.name.strip().lower()
+    plain_low = plain.lower()
+    for sep in (":", ".", "—", "-"):
+        pfx = f"{name_low}{sep}"
+        if plain_low.startswith(pfx):
+            plain = plain[len(pfx) :].strip()
+            break
+    return plain
+
+
+def _format_feature_entry(
+    el: Element,
+    computed: ComputedCharacter,
+    *,
+    include_type: bool = False,
+    max_html_chars: int = 260,
+) -> str:
+    """Format a feature/trait/feat line with optional action/usage tag and description."""
+    action = (el.sheet_action or "").strip()
+    usage = ""
+    for sa in getattr(computed, "sheet_actions", []):
+        if sa.source_element_id == el.id:
+            if not action and sa.action:
+                action = sa.action.strip()
+            if sa.usage:
+                usage = sa.usage.strip()
+            break
+    if not usage and el.sheet_usage and "$(" not in el.sheet_usage:
+        usage = el.sheet_usage.strip()
+
+    tags = [t for t in (action, usage) if t]
+    type_part = f" ({el.type})" if include_type else ""
+    tag_part = f" [{', '.join(tags)}]" if tags else ""
+    desc = _extract_feature_description(el, computed, max_html_chars=max_html_chars)
+    if desc:
+        return f"• {el.name}{type_part}{tag_part}: {desc}"
+    return f"• {el.name}{type_part}{tag_part}"
+
+
+def _is_magic_or_notable_item(item: InventoryItem, el: Optional[Element]) -> bool:
+    """Return True if an inventory item is a magic item or carries custom bonus/notes/charges."""
+    if el is not None and el.type == "Magic Item":
+        return True
+    if item.magic_bonus or (item.enchantment or "").strip() or item.attuned or item.max_charges > 0:
+        return True
+    if (item.notes or "").strip():
+        return True
+    if el is not None:
+        rar = (el.setters.get("rarity") or "").strip().lower()
+        if rar and rar not in ("none", "mundane", "standard", "common"):
+            return True
+        if rar == "common" and el.type == "Magic Item":
+            return True
+    return False
+
+
+def _format_item_with_description(
+    item: InventoryItem,
+    el: Optional[Element],
+    *,
+    max_html_chars: int = 240,
+) -> str:
+    """Format an inventory / magic item with rarity, bonus, attunement, charges, and description."""
+    meta: list[str] = []
+    if item.quantity > 1:
+        meta.append(f"x{item.quantity}")
+    if item.magic_bonus and f"+{item.magic_bonus}" not in item.name:
+        meta.append(f"+{item.magic_bonus}")
+    if (item.enchantment or "").strip():
+        meta.append(item.enchantment.strip())
+    if el is not None:
+        rar = (el.setters.get("rarity") or "").strip()
+        if rar and rar.lower() not in ("none", "mundane", "standard"):
+            meta.append(rar)
+    if item.attuned:
+        meta.append("Attuned")
+    if item.max_charges > 0:
+        meta.append(f"{item.charges}/{item.max_charges} chg")
+    meta_part = f" ({', '.join(meta)})" if meta else ""
+
+    desc_parts: list[str] = []
+    if (item.notes or "").strip():
+        desc_parts.append(item.notes.strip())
+    if el is not None:
+        raw_desc = el.sheet_description or el.description_html
+        plain = _trim_clean(_html_to_plain_text(raw_desc), max_html_chars)
+        if plain and plain.lower() not in (item.notes or "").strip().lower():
+            desc_parts.append(plain)
+    desc = " ".join(desc_parts).strip()
+    if desc:
+        return f"• {item.name}{meta_part}: {desc}"
+    return f"• {item.name}{meta_part}"
+
+
+def _extract_selected_roleplay_lists(
+    state: CharacterState,
+    computed: ComputedCharacter,
+) -> dict[str, list[str]]:
+    """Collect any chosen Personality Traits, Ideals, Bonds, and Flaws for PDF output."""
+    buckets: dict[str, list[str]] = {
+        "PersonalityTraits ": [],
+        "Ideals": [],
+        "Bonds": [],
+        "Flaws": [],
+    }
+    for sel in computed.active_selections:
+        chosen = [v for v in state.selections.get(sel.key, []) if v]
+        if not chosen:
+            continue
+        opt_map = dict(sel.options)
+        texts = [opt_map.get(cid, cid) for cid in chosen if opt_map.get(cid, cid)]
+        if not texts:
+            continue
+        sname = (sel.rule.name or "").strip().lower()
+        stype = (sel.rule.type or "").strip().lower()
+        key = f"{stype} {sname}"
+        if "personality" in key or "trait" in sname:
+            buckets["PersonalityTraits "].extend(texts)
+        elif "ideal" in key:
+            buckets["Ideals"].extend(texts)
+        elif "bond" in key:
+            buckets["Bonds"].extend(texts)
+        elif "flaw" in key:
+            buckets["Flaws"].extend(texts)
+    return buckets
 
 
 # Standard PDF Type1 Helvetica character widths (1/1000 em) for rect-aware AcroForm /DA sizing.
@@ -752,6 +1118,7 @@ def _overlay_5e_appearance(
     state: CharacterState,
     output_path: Path,
     prepared_dot_rects: Optional[list[tuple[float, float, float, float]]] = None,
+    repo: Optional[ContentRepository] = None,
 ) -> None:
     """Overlay Character Appearance portrait + descriptive text onto Page 2 and crisp prepared spell dots onto Page 3."""
     img: Optional[QImage] = None
@@ -770,7 +1137,10 @@ def _overlay_5e_appearance(
     app_parts = []
     if state.gender:
         app_parts.append(f"Gender: {state.gender}")
-    if state.faith:
+    deity_name = deity_display_name(state, repo)
+    if deity_name:
+        app_parts.append(f"Deity: {deity_name}")
+    if state.faith and state.faith.strip().lower() != deity_name.lower():
         app_parts.append(f"Faith: {state.faith}")
     phys = [
         f"{lbl}: {val}"
@@ -1022,8 +1392,38 @@ def _build_5e_field_map(
         text[a_key] = _fmt_mod(atk_bonus)
         text[d_key] = f"{dmg_str} {short_type}".strip()
 
-    # Equipment, Proficiencies & Features
-    eq_lines = [f"{it.name} x{it.quantity}" if it.quantity > 1 else it.name for it in state.inventory]
+    # Roleplay Traits / Ideals / Bonds / Flaws (if optionally chosen)
+    rp_lists = _extract_selected_roleplay_lists(state, computed)
+    for field_name, entries in rp_lists.items():
+        if entries:
+            text[field_name] = "\n".join(entries)
+
+    # Equipment, Magic Items, Proficiencies & Features
+    notable_items = [
+        it for it in state.inventory if _is_magic_or_notable_item(it, repo.get(it.element_id))
+    ]
+    if notable_items:
+        text["Treasure"] = "\n".join(
+            _format_item_with_description(it, repo.get(it.element_id)) for it in notable_items
+        )
+
+    eq_lines: list[str] = []
+    include_inline_eq_desc = len(state.inventory) <= 8
+    for it in state.inventory:
+        it_el = repo.get(it.element_id)
+        if include_inline_eq_desc and _is_magic_or_notable_item(it, it_el):
+            eq_lines.append(_format_item_with_description(it, it_el, max_html_chars=180))
+        else:
+            tags: list[str] = []
+            if it.quantity > 1:
+                tags.append(f"x{it.quantity}")
+            if it.magic_bonus and f"+{it.magic_bonus}" not in it.name:
+                tags.append(f"+{it.magic_bonus}")
+            if it.attuned:
+                tags.append("Attuned")
+            if it.max_charges > 0:
+                tags.append(f"{it.charges}/{it.max_charges} chg")
+            eq_lines.append(f"{it.name} ({', '.join(tags)})" if tags else it.name)
     text["Equipment"] = "\n".join(eq_lines)
 
     prof_parts: list[str] = []
@@ -1034,13 +1434,35 @@ def _build_5e_field_map(
         prof_parts.append("Proficiencies: " + ", ".join(clean_profs))
     text["ProficienciesLang"] = "\n\n".join(prof_parts)
 
-    feat_lines = [
-        f"• {el.name} ({el.type})"
+    class_feat_lines = [
+        _format_feature_entry(el, computed, include_type=False)
         for el in computed.granted_elements
-        if el.type in ("Class Feature", "Archetype Feature", "Racial Trait", "Background Feature", "Feat")
+        if el.type in ("Class Feature", "Archetype Feature")
     ]
-    text["Features and Traits"] = "\n".join(feat_lines)
-    text["Feat+Traits"] = "\n".join(feat_lines)
+    other_feat_lines = [
+        _format_feature_entry(el, computed, include_type=True)
+        for el in computed.granted_elements
+        if el.type in ("Racial Trait", "Background Feature", "Feat")
+    ]
+    all_feat_lines = [*class_feat_lines, *other_feat_lines]
+    if len(all_feat_lines) <= 8:
+        text["Features and Traits"] = "\n".join(all_feat_lines)
+        action_lines = [
+            f"• {sa.name}"
+            + (f" [{sa.action}]" if sa.action else "")
+            + (f" ({sa.usage})" if sa.usage else "")
+            + (f": {_trim_clean(_html_to_plain_text(sa.description), 220)}" if sa.description else "")
+            for sa in getattr(computed, "sheet_actions", [])
+        ]
+        text["Feat+Traits"] = "\n".join(action_lines) if action_lines else "\n".join(all_feat_lines)
+    else:
+        text["Features and Traits"] = "\n".join(class_feat_lines or other_feat_lines)
+        if other_feat_lines:
+            text["Feat+Traits"] = "\n".join(other_feat_lines)
+        else:
+            half = (len(class_feat_lines) + 1) // 2
+            text["Features and Traits"] = "\n".join(class_feat_lines[:half])
+            text["Feat+Traits"] = "\n".join(class_feat_lines[half:])
 
     # Spellcasting (Page 3)
     if computed.spellcasting:
@@ -1619,7 +2041,11 @@ def export_55e_overlay_pdf(
                 if any(kw in profs_lower for kw in kws):
                     _draw_center_dot(painter, cx, cy, diameter=4.4)
 
-            clean_profs = format_proficiencies(computed.proficiencies)
+            clean_profs = [
+                p
+                for p in format_proficiencies(computed.proficiencies)
+                if p.lower() not in ("light armor", "medium armor", "heavy armor", "shield", "shields")
+            ]
             prof_txt = ", ".join(clean_profs)
             _draw_text(
                 painter, 17.8, 682.2, 191.1, 50.2, prof_txt, size=7.2, wrap=True,
@@ -1644,9 +2070,11 @@ def export_55e_overlay_pdf(
                 dmg_txt = f"{dmg_str} {short_type}".strip()
                 _draw_text(painter, 390.0, wy, 74.6, 15.0, dmg_txt, size=7.8)
 
-            # Class Features (2 columns), Species Traits, Feats (plus 5.5e notes & animal forms)
+            # Class Features (2 columns), Species Traits, Feats (with descriptions)
             cls_feat_list = [
-                f"• {e.name}" for e in computed.granted_elements if e.type in ("Class Feature", "Archetype Feature")
+                _format_feature_entry(e, computed, max_html_chars=220)
+                for e in computed.granted_elements
+                if e.type in ("Class Feature", "Archetype Feature")
             ]
             if state.heroic_inspiration:
                 cls_feat_list.append("• Heroic Inspiration: Active")
@@ -1659,17 +2087,29 @@ def export_55e_overlay_pdf(
                 ]
                 cls_feat_list.append(f"• Wild Shape Forms: {', '.join(af_names)}")
             total_chars = sum(len(s) for s in cls_feat_list)
-            if len(cls_feat_list) > 1 and (len(cls_feat_list) > 12 or total_chars > 360):
-                split_idx = (len(cls_feat_list) + 1) // 2
+            if len(cls_feat_list) > 1 and (len(cls_feat_list) > 5 or total_chars > 260):
+                # Split by cumulative character weight so both columns balance cleanly
+                target_half = total_chars / 2.0
+                running = 0
+                split_idx = len(cls_feat_list) - 1
+                for i, entry in enumerate(cls_feat_list[:-1]):
+                    running += len(entry)
+                    if running >= target_half:
+                        split_idx = i + 1
+                        break
             else:
                 split_idx = len(cls_feat_list)
             cls_col1 = "\n".join(cls_feat_list[:split_idx])
             cls_col2 = "\n".join(cls_feat_list[split_idx:])
             spc_feats = "\n".join(
-                f"• {e.name}" for e in computed.granted_elements if e.type in ("Racial Trait", "Background Feature")
+                _format_feature_entry(e, computed, max_html_chars=220)
+                for e in computed.granted_elements
+                if e.type in ("Racial Trait", "Background Feature")
             )
             feats_txt = "\n".join(
-                f"• {e.name}" for e in computed.granted_elements if e.type == "Feat"
+                _format_feature_entry(e, computed, max_html_chars=220)
+                for e in computed.granted_elements
+                if e.type == "Feat"
             )
             _draw_text(painter, 232.1, 361.2, 175.9, 202.6, cls_col1, size=7.5, wrap=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             if cls_col2:
@@ -1753,7 +2193,14 @@ def export_55e_overlay_pdf(
                             _draw_center_dot(painter, cx, dot_cy, diameter=4.4)
 
             # Appearance + Portrait (top right)
-            app_txt = f"Age: {state.age}  Ht: {state.height}  Wt: {state.weight}\nEyes: {state.eyes}  Skin: {state.skin}  Hair: {state.hair}"
+            deity_name = deity_display_name(state, repo)
+            app_lines = [
+                f"Age: {state.age}  Ht: {state.height}  Wt: {state.weight}".strip(),
+                f"Eyes: {state.eyes}  Skin: {state.skin}  Hair: {state.hair}".strip(),
+            ]
+            if deity_name:
+                app_lines.append(f"Deity: {deity_name}")
+            app_txt = "\n".join(ln for ln in app_lines if ln)
             app_w = 114.0 if state.portrait_base64 else 175.8
             _draw_text(painter, 417.9, 38.4, app_w, 67.5, app_txt, size=7.5, wrap=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             if state.portrait_base64:
@@ -1764,11 +2211,18 @@ def export_55e_overlay_pdf(
                 except Exception:
                     pass
 
-            # Backstory, Alignment, Languages, Equipment, Coins
+            # Backstory, Alignment, Languages, Equipment (with magic item descriptions), Coins
             _draw_text(painter, 418.5, 146.4, 175.8, 137.3, state.backstory or state.notes, size=7.5, wrap=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             _draw_text(painter, 419.2, 294.2, 174.8, 16.2, align_el.name if align_el else "", size=8.5)
             _draw_text(painter, 418.5, 351.7, 177.2, 32.0, ", ".join(computed.languages), size=8.0, wrap=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-            eq_txt = "\n".join(f"{it.name} x{it.quantity}" if it.quantity > 1 else it.name for it in state.inventory)
+            eq_55e_lines: list[str] = []
+            for it in state.inventory:
+                it_el = repo.get(it.element_id)
+                if _is_magic_or_notable_item(it, it_el):
+                    eq_55e_lines.append(_format_item_with_description(it, it_el, max_html_chars=180))
+                else:
+                    eq_55e_lines.append(f"• {it.name} x{it.quantity}" if it.quantity > 1 else f"• {it.name}")
+            eq_txt = "\n".join(eq_55e_lines)
             _draw_text(painter, 418.9, 421.4, 175.5, 176.1, eq_txt, size=7.5, wrap=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
 
             # Magic Item Attunement (3 slots below Equipment on Page 2)
@@ -1822,6 +2276,9 @@ def build_sheet_html(
         subtitle_parts.append(bg_el.name)
     if align_el:
         subtitle_parts.append(align_el.name)
+    deity_name = deity_display_name(state, repo)
+    if deity_name:
+        subtitle_parts.append(f"Deity: {deity_name}")
 
     ruleset_badge = html.escape(state.ruleset or "5e")
     portrait_cell = ""
@@ -1845,13 +2302,17 @@ def build_sheet_html(
         f"{'*' if sk.proficient else ''}{name} {_fmt_mod(sk.bonus)}"
         for name, sk in computed.skills.items()
     )
-    feats_txt = ", ".join(
-        el.name
+    profs_txt = ", ".join(format_proficiencies(computed.proficiencies))
+    feats_html = "".join(
+        f"<li>{html.escape(_format_feature_entry(el, computed, include_type=True))}</li>"
         for el in computed.granted_elements
         if el.type in ("Class Feature", "Archetype", "Archetype Feature", "Racial Trait", "Background Feature", "Feat")
     )
-    equip_txt = ", ".join(
-        f"{it.name} x{it.quantity}" if it.quantity > 1 else it.name for it in state.inventory
+    equip_html = "".join(
+        f"<li>{html.escape(_format_item_with_description(it, repo.get(it.element_id)))}</li>"
+        if _is_magic_or_notable_item(it, repo.get(it.element_id))
+        else f"<li>{html.escape(f'{it.name} x{it.quantity}' if it.quantity > 1 else it.name)}</li>"
+        for it in state.inventory
     )
     spells_txt = ", ".join(
         (repo.get(sid).name if repo.get(sid) else sid) for sid in _all_character_spells(state, computed)
@@ -1875,8 +2336,9 @@ def build_sheet_html(
       <table width='100%' cellspacing='4' cellpadding='2'><tr>{ab_cells}</tr></table>
       <p><b>Saving Throws:</b> {html.escape(saves_txt)}</p>
       <p><b>Skills:</b> {html.escape(skills_txt)}</p>
-      <p><b>Features &amp; Traits:</b> {html.escape(feats_txt or '-')}</p>
-      <p><b>Equipment:</b> {html.escape(equip_txt or '-')}</p>
+      <p><b>Proficiencies &amp; Languages:</b> {html.escape(', '.join(computed.languages) or '-')} | {html.escape(profs_txt or '-')}</p>
+      <p><b>Features &amp; Traits:</b></p><ul>{feats_html or '<li>-</li>'}</ul>
+      <p><b>Equipment &amp; Magic Items:</b></p><ul>{equip_html or '<li>-</li>'}</ul>
       <p><b>Spells:</b> {html.escape(spells_txt or '-')}</p>
       <p><b>Notes:</b> {html.escape(state.notes or '-')}</p>
     </body>
@@ -1983,7 +2445,7 @@ def export_character_pdf(
                 with tempfile.TemporaryDirectory(prefix="aurora_5e_fill_") as tmpdir:
                     filled_tmp = Path(tmpdir) / "filled.pdf"
                     fill_pdf_form_qpdf(tpl, text_fields, checked, filled_tmp)
-                    _overlay_5e_appearance(filled_tmp, state, output_path, prepared_dot_rects=prep_rects)
+                    _overlay_5e_appearance(filled_tmp, state, output_path, prepared_dot_rects=prep_rects, repo=repo)
                 return
 
     # Fallback HTML export if template PDF or qpdf/pypdf is not installed

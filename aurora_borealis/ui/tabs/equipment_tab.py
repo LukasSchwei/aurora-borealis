@@ -365,6 +365,8 @@ class EquipmentTabMixin:
             if not cont_filter or (inv.container or "On Person").strip().lower() == cont_filter
         ]
 
+        inv_sb = self.tbl_inventory.verticalScrollBar()
+        prev_inv_scroll = inv_sb.value() if inv_sb is not None else 0
         self.tbl_inventory.setRowCount(len(visible_items))
         inv_row_h = max(42, round(42 * self.config.ui_scale))
         col2_w = max(96, round(96 * self.config.ui_scale))
@@ -464,6 +466,8 @@ class EquipmentTabMixin:
         self.tbl_inventory.setColumnWidth(2, col2_w)
         for r in range(len(visible_items)):
             self.tbl_inventory.setRowHeight(r, inv_row_h)
+        if inv_sb is not None:
+            inv_sb.setValue(min(prev_inv_scroll, inv_sb.maximum()))
         self._refresh_equip_catalog()
 
     def _on_mastery_override_toggled(self, checked: int) -> None:

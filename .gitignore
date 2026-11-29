@@ -26,3 +26,4 @@ venv/
 *.dndcomp
 *.pdf
 !aurora_borealis/assets/templates/*.pdf
+mockups/

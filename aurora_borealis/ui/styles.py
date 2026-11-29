@@ -211,10 +211,20 @@ QFrame#SubBar {{
 }}
 
 /* Cards & Panels */
-QFrame#SidebarCard, QFrame#ChoiceCard {{
+QFrame#SidebarCard, QFrame#ChoiceCard, QFrame#OverviewHeroCard, QFrame#ProfSummaryCard {{
     background-color: {t["card"]};
     border: 1px solid {t["border"]};
     border-radius: {px(14)};
+}}
+QFrame#SelectedBanner {{
+    background-color: {t["card"]};
+    border: 1px solid {t["border"]};
+    border-radius: {px(10)};
+    padding: {px(6)} {px(10)};
+}}
+QFrame#SelectedBanner[selected="true"] {{
+    background-color: {t["accent_soft"]};
+    border: 1.5px solid {t["accent_border"]};
 }}
 QFrame#CharCard {{
     background-color: {t["card"]};
@@ -547,9 +557,20 @@ QHeaderView::section {{
 QTableWidget::item {{
     padding: 0px {px(8)};
 }}
-QTableWidget::item:selected, QListWidget::item:selected {{
-    background-color: {t["selection_bg"]};
-    color: {t["selection_fg"]};
+QListWidget::item {{
+    padding: {px(4)} {px(8)};
+    border-radius: {px(6)};
+}}
+QListWidget::item:hover {{
+    background-color: {t["card_elev"]};
+}}
+QTableWidget::item:selected,
+QTableWidget::item:selected:!active,
+QListWidget::item:selected,
+QListWidget::item:selected:!active {{
+    background-color: {t["accent_soft"]};
+    color: {t["text"]};
+    border-left: 3px solid {t["accent"]};
 }}
 QScrollArea {{
     border: none;
@@ -590,6 +611,17 @@ QLabel#StatValue {{
     font-size: {pt(16.5)};
     font-weight: 700;
     color: {t["accent"]};
+    background: transparent;
+}}
+QLabel#OverviewBigMod {{
+    font-size: {pt(15.0)};
+    font-weight: 700;
+    color: {t["accent"]};
+    background: transparent;
+}}
+QLabel#OverviewSubStat {{
+    font-size: {pt(8.8)};
+    color: {t["text_muted"]};
     background: transparent;
 }}
 QLabel#StatLabel {{
@@ -648,6 +680,31 @@ QLabel#RulesetPill {{
     padding: {px(2)} {px(10)};
     font-size: {pt(9.0)};
     font-weight: 700;
+}}
+QLabel#SaveStatusPill {{
+    background-color: {t["card_elev"]};
+    color: {t["text_muted"]};
+    border: 1px solid {t["border"]};
+    border-radius: {px(11)};
+    padding: {px(3)} {px(10)};
+    font-size: {pt(9.0)};
+    font-weight: 600;
+}}
+QLabel#SaveStatusPill[status="saved"] {{
+    background-color: {t["accent_soft"]};
+    color: {t["accent"]};
+    border: 1px solid {t["accent_border"]};
+}}
+QLabel#SaveStatusPill[status="saved_flash"] {{
+    background-color: {t["accent"]};
+    color: {t["pill_active_fg"]};
+    border: 1px solid {t["accent"]};
+    font-weight: 700;
+}}
+QLabel#SaveStatusPill[status="unsaved"] {{
+    background-color: {t["card_elev"]};
+    color: {t["warn_fg"]};
+    border: 1px solid {t["warn_border"]};
 }}
 QLabel#PortraitFrame {{
     background-color: {t["card_elev"]};

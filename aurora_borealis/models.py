@@ -183,6 +183,7 @@ class CharacterState:
     faith: str = ""
     alignment_id: str = ""
     deity_id: str = ""
+    deity_custom: str = ""
     age: str = ""
     height: str = ""
     weight: str = ""
@@ -330,6 +331,21 @@ class CharacterState:
         if key == "allow_extra_spells":
             self.allow_extra_spells = val
         self.rule_overrides[key] = val
+
+
+def deity_display_name(state: CharacterState, repo) -> str:
+    """Return the resolved deity name from preset deity_id or custom deity text."""
+    if state.deity_id:
+        el = repo.get(state.deity_id) if repo is not None else None
+        if el is not None:
+            return el.name
+    custom = (state.deity_custom or "").strip()
+    if custom:
+        return custom
+    raw_id = (state.deity_id or "").strip()
+    if raw_id and not raw_id.startswith("ID_"):
+        return raw_id
+    return ""
 
 
 @dataclass

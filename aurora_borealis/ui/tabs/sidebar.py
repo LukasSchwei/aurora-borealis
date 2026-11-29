@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ...engine import class_display_summary
 from ...models import ABILITIES, ABILITY_ABBR
@@ -11,42 +19,79 @@ from ..dialogs import pixmap_from_portrait
 from ..widgets.item_icons import _fmt_mod
 
 
+class _ClickablePortraitLabel(QLabel):
+    """QLabel portrait that opens the portrait picker on left click."""
+
+    def __init__(self, on_click, parent=None) -> None:
+        super().__init__(parent)
+        self._on_click = on_click
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Click to change character portrait")
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton and callable(self._on_click):
+            self._on_click()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
 class SidebarMixin:
+    @staticmethod
+    def _sidebar_portrait_size(scale: float = 1.0) -> int:
+        return max(144, round(168 * max(0.8, min(1.2, float(scale)))))
+
     def _build_sidebar(self) -> QWidget:
         panel = QWidget()
         self.sidebar_panel = panel
         panel.setMinimumWidth(265)
         panel.setMaximumWidth(340)
-        layout = QVBoxLayout(panel)
+        outer = QVBoxLayout(panel)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sidebar_scroll = scroll
+
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
         layout.setContentsMargins(10, 10, 6, 10)
         layout.setSpacing(8)
 
+        portrait_sz = self._sidebar_portrait_size(getattr(self.config, "ui_scale", 1.0))
+
         header_card = QFrame()
         header_card.setObjectName("SidebarCard")
-        hc_row = QHBoxLayout(header_card)
-        self.btn_rail_portrait = QPushButton("Add\nPhoto")
+        hc_col = QVBoxLayout(header_card)
+        hc_col.setContentsMargins(12, 12, 12, 12)
+        hc_col.setSpacing(8)
+
+        self.btn_rail_portrait = QPushButton("Add\nCharacter\nPortrait")
         self.btn_rail_portrait.setObjectName("RailPortraitBtn")
-        self.btn_rail_portrait.setFixedSize(64, 64)
+        self.btn_rail_portrait.setFixedSize(portrait_sz, portrait_sz)
         self.btn_rail_portrait.clicked.connect(self._pick_character_portrait)
-        self.lbl_rail_portrait = QLabel("")
+
+        self.lbl_rail_portrait = _ClickablePortraitLabel(self._pick_character_portrait)
         self.lbl_rail_portrait.setObjectName("PortraitFrame")
-        self.lbl_rail_portrait.setFixedSize(64, 64)
+        self.lbl_rail_portrait.setFixedSize(portrait_sz, portrait_sz)
         self.lbl_rail_portrait.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_rail_portrait.hide()
 
-        name_col = QVBoxLayout()
         self.lbl_char_name = QLabel("New Adventurer")
         self.lbl_char_name.setObjectName("CharTitle")
         self.lbl_char_name.setWordWrap(True)
+        self.lbl_char_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_char_sub = QLabel("Level 1")
         self.lbl_char_sub.setObjectName("CharSubtitle")
         self.lbl_char_sub.setWordWrap(True)
-        name_col.addWidget(self.lbl_char_name)
-        name_col.addWidget(self.lbl_char_sub)
+        self.lbl_char_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        hc_row.addWidget(self.btn_rail_portrait)
-        hc_row.addWidget(self.lbl_rail_portrait)
-        hc_row.addLayout(name_col, 1)
+        hc_col.addWidget(self.btn_rail_portrait, 0, Qt.AlignmentFlag.AlignHCenter)
+        hc_col.addWidget(self.lbl_rail_portrait, 0, Qt.AlignmentFlag.AlignHCenter)
+        hc_col.addWidget(self.lbl_char_name)
+        hc_col.addWidget(self.lbl_char_sub)
         layout.addWidget(header_card)
 
         combat_card = QFrame()
@@ -107,6 +152,8 @@ class SidebarMixin:
         layout.addWidget(self.spell_rail_card)
 
         layout.addStretch()
+        scroll.setWidget(inner)
+        outer.addWidget(scroll)
         return panel
 
     def _sync_sidebar(self) -> None:
@@ -120,7 +167,15 @@ class SidebarMixin:
         self.lbl_top_sub.setText(sub)
         self.lbl_top_ruleset.setText(self.state.ruleset or "5e")
 
-        pix = pixmap_from_portrait(self.state.portrait_base64, self.state.portrait_path, size=64)
+        portrait_sz = self._sidebar_portrait_size(getattr(self.config, "ui_scale", 1.0))
+        self.btn_rail_portrait.setFixedSize(portrait_sz, portrait_sz)
+        self.lbl_rail_portrait.setFixedSize(portrait_sz, portrait_sz)
+        pix = pixmap_from_portrait(
+            self.state.portrait_base64,
+            self.state.portrait_path,
+            size=portrait_sz,
+            rounded_radius=12.0,
+        )
         if pix:
             self.lbl_rail_portrait.setPixmap(pix)
             self.lbl_rail_portrait.show()

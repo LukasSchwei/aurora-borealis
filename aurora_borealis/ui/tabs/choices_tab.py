@@ -22,8 +22,13 @@ from PySide6.QtWidgets import (
 )
 
 from ...engine import (
+    ASI_CHILD_SUFFIXES,
+    ASI_MODE_FEAT_ID,
+    ASI_MODE_PLUS1_PLUS1_ID,
+    ASI_MODE_PLUS2_ID,
     effective_selection_slot_count,
     get_synthetic_asi_element,
+    is_selection_optional,
     is_synthetic_asi_id,
     selection_filled_count,
 )
@@ -81,6 +86,7 @@ class ChoicesTabMixin:
             w = item.widget()
             if w is not None:
                 w.hide()
+                w.setParent(None)
                 w.deleteLater()
 
     def _sync_choices_tab(self) -> None:
@@ -135,7 +141,7 @@ class ChoicesTabMixin:
         for active_sel in self.computed.active_selections:
             eff_num = effective_selection_slot_count(active_sel, self.state, self.computed)
             filled = selection_filled_count(active_sel, self.state, eff_num)
-            if not active_sel.rule.optional and filled < eff_num:
+            if not is_selection_optional(active_sel.rule) and filled < eff_num:
                 pending_total += eff_num - filled
             self._add_selection_widget(active_sel, filled, eff_num, self.selections_layout)
 
@@ -175,7 +181,8 @@ class ChoicesTabMixin:
         eff_num: int,
         target_layout: QVBoxLayout,
     ) -> None:
-        is_complete = filled >= eff_num or active_sel.rule.optional
+        is_opt = is_selection_optional(active_sel.rule)
+        is_complete = filled >= eff_num or is_opt
         card = QFrame()
         card.setObjectName("ChoiceCard" if is_complete else "ChoiceCardPending")
         vbox = QVBoxLayout(card)
@@ -187,12 +194,15 @@ class ChoicesTabMixin:
             f"<b>{active_sel.rule.name}</b> <span style='color:#94a3b8;'>({active_sel.source_element_name})</span>"
         )
         lbl_title.setWordWrap(True)
-        status_color = "#4ade80" if filled >= eff_num else "#facc15"
-        status_text = (
-            f"✓ {filled}/{eff_num}"
-            if filled >= eff_num
-            else f"• {filled}/{eff_num}"
-        )
+        if filled >= eff_num:
+            status_color = "#4ade80"
+            status_text = f"✓ {filled}/{eff_num} (Optional)" if is_opt else f"✓ {filled}/{eff_num}"
+        elif is_opt:
+            status_color = "#94a3b8"
+            status_text = f"Optional ({filled}/{eff_num})" if filled > 0 else "Optional"
+        else:
+            status_color = "#facc15"
+            status_text = f"• {filled}/{eff_num}"
         lbl_status = QLabel(status_text)
         lbl_status.setStyleSheet(f"color:{status_color}; font-weight:bold;")
         hdr.addWidget(lbl_title, 1)
@@ -223,6 +233,7 @@ class ChoicesTabMixin:
                     if sv:
                         other_sel_ids.add(sv)
 
+        is_distinct_asi = active_sel.rule.supports == "AURORA_ASI_DISTINCT"
         for slot_idx in range(eff_num):
             cmb = QComboBox()
             configure_dropdown_combo(cmb, max_visible=14)
@@ -241,16 +252,32 @@ class ChoicesTabMixin:
 
             seen_opts: set[str] = set()
             for opt_id, opt_name in active_sel.options:
-                if (not is_synthetic_asi_id(opt_id) and opt_id in taken_ids) or opt_id in seen_opts:
+                if opt_id in seen_opts:
+                    continue
+                if is_synthetic_asi_id(opt_id):
+                    if is_distinct_asi and opt_id in same_sel_other:
+                        continue
+                elif opt_id in taken_ids:
                     continue
                 seen_opts.add(opt_id)
                 cmb.addItem(opt_name, opt_id)
             if current_val:
                 idx = cmb.findData(current_val)
+                if idx < 0:
+                    legacy_el = self.repo.get(current_val) or get_synthetic_asi_element(current_val)
+                    cmb.addItem(legacy_el.name if legacy_el else current_val, current_val)
+                    idx = cmb.findData(current_val)
                 if idx >= 0:
                     cmb.setCurrentIndex(idx)
 
-            def make_handler(skey: str, sidx: int, count: int, combo_ref: QComboBox, seed_vals: list[str]):
+            def make_handler(
+                skey: str,
+                sidx: int,
+                count: int,
+                combo_ref: QComboBox,
+                seed_vals: list[str],
+                distinct_asi: bool = is_distinct_asi,
+            ):
                 def _on_changed(_idx: int) -> None:
                     if self._updating:
                         return
@@ -261,10 +288,22 @@ class ChoicesTabMixin:
                         lst = list(raw_lst[:count])
                     while len(lst) < count:
                         lst.append("")
-                    if val and not is_synthetic_asi_id(val) and any(i != sidx and v == val for i, v in enumerate(lst)):
+                    if (
+                        val
+                        and (not is_synthetic_asi_id(val) or distinct_asi)
+                        and any(i != sidx and v == val for i, v in enumerate(lst))
+                    ):
                         return
                     lst[sidx] = val
                     self.state.selections[skey] = lst
+                    keep_suffix = {
+                        ASI_MODE_PLUS2_ID: "::asi_plus2",
+                        ASI_MODE_PLUS1_PLUS1_ID: "::asi_plus1_plus1",
+                        ASI_MODE_FEAT_ID: "::asi_feat",
+                    }.get(val, "")
+                    for sfx in ASI_CHILD_SUFFIXES:
+                        if sfx != keep_suffix:
+                            self.state.selections.pop(f"{skey}{sfx}", None)
                     self._mark_dirty()
                     if val:
                         desc_el = self.repo.by_id.get(val) or get_synthetic_asi_element(val)
@@ -284,11 +323,32 @@ class ChoicesTabMixin:
     def _refresh_feat_browser(self) -> None:
         q = self.txt_feat_search.text()
         feats = self.repo.search(q, ["Feat"])[:250]
+        feat_sig = tuple(el.id for el in feats)
+        if getattr(self, "_feat_browser_sig", None) == feat_sig:
+            return
+        self._feat_browser_sig = feat_sig
+
+        sb = self.lst_feats_browser.verticalScrollBar()
+        prev_scroll = sb.value() if sb is not None else 0
+        cur_item = self.lst_feats_browser.currentItem()
+        cur_id = cur_item.data(Qt.ItemDataRole.UserRole) if cur_item else ""
+
+        self.lst_feats_browser.blockSignals(True)
+        self.lst_feats_browser.setUpdatesEnabled(False)
         self.lst_feats_browser.clear()
+        restore_item: Optional[QListWidgetItem] = None
         for el in feats:
             it = QListWidgetItem(el.name)
             it.setData(Qt.ItemDataRole.UserRole, el.id)
             self.lst_feats_browser.addItem(it)
+            if cur_id and el.id == cur_id:
+                restore_item = it
+        if restore_item is not None:
+            self.lst_feats_browser.setCurrentItem(restore_item)
+        self.lst_feats_browser.setUpdatesEnabled(True)
+        self.lst_feats_browser.blockSignals(False)
+        if sb is not None:
+            sb.setValue(min(prev_scroll, sb.maximum()))
 
     def _on_feat_browser_selected(self, current: Optional[QListWidgetItem]) -> None:
         if current is None:

@@ -9,13 +9,21 @@ from typing import Optional
 
 from lxml import etree
 
-from .engine import RulesEngine, class_display_summary, is_asi_select_rule, parse_weight_lb
+from .engine import (
+    ASI_CHILD_SUFFIXES,
+    ASI_MODE_PLUS1_PLUS1_ID,
+    ASI_MODE_PLUS2_ID,
+    RulesEngine,
+    class_display_summary,
+    is_asi_select_rule,
+    parse_weight_lb,
+)
 from .loader import ContentRepository
 from .models import ABILITIES, CharacterState, ClassLevel, ComputedCharacter, InventoryItem
 
 
 def encode_portrait_file(image_path: Path) -> str:
-    """Scale portrait image to fit 256x256 PNG and encode as base64."""
+    """Scale portrait image to fit 384x384 PNG and encode as base64."""
     image_path = Path(image_path)
     if not image_path.is_file():
         raise FileNotFoundError(f"Portrait image not found: {image_path}")
@@ -26,8 +34,8 @@ def encode_portrait_file(image_path: Path) -> str:
         img = QImage(str(image_path))
         if not img.isNull():
             scaled = img.scaled(
-                256,
-                256,
+                384,
+                384,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
@@ -253,6 +261,8 @@ def serialize_character_xml(
     etree.SubElement(inp, "ruleset").text = state.ruleset or "5e"
     etree.SubElement(inp, "gender").text = state.gender
     etree.SubElement(inp, "faith").text = state.faith
+    if state.deity_custom:
+        etree.SubElement(inp, "deity-custom").text = state.deity_custom
     etree.SubElement(inp, "backstory").text = state.backstory
     etree.SubElement(inp, "notes").text = state.notes
     if state.portrait_path:
@@ -575,6 +585,7 @@ def parse_character_xml(
             state.ruleset = rs_inp
         state.gender = (inp.findtext("gender") or "").strip()
         state.faith = (inp.findtext("faith") or "").strip()
+        state.deity_custom = (inp.findtext("deity-custom") or "").strip()
         state.backstory = (
             inp.findtext("backstory")
             or inp.findtext("background-story")
@@ -955,7 +966,11 @@ def parse_character_xml(
                 opt_ids = {oid for oid, _oname in active_sel.options}
 
                 # Handle ASI selections (allowing repeated ability picks across levels/slots)
-                if is_asi_select_rule(active_sel.rule) and remaining_asi:
+                if (
+                    is_asi_select_rule(active_sel.rule)
+                    and not active_sel.key.endswith(ASI_CHILD_SUFFIXES)
+                    and remaining_asi
+                ):
                     if active_sel.rule.number >= 2:
                         while len([v for v in existing if v]) < active_sel.rule.number and remaining_asi:
                             ab = remaining_asi.pop(0)
@@ -968,15 +983,32 @@ def parse_character_xml(
                         ab2 = remaining_asi.pop(0)
                         if ab1 == ab2:
                             cand_asi = f"ID_AURORA_ASI_PLUS2_{ab1.upper()}"
+                            if ASI_MODE_PLUS2_ID in opt_ids:
+                                existing.append(ASI_MODE_PLUS2_ID)
+                                state.selections[f"{active_sel.key}::asi_plus2"] = [cand_asi]
+                                progressed = True
+                            elif cand_asi in opt_ids:
+                                existing.append(cand_asi)
+                                progressed = True
+                            else:
+                                remaining_asi.insert(0, ab2)
+                                remaining_asi.insert(0, ab1)
                         else:
                             ordered_pair = [a for a in ABILITIES if a in (ab1, ab2)]
                             cand_asi = f"ID_AURORA_ASI_PLUS1_{ordered_pair[0].upper()}_{ordered_pair[1].upper()}"
-                        if cand_asi in opt_ids:
-                            existing.append(cand_asi)
-                            progressed = True
-                        else:
-                            remaining_asi.insert(0, ab2)
-                            remaining_asi.insert(0, ab1)
+                            if ASI_MODE_PLUS1_PLUS1_ID in opt_ids:
+                                existing.append(ASI_MODE_PLUS1_PLUS1_ID)
+                                state.selections[f"{active_sel.key}::asi_plus1_plus1"] = [
+                                    f"ID_AURORA_ASI_PLUS1_{ordered_pair[0].upper()}",
+                                    f"ID_AURORA_ASI_PLUS1_{ordered_pair[1].upper()}",
+                                ]
+                                progressed = True
+                            elif cand_asi in opt_ids:
+                                existing.append(cand_asi)
+                                progressed = True
+                            else:
+                                remaining_asi.insert(0, ab2)
+                                remaining_asi.insert(0, ab1)
                     if existing:
                         state.selections[active_sel.key] = existing[: active_sel.rule.number]
                         continue
