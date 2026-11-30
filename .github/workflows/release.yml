@@ -185,9 +185,10 @@ jobs:
       - name: Generate checksums & upload assets to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           cd release-assets
           sha256sum Aurora-Borealis-* > SHA256SUMS.txt
           ls -lh
-          gh release upload "${RELEASE_TAG}" Aurora-Borealis-* SHA256SUMS.txt --clobber
+          gh release upload "${RELEASE_TAG}" Aurora-Borealis-* SHA256SUMS.txt --repo "${GITHUB_REPOSITORY}" --clobber
