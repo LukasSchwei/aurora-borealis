@@ -393,6 +393,94 @@ def _trim_clean(text: str, max_chars: int) -> str:
     return sub.rstrip() + "…"
 
 
+_PDF_CLUTTER_TYPES: frozenset[str] = frozenset({
+    "Ability Score Improvement",
+    "Proficiency",
+    "Language",
+    "Size",
+    "Level",
+    "Class",
+    "Multiclass",
+    "Race",
+    "Background",
+    "Alignment",
+    "Deity",
+})
+
+_PDF_CLUTTER_ASI_ID_RE = re.compile(r"_ABILITY_SCORE_(?:IMPROVEMENT|INCREASE|BONUS)", re.IGNORECASE)
+_PDF_CLUTTER_ASI_NAME_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"^(?:bonus\s+|starting\s+|racial\s+|class\s+|background\s+|custom\s+|optional\s+)?"
+        r"ability\s+(?:score\s+)?(?:improvement|increase|increases|bonus|bonuses|adjustment|adjustments|choice|choices)"
+        r"(?:\s*\(.*\)|\s*[:\-–—].*|\s+\d+)?$",
+        re.IGNORECASE,
+    ),
+    re.compile(r"^(?:ability\s+(?:score\s+)?improvement|asi)(?:\b.*)?$", re.IGNORECASE),
+    re.compile(
+        r"^(?:strength|dexterity|constitution|intelligence|wisdom|charisma)\s+"
+        r"(?:score\s+)?(?:increase|improvement|bonus)(?:\b.*)?$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:strength|dexterity|constitution|intelligence|wisdom|charisma)\s*\+\s*\d+.*$",
+        re.IGNORECASE,
+    ),
+)
+
+_PDF_CLUTTER_BOILERPLATE_RE = re.compile(
+    r"^(?:"
+    r"age|alignment|size|speed|walking\s+speed|languages?|extra\s+languages?|bonus\s+languages?|"
+    r"proficiencies|bonus\s+proficienc(?:y|ies)|skill\s+proficienc(?:y|ies)|"
+    r"tool\s+proficienc(?:y|ies)|weapon\s+proficienc(?:y|ies)|armor\s+proficienc(?:y|ies)|"
+    r"armor\s+training|weapon\s+training|saving\s+throw\s+proficienc(?:y|ies)|"
+    r"hit\s+points|hit\s+dice|starting\s+equipment|equipment"
+    r")(?:\s*\(.*\)|\s+\d+)?$",
+    re.IGNORECASE,
+)
+
+_PDF_CLUTTER_FEAT_PLACEHOLDER_RE = re.compile(
+    r"^(?:bonus\s+feat|starting\s+feat|origin\s+feat|epic\s+boon|feat)(?:\s*\(.*\)|\s+\d+)?$",
+    re.IGNORECASE,
+)
+
+_PDF_CLUTTER_SUBCLASS_HEADER_RE = re.compile(
+    r"^(?:martial\s+archetype|arcane\s+tradition|sacred\s+oath|monastic\s+tradition|"
+    r"roguish\s+archetype|otherworldly\s+patron|sorcerous\s+origin|divine\s+domain|"
+    r"druid\s+circle|bard\s+college|ranger\s+archetype|primal\s+path|"
+    r"artificer\s+specialist|subclass)(?:\s*\(.*\))?$",
+    re.IGNORECASE,
+)
+
+
+def is_pdf_clutter_feature(el: Element) -> bool:
+    """Return True if an element is purely already-applied build bookkeeping that clutters PDF sheets."""
+    if el is None:
+        return True
+    etype = (el.type or "").strip()
+    if etype in _PDF_CLUTTER_TYPES:
+        return True
+    eid = (el.id or "").strip()
+    if eid.startswith("ID_AURORA_ASI_") or _PDF_CLUTTER_ASI_ID_RE.search(eid):
+        return True
+
+    name = re.sub(r"\s+", " ", (el.name or "").strip()).lower()
+    if not name:
+        return True
+    for pat in _PDF_CLUTTER_ASI_NAME_PATTERNS:
+        if pat.match(name):
+            return True
+
+    has_action_or_usage = bool((el.sheet_action or "").strip() or (el.sheet_usage or "").strip())
+    if not has_action_or_usage:
+        if _PDF_CLUTTER_BOILERPLATE_RE.match(name):
+            return True
+        if etype != "Feat" and _PDF_CLUTTER_FEAT_PLACEHOLDER_RE.match(name):
+            return True
+        if etype == "Class Feature" and _PDF_CLUTTER_SUBCLASS_HEADER_RE.match(name):
+            return True
+    return False
+
+
 def _extract_feature_description(
     el: Element,
     computed: ComputedCharacter,
@@ -1437,12 +1525,12 @@ def _build_5e_field_map(
     class_feat_lines = [
         _format_feature_entry(el, computed, include_type=False)
         for el in computed.granted_elements
-        if el.type in ("Class Feature", "Archetype Feature")
+        if el.type in ("Class Feature", "Archetype Feature") and not is_pdf_clutter_feature(el)
     ]
     other_feat_lines = [
         _format_feature_entry(el, computed, include_type=True)
         for el in computed.granted_elements
-        if el.type in ("Racial Trait", "Background Feature", "Feat")
+        if el.type in ("Racial Trait", "Background Feature", "Feat") and not is_pdf_clutter_feature(el)
     ]
     all_feat_lines = [*class_feat_lines, *other_feat_lines]
     if len(all_feat_lines) <= 8:
@@ -2074,7 +2162,7 @@ def export_55e_overlay_pdf(
             cls_feat_list = [
                 _format_feature_entry(e, computed, max_html_chars=220)
                 for e in computed.granted_elements
-                if e.type in ("Class Feature", "Archetype Feature")
+                if e.type in ("Class Feature", "Archetype Feature") and not is_pdf_clutter_feature(e)
             ]
             if state.heroic_inspiration:
                 cls_feat_list.append("• Heroic Inspiration: Active")
@@ -2104,12 +2192,12 @@ def export_55e_overlay_pdf(
             spc_feats = "\n".join(
                 _format_feature_entry(e, computed, max_html_chars=220)
                 for e in computed.granted_elements
-                if e.type in ("Racial Trait", "Background Feature")
+                if e.type in ("Racial Trait", "Background Feature") and not is_pdf_clutter_feature(e)
             )
             feats_txt = "\n".join(
                 _format_feature_entry(e, computed, max_html_chars=220)
                 for e in computed.granted_elements
-                if e.type == "Feat"
+                if e.type == "Feat" and not is_pdf_clutter_feature(e)
             )
             _draw_text(painter, 232.1, 361.2, 175.9, 202.6, cls_col1, size=7.5, wrap=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             if cls_col2:
@@ -2307,6 +2395,7 @@ def build_sheet_html(
         f"<li>{html.escape(_format_feature_entry(el, computed, include_type=True))}</li>"
         for el in computed.granted_elements
         if el.type in ("Class Feature", "Archetype", "Archetype Feature", "Racial Trait", "Background Feature", "Feat")
+        and not is_pdf_clutter_feature(el)
     )
     equip_html = "".join(
         f"<li>{html.escape(_format_item_with_description(it, repo.get(it.element_id)))}</li>"

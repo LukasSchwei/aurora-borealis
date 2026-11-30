@@ -1,0 +1,320 @@
+"""Settings tab view for Character Folder, Rule Overrides, Appearance, and Content Maintenance."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..config import UI_ZOOM_STAGES, AppConfig, get_zoom_stage_index
+from .dialogs import RULE_OVERRIDE_SPECS
+from .icons import apply_button_icon, refresh_themed_icons
+from .ui_helpers import configure_dropdown_combo, ensure_widgets_fit, fit_button
+
+
+class SettingsView(QWidget):
+    """Top-level Settings hub tab: character storage, rule overrides, appearance, custom content."""
+
+    change_folder_requested = Signal()
+    refresh_library_requested = Signal()
+    default_overrides_changed = Signal(dict)
+    enforce_attunement_changed = Signal(bool)
+    theme_changed = Signal(str)
+    scale_changed = Signal(float)
+    import_custom_folder_requested = Signal()
+    remove_custom_folder_requested = Signal(str)
+    show_duplicates_requested = Signal()
+    reload_content_requested = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._theme: str = "dark"
+        self._syncing: bool = False
+        self._current_folder: str = ""
+        self._override_checks: dict[str, QCheckBox] = {}
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area = scroll
+
+        host = QWidget()
+        outer = QHBoxLayout(host)
+        outer.setContentsMargins(24, 20, 24, 24)
+        outer.addStretch()
+
+        col_w = QWidget()
+        col_w.setMaximumWidth(940)
+        col_w.setMinimumWidth(520)
+        col = QVBoxLayout(col_w)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(14)
+
+        hdr_t = QLabel("Settings")
+        hdr_t.setObjectName("TitleText")
+        hdr_sub = QLabel(
+            "Configure your character library folder, default rule overrides, appearance, and custom XML sources."
+        )
+        hdr_sub.setObjectName("MutedText")
+        hdr_sub.setWordWrap(True)
+        col.addWidget(hdr_t)
+        col.addWidget(hdr_sub)
+
+        # 1. Character Storage
+        storage_card = QFrame()
+        storage_card.setObjectName("SidebarCard")
+        st_l = QVBoxLayout(storage_card)
+        st_l.setContentsMargins(16, 14, 16, 14)
+        st_l.setSpacing(10)
+
+        st_title = QLabel("<b>Character Storage</b>")
+        st_desc = QLabel(
+            "Characters (.dnd5e / .dnd55e) and standalone companions (.dndcomp) are read from and saved to this folder."
+        )
+        st_desc.setObjectName("MutedText")
+        st_desc.setWordWrap(True)
+        st_l.addWidget(st_title)
+        st_l.addWidget(st_desc)
+
+        folder_row = QHBoxLayout()
+        folder_row.setSpacing(8)
+        self.lbl_folder = QLabel("")
+        self.lbl_folder.setObjectName("FolderChip")
+        self.lbl_folder.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.btn_change_folder = QPushButton("Change Folder")
+        self.btn_change_folder.setObjectName("PrimaryBtn")
+        self.btn_change_folder.clicked.connect(self.change_folder_requested.emit)
+        self.btn_open_folder = QPushButton("Open Folder")
+        self.btn_open_folder.clicked.connect(self._open_characters_folder)
+        self.btn_refresh_lib = QPushButton("Refresh Library")
+        apply_button_icon(self.btn_refresh_lib, "refresh", theme=self._theme, size=15)
+        self.btn_refresh_lib.clicked.connect(self.refresh_library_requested.emit)
+        folder_row.addWidget(self.lbl_folder, 1)
+        folder_row.addWidget(self.btn_change_folder)
+        folder_row.addWidget(self.btn_open_folder)
+        folder_row.addWidget(self.btn_refresh_lib)
+        st_l.addLayout(folder_row)
+        col.addWidget(storage_card)
+
+        # 2. Rule Overrides (Global + New Character Defaults)
+        ov_card = QFrame()
+        ov_card.setObjectName("SidebarCard")
+        ov_l = QVBoxLayout(ov_card)
+        ov_l.setContentsMargins(16, 14, 16, 14)
+        ov_l.setSpacing(8)
+
+        ov_hdr = QHBoxLayout()
+        ov_title_col = QVBoxLayout()
+        ov_title_col.setSpacing(2)
+        ov_title_col.addWidget(QLabel("<b>Rule Overrides &amp; House Rules</b>"))
+        ov_sub = QLabel(
+            "Global rules apply immediately; character overrides serve as defaults for newly created characters."
+        )
+        ov_sub.setObjectName("MutedText")
+        ov_sub.setWordWrap(True)
+        ov_title_col.addWidget(ov_sub)
+        ov_hdr.addLayout(ov_title_col, 1)
+
+        self.btn_enable_all_ov = QPushButton("Enable All")
+        self.btn_enable_all_ov.clicked.connect(lambda: self._set_all_overrides(True))
+        self.btn_reset_all_ov = QPushButton("Reset All to Rules-Legal")
+        self.btn_reset_all_ov.clicked.connect(lambda: self._set_all_overrides(False))
+        ov_hdr.addWidget(self.btn_enable_all_ov)
+        ov_hdr.addWidget(self.btn_reset_all_ov)
+        ov_l.addLayout(ov_hdr)
+
+        self.chk_enforce_attunement = QCheckBox("Enforce Magic Item Attunement Rules (max 3)")
+        self.chk_enforce_attunement.setStyleSheet("font-weight:bold;")
+        self.chk_enforce_attunement.stateChanged.connect(self._on_attunement_toggled)
+        att_hint = QLabel(
+            "Enforce the standard 3-item attunement limit (scaling up for Artificers) across all characters."
+        )
+        att_hint.setObjectName("MutedText")
+        att_hint.setWordWrap(True)
+        att_hint.setContentsMargins(22, 0, 0, 6)
+        ov_l.addWidget(self.chk_enforce_attunement)
+        ov_l.addWidget(att_hint)
+
+        for key, label, desc in RULE_OVERRIDE_SPECS:
+            chk = QCheckBox(label)
+            chk.setStyleSheet("font-weight:bold;")
+            chk.stateChanged.connect(self._on_default_overrides_changed)
+            hint = QLabel(desc)
+            hint.setObjectName("MutedText")
+            hint.setWordWrap(True)
+            hint.setContentsMargins(22, 0, 0, 4)
+            ov_l.addWidget(chk)
+            ov_l.addWidget(hint)
+            self._override_checks[key] = chk
+        col.addWidget(ov_card)
+
+        # 3. Appearance
+        app_card = QFrame()
+        app_card.setObjectName("SidebarCard")
+        ap_l = QVBoxLayout(app_card)
+        ap_l.setContentsMargins(16, 14, 16, 14)
+        ap_l.setSpacing(10)
+        ap_l.addWidget(QLabel("<b>Appearance</b>"))
+
+        ap_row = QHBoxLayout()
+        ap_row.setSpacing(10)
+        ap_row.addWidget(QLabel("Theme:"))
+        self.btn_theme_dark = QPushButton("Dark")
+        apply_button_icon(self.btn_theme_dark, "moon", theme=self._theme, size=14)
+        self.btn_theme_dark.clicked.connect(lambda: self._emit_theme("dark"))
+        self.btn_theme_light = QPushButton("Light")
+        apply_button_icon(self.btn_theme_light, "sun", theme=self._theme, size=14)
+        self.btn_theme_light.clicked.connect(lambda: self._emit_theme("light"))
+        ap_row.addWidget(self.btn_theme_dark)
+        ap_row.addWidget(self.btn_theme_light)
+        ap_row.addSpacing(20)
+        ap_row.addWidget(QLabel("UI Scale:"))
+        self.cmb_scale = QComboBox()
+        for val, name in UI_ZOOM_STAGES:
+            self.cmb_scale.addItem(f"{name} ({round(val * 100)}%)", val)
+        configure_dropdown_combo(self.cmb_scale, max_visible=len(UI_ZOOM_STAGES))
+        self.cmb_scale.currentIndexChanged.connect(self._on_scale_selected)
+        ap_row.addWidget(self.cmb_scale)
+        ap_row.addStretch()
+        ap_l.addLayout(ap_row)
+        col.addWidget(app_card)
+
+        # 4. Custom Content & Maintenance
+        cust_card = QFrame()
+        cust_card.setObjectName("SidebarCard")
+        cu_l = QVBoxLayout(cust_card)
+        cu_l.setContentsMargins(16, 14, 16, 14)
+        cu_l.setSpacing(8)
+        cu_l.addWidget(QLabel("<b>Custom XML Folders &amp; Maintenance</b>"))
+
+        self.lst_custom_dirs = QListWidget()
+        self.lst_custom_dirs.setMaximumHeight(110)
+        cu_l.addWidget(self.lst_custom_dirs)
+
+        cu_btns = QHBoxLayout()
+        self.btn_add_custom_dir = QPushButton("+ Add Custom XML Folder")
+        self.btn_add_custom_dir.clicked.connect(self.import_custom_folder_requested.emit)
+        self.btn_rem_custom_dir = QPushButton("Remove Selected")
+        self.btn_rem_custom_dir.clicked.connect(self._on_remove_custom_dir)
+        self.btn_dups = QPushButton("Duplicates (0)")
+        self.btn_dups.clicked.connect(self.show_duplicates_requested.emit)
+        self.btn_reload_content = QPushButton("Reload Content")
+        apply_button_icon(self.btn_reload_content, "refresh", theme=self._theme, size=14)
+        self.btn_reload_content.clicked.connect(self.reload_content_requested.emit)
+        cu_btns.addWidget(self.btn_add_custom_dir)
+        cu_btns.addWidget(self.btn_rem_custom_dir)
+        cu_btns.addStretch()
+        cu_btns.addWidget(self.btn_dups)
+        cu_btns.addWidget(self.btn_reload_content)
+        cu_l.addLayout(cu_btns)
+        col.addWidget(cust_card)
+
+        col.addStretch()
+        outer.addWidget(col_w, 1)
+        outer.addStretch()
+        scroll.setWidget(host)
+        root.addWidget(scroll, 1)
+        ensure_widgets_fit(self)
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = "light" if str(theme).lower() == "light" else "dark"
+        self.btn_theme_dark.setObjectName("PrimaryBtn" if self._theme == "dark" else "")
+        self.btn_theme_light.setObjectName("PrimaryBtn" if self._theme == "light" else "")
+        for btn in (self.btn_theme_dark, self.btn_theme_light):
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        refresh_themed_icons(self, self._theme)
+
+    def sync_from_config(
+        self,
+        config: AppConfig,
+        *,
+        element_count: int = 0,
+        dup_count: int = 0,
+    ) -> None:
+        self._syncing = True
+        try:
+            self._current_folder = str(config.characters_dir or "")
+            self.lbl_folder.setText(self._current_folder)
+            self.chk_enforce_attunement.setChecked(bool(config.enforce_attunement))
+            defaults = getattr(config, "default_rule_overrides", {}) or {}
+            for key, chk in self._override_checks.items():
+                chk.setChecked(bool(defaults.get(key, False)))
+
+            idx = get_zoom_stage_index(config.ui_scale)
+            self.cmb_scale.setCurrentIndex(idx)
+            self.set_theme(config.theme)
+
+            self.lst_custom_dirs.clear()
+            for cdir in config.custom_dirs:
+                self.lst_custom_dirs.addItem(cdir)
+            self.btn_dups.setText(f"Duplicates ({dup_count})")
+            fit_button(self.btn_dups)
+            if element_count:
+                self.btn_reload_content.setToolTip(f"{element_count} loaded elements")
+        finally:
+            self._syncing = False
+
+    def _open_characters_folder(self) -> None:
+        if not self._current_folder:
+            return
+        folder = Path(self._current_folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def _on_attunement_toggled(self, state: int) -> None:
+        if self._syncing:
+            return
+        self.enforce_attunement_changed.emit(bool(state))
+
+    def _on_default_overrides_changed(self) -> None:
+        if self._syncing:
+            return
+        self.default_overrides_changed.emit(
+            {k: chk.isChecked() for k, chk in self._override_checks.items() if chk.isChecked()}
+        )
+
+    def _set_all_overrides(self, enabled: bool) -> None:
+        self._syncing = True
+        try:
+            for chk in self._override_checks.values():
+                chk.setChecked(enabled)
+        finally:
+            self._syncing = False
+        self._on_default_overrides_changed()
+
+    def _emit_theme(self, theme: str) -> None:
+        if not self._syncing:
+            self.theme_changed.emit(theme)
+
+    def _on_scale_selected(self, idx: int) -> None:
+        if self._syncing:
+            return
+        val = self.cmb_scale.itemData(idx)
+        if val is not None:
+            self.scale_changed.emit(float(val))
+
+    def _on_remove_custom_dir(self) -> None:
+        it = self.lst_custom_dirs.currentItem()
+        if it is not None and it.text():
+            self.remove_custom_folder_requested.emit(it.text())

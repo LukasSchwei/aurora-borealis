@@ -150,6 +150,9 @@ _FIXED_BUTTON_OBJECT_NAMES = frozenset(
         "CharPortraitBtn",
         "NewCharDashedCard",
         "OverviewCard",
+        "IconMenuBtn",
+        "SplitBtnArrow",
+        "CreateCharPortraitBtn",
     }
 )
 
@@ -193,7 +196,7 @@ def configure_spinbox_margins(spin: QAbstractSpinBox, scale: float = 1.0) -> Non
         le.setTextMargins(0, 0, 0, 0)
         return
     s = max(0.8, min(1.2, float(scale)))
-    left_px = max(8, round(11 * s))
+    left_px = max(8, round(10 * s))
     le.setTextMargins(left_px, 0, 2, 0)
 
 

@@ -56,6 +56,7 @@ class AppConfig:
     theme: str = "dark"
     ui_scale: float = 1.0
     enforce_attunement: bool = True
+    default_rule_overrides: dict[str, bool] = field(default_factory=dict)
 
 
 def load_config(config_path: Path) -> AppConfig:
@@ -75,6 +76,13 @@ def load_config(config_path: Path) -> AppConfig:
         raw_scale = 1.0
     ui_scale = snap_ui_scale(raw_scale)
 
+    raw_ov = raw.get("default_rule_overrides", {})
+    default_rule_overrides = (
+        {str(k): bool(v) for k, v in raw_ov.items() if k and v}
+        if isinstance(raw_ov, dict)
+        else {}
+    )
+
     return AppConfig(
         characters_dir=str(raw.get("characters_dir") or default_characters_dir()),
         custom_dirs=[str(x) for x in raw.get("custom_dirs", []) if x],
@@ -84,6 +92,7 @@ def load_config(config_path: Path) -> AppConfig:
         theme="light" if str(raw.get("theme", "dark")).lower() == "light" else "dark",
         ui_scale=ui_scale,
         enforce_attunement=bool(raw.get("enforce_attunement", True)),
+        default_rule_overrides=default_rule_overrides,
     )
 
 

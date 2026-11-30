@@ -1,11 +1,11 @@
-"""Visual Homebrew XML Editor Dialog (GUI -> Aurora XML) (3.4)."""
+"""Visual Homebrew XML Editor Widget & Dialog (GUI -> Aurora XML) (3.4)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -40,39 +39,46 @@ from ..homebrew import (
 from .ui_helpers import ensure_widgets_fit
 
 
-class HomebrewEditorDialog(QDialog):
-    """GUI wizard & XML validator for creating Aurora XML homebrew packs."""
+class HomebrewEditorWidget(QWidget):
+    """Embeddable GUI wizard & XML validator for creating Aurora XML homebrew packs."""
 
-    def __init__(self, custom_dir: Path, parent=None) -> None:
+    pack_saved = Signal(Path)
+
+    def __init__(self, custom_dir: Path, show_save_button: bool = True, parent=None) -> None:
         super().__init__(parent)
         self.custom_dir = Path(custom_dir)
         self.saved_path: Optional[Path] = None
         self._specs: list[dict] = []
         self._current_idx: int = -1
         self._syncing = False
+        self._show_save_button = bool(show_save_button)
 
-        self.setWindowTitle("Visual Homebrew XML Editor")
-        self.setMinimumSize(940, 640)
         self._build_ui()
         self._add_new_element()
         ensure_widgets_fit(self)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
 
         top_bar = QHBoxLayout()
         top_bar.addWidget(QLabel("Pack File:"))
         self.txt_filename = QLineEdit("my_homebrew")
         self.txt_filename.setPlaceholderText("filename (saved as custom/homebrew/<name>.xml)")
         self.cmb_existing = QComboBox()
-        self.cmb_existing.addItem("— Load Existing Pack —", "")
-        for p in list_homebrew_files(self.custom_dir):
-            self.cmb_existing.addItem(p.name, str(p))
+        self.refresh_packs()
         btn_load = QPushButton("Load")
         btn_load.clicked.connect(self._load_selected_pack)
         top_bar.addWidget(self.txt_filename, 1)
         top_bar.addWidget(self.cmb_existing, 1)
         top_bar.addWidget(btn_load)
+
+        if self._show_save_button:
+            self.btn_save_pack = QPushButton("Save && Reload Content")
+            self.btn_save_pack.setObjectName("PrimaryBtn")
+            self.btn_save_pack.clicked.connect(self._on_save_clicked)
+            top_bar.addWidget(self.btn_save_pack)
         root.addLayout(top_bar)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -213,13 +219,16 @@ class HomebrewEditorDialog(QDialog):
         splitter.setSizes([190, 400, 350])
         root.addWidget(splitter, 1)
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Close
-        )
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Save && Reload Content")
-        buttons.accepted.connect(self._on_save_clicked)
-        buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+    def refresh_packs(self) -> None:
+        prev = self.cmb_existing.currentData() or ""
+        self.cmb_existing.blockSignals(True)
+        self.cmb_existing.clear()
+        self.cmb_existing.addItem("— Load Existing Pack —", "")
+        for p in list_homebrew_files(self.custom_dir):
+            self.cmb_existing.addItem(p.name, str(p))
+        idx = self.cmb_existing.findData(prev)
+        self.cmb_existing.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cmb_existing.blockSignals(False)
 
     def _add_new_element(self) -> None:
         self._specs.append(
@@ -371,15 +380,56 @@ class HomebrewEditorDialog(QDialog):
             self.txt_filename.setText(p.stem)
             self._refresh_list(select_row=0)
 
-    def _on_save_clicked(self) -> None:
+    def save_pack(self) -> bool:
         xml_text = self.txt_xml.toPlainText()
         ok, errs = validate_homebrew_xml(xml_text)
         if not ok:
             QMessageBox.warning(self, "Invalid Homebrew XML", "\n".join(errs))
-            return
+            return False
         fname = self.txt_filename.text().strip() or "my_homebrew"
         try:
             self.saved_path = save_homebrew_pack(xml_text, self.custom_dir, fname)
-            self.accept()
+            self.refresh_packs()
+            self.pack_saved.emit(self.saved_path)
+            return True
         except Exception as exc:
             QMessageBox.critical(self, "Save Failed", str(exc))
+            return False
+
+    def _on_save_clicked(self) -> None:
+        self.save_pack()
+
+
+class HomebrewEditorDialog(QDialog):
+    """Modal dialog wrapper around HomebrewEditorWidget for in-editor access."""
+
+    def __init__(self, custom_dir: Path, parent=None) -> None:
+        super().__init__(parent)
+        self.custom_dir = Path(custom_dir)
+        self.setWindowTitle("Visual Homebrew XML Editor")
+        self.setMinimumSize(940, 640)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(6, 6, 6, 10)
+        self.editor = HomebrewEditorWidget(self.custom_dir, show_save_button=False, parent=self)
+        root.addWidget(self.editor, 1)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Close
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Save && Reload Content")
+        buttons.accepted.connect(self._on_save_clicked)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+        ensure_widgets_fit(self)
+
+    @property
+    def saved_path(self) -> Optional[Path]:
+        return self.editor.saved_path
+
+    def __getattr__(self, name: str):
+        return getattr(self.editor, name)
+
+    def _on_save_clicked(self) -> None:
+        if self.editor.save_pack():
+            self.accept()

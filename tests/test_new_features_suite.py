@@ -670,7 +670,7 @@ class TestNewFeaturesSuite(unittest.TestCase):
             )
             try:
                 # 2.8 architectural & test invariants
-                self.assertEqual(win.screen_stack.count(), 4)
+                self.assertEqual(win.screen_stack.count(), 6)
                 self.assertEqual(win.builder_tabs_stack.count(), 10)
                 self.assertEqual(win.tbl_spells.columnCount(), 6)
                 self.assertEqual(win.tab6_right_tabs.elideMode(), Qt.TextElideMode.ElideNone)

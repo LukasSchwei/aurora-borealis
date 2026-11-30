@@ -769,10 +769,10 @@ class OverviewTabMixin:
         active_ov = sum(1 for v in self.state.rule_overrides.values() if v)
         if self.state.allow_extra_spells and not self.state.rule_overrides.get("allow_extra_spells"):
             active_ov += 1
-        self.btn_rule_overrides.setText(
-            f"Rule Overrides ({active_ov})" if active_ov else "Rule Overrides"
-        )
-        fit_button(self.btn_rule_overrides)
+        if hasattr(self, "act_editor_rule_overrides"):
+            self.act_editor_rule_overrides.setText(
+                f"Rule Overrides ({active_ov})…" if active_ov else "Rule Overrides…"
+            )
 
         bg_el = self.repo.get(self.state.background_id)
         allowed = get_55e_background_abilities(bg_el)

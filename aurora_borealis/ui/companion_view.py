@@ -99,12 +99,11 @@ class CompanionEditorView(QWidget):
         self.lbl_title.setObjectName("TitleText")
         self.lbl_badge = QLabel("Companion")
         self.lbl_badge.setObjectName("RulesetPill")
-        self.btn_save = QPushButton("Save (.dndcomp)")
-        self.btn_save.setObjectName("PrimaryBtn")
+        self.btn_save = QPushButton("• Unsaved")
+        self.btn_save.setObjectName("SaveStatusBtn")
+        self.btn_save.setProperty("save_state", "unsaved")
+        self.btn_save.setToolTip("Unsaved changes — click to save (.dndcomp)")
         self.btn_save.clicked.connect(self.save_companion)
-        self.lbl_save_status = QLabel("• Unsaved")
-        self.lbl_save_status.setObjectName("SaveStatusPill")
-        self.lbl_save_status.setProperty("status", "unsaved")
         self.btn_save_as = QPushButton("Save As")
         self.btn_save_as.clicked.connect(self.save_companion_as)
         self.btn_pdf = QPushButton("Export Companion PDF")
@@ -118,7 +117,6 @@ class CompanionEditorView(QWidget):
         tb.addWidget(self.lbl_badge)
         tb.addStretch()
         tb.addWidget(self.btn_save)
-        tb.addWidget(self.lbl_save_status)
         tb.addWidget(self.btn_save_as)
         tb.addWidget(self.btn_pdf)
         tb.addWidget(self.btn_delete)
@@ -379,45 +377,44 @@ class CompanionEditorView(QWidget):
 
         return self.tabs
 
-    def _set_save_status(self, status: str, label: str) -> None:
-        if not hasattr(self, "lbl_save_status"):
+    def _set_save_status(self, status: str, label: Optional[str] = None) -> None:
+        if not hasattr(self, "btn_save"):
             return
-        self.lbl_save_status.setText(label)
-        self.lbl_save_status.setProperty("status", status)
-        self.lbl_save_status.style().unpolish(self.lbl_save_status)
-        self.lbl_save_status.style().polish(self.lbl_save_status)
+        if status == "unsaved":
+            text = label if label is not None else "• Unsaved"
+            tip = "Unsaved changes — click to save (.dndcomp)"
+        elif status == "saved_flash":
+            text = label if label is not None else "✓ Saved!"
+            tip = "Saved!"
+        else:
+            status = "saved"
+            text = label if label is not None else "✓ Saved"
+            tip = "All changes saved (.dndcomp)"
+        self.btn_save.setText(text)
+        self.btn_save.setToolTip(tip)
+        self.btn_save.setProperty("save_state", status)
+        self.btn_save.style().unpolish(self.btn_save)
+        self.btn_save.style().polish(self.btn_save)
+        fit_button(self.btn_save)
 
     def _show_saved_feedback(self) -> None:
         self._save_flash_timer.stop()
-        self._set_save_status("saved_flash", "✓ Saved!")
-        self.btn_save.setText("✓ Saved")
-        fit_button(self.btn_save)
+        self._set_save_status("saved_flash")
         self._save_flash_timer.start(2200)
 
     def _finish_save_flash(self) -> None:
         self._save_flash_timer.stop()
-        self.btn_save.setText("Save (.dndcomp)")
-        fit_button(self.btn_save)
-        if self._dirty:
-            self._set_save_status("unsaved", "• Unsaved")
-        else:
-            self._set_save_status("saved", "✓ Saved")
+        self._set_save_status("unsaved" if self._dirty else "saved")
 
     def _mark_dirty(self) -> None:
         self._dirty = True
         if self._save_flash_timer.isActive():
             self._save_flash_timer.stop()
-        if self.btn_save.text() != "Save (.dndcomp)":
-            self.btn_save.setText("Save (.dndcomp)")
-            fit_button(self.btn_save)
-        self._set_save_status("unsaved", "• Unsaved")
+        self._set_save_status("unsaved")
 
     def _sync_ui(self) -> None:
         if not self._save_flash_timer.isActive():
-            if self._dirty:
-                self._set_save_status("unsaved", "• Unsaved")
-            else:
-                self._set_save_status("saved", "✓ Saved")
+            self._set_save_status("unsaved" if self._dirty else "saved")
         self._updating = True
         try:
             c = self.comp

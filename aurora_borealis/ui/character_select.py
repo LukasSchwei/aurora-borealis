@@ -1,18 +1,20 @@
-"""Character Selection screen backed by a configurable folder."""
+"""Character Library screen backed by a configurable folder."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -23,7 +25,7 @@ from ..config import snap_ui_scale
 from ..library import CharacterSummary
 from .dialogs import pixmap_from_portrait
 from .icons import apply_button_icon, refresh_themed_icons
-from .ui_helpers import ensure_widgets_fit, fit_button, refit_buttons
+from .ui_helpers import configure_dropdown_combo, ensure_widgets_fit, fit_button, refit_buttons
 
 
 class _ClickableCard(QFrame):
@@ -62,7 +64,7 @@ def _round_top_pixmap(pix: QPixmap, radius: float) -> QPixmap:
 
 
 class CharacterSelectView(QWidget):
-    """Screen 1: Folder-based character selection grid."""
+    """Library hub tab: Folder-based character & companion selection grid with filters."""
 
     open_character_requested = Signal(Path)
     open_companion_requested = Signal(Path)
@@ -87,6 +89,10 @@ class CharacterSelectView(QWidget):
         self._ui_scale: float = 1.0
         self._last_cols: int = 4
         self._cards: list[QWidget] = []
+        self._folder_path: str = ""
+        self._element_count: int = 0
+        self._dup_count: int = 0
+        self._index_count: int = 0
         self._resize_timer = QTimer(self)
         self._resize_timer.setSingleShot(True)
         self._resize_timer.setInterval(50)
@@ -102,76 +108,16 @@ class CharacterSelectView(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Top Bar
-        top_bar = QFrame()
-        top_bar.setObjectName("TopNavBar")
-        top_layout = QHBoxLayout(top_bar)
-        top_layout.setContentsMargins(18, 12, 18, 12)
-
-        badge = QLabel()
-        badge.setFixedSize(34, 34)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon_path = Path(__file__).resolve().parent.parent / "assets" / "aurora-borealis.svg"
-        if icon_path.is_file():
-            badge.setPixmap(QIcon(str(icon_path)).pixmap(34, 34))
-        else:
-            badge.setText("AB")
-            badge.setObjectName("PortraitFrame")
-        title_box = QVBoxLayout()
-        title_box.setSpacing(1)
-        lbl_title = QLabel("Aurora Borealis")
-        lbl_title.setObjectName("TitleText")
-        self.lbl_content_stats = QLabel("Character Library")
-        self.lbl_content_stats.setObjectName("MutedText")
-        title_box.addWidget(lbl_title)
-        title_box.addWidget(self.lbl_content_stats)
-
-        top_layout.addWidget(badge)
-        top_layout.addLayout(title_box)
-        top_layout.addStretch()
-
-        self.btn_homebrew = QPushButton("Homebrew Editor")
-        self.btn_homebrew.clicked.connect(self.open_homebrew_requested.emit)
-        self.btn_github = QPushButton("Additional Content (GitHub)")
-        self.btn_github.clicked.connect(self.open_github_requested.emit)
-        btn_import = QPushButton("Import .dnd5e / .dnd55e / .dndcomp / .aurorapack")
-        btn_import.clicked.connect(self.import_dnd5e_requested.emit)
-        btn_new_comp = QPushButton("+ New Companion")
-        btn_new_comp.clicked.connect(self.new_companion_requested.emit)
-        btn_new = QPushButton("+ New Character")
-        btn_new.setObjectName("PrimaryBtn")
-        btn_new.clicked.connect(self.new_character_requested.emit)
-
-        top_layout.addWidget(self.btn_homebrew)
-        top_layout.addWidget(self.btn_github)
-        top_layout.addWidget(btn_import)
-        top_layout.addWidget(btn_new_comp)
-        top_layout.addWidget(btn_new)
-        root.addWidget(top_bar)
-
-        # Folder & Filter Bar
+        # Clean Library Toolbar (Search, Quick Pills, Filters, ☰ Menu)
         sub_bar = QFrame()
         sub_bar.setObjectName("SubBar")
         sub_layout = QHBoxLayout(sub_bar)
         sub_layout.setContentsMargins(18, 10, 18, 10)
-
-        sub_layout.addWidget(QLabel("Characters Folder:"))
-        self.lbl_folder = QLabel("")
-        self.lbl_folder.setObjectName("FolderChip")
-        btn_change = QPushButton("Change Folder")
-        btn_change.clicked.connect(self.change_folder_requested.emit)
-        btn_refresh = QPushButton("Refresh")
-        apply_button_icon(btn_refresh, "refresh", theme=self._theme, size=15)
-        btn_refresh.clicked.connect(self.refresh_requested.emit)
-
-        sub_layout.addWidget(self.lbl_folder)
-        sub_layout.addWidget(btn_change)
-        sub_layout.addWidget(btn_refresh)
-        sub_layout.addStretch()
+        sub_layout.setSpacing(8)
 
         self.txt_search = QLineEdit()
-        self.txt_search.setPlaceholderText("Search characters by name, class, race…")
-        self.txt_search.setMinimumWidth(240)
+        self.txt_search.setPlaceholderText("Search name, race, class…")
+        self.txt_search.setMinimumWidth(200)
         self.txt_search.textChanged.connect(self._render_cards)
 
         self.btn_all = QPushButton("All (0)")
@@ -184,10 +130,85 @@ class CharacterSelectView(QWidget):
         apply_button_icon(self.btn_comp, "paw", theme=self._theme, size=15)
         self.btn_comp.clicked.connect(lambda: self._set_filter("comp"))
 
-        sub_layout.addWidget(self.txt_search)
+        sub_layout.addWidget(self.txt_search, 1)
         sub_layout.addWidget(self.btn_all)
         sub_layout.addWidget(self.btn_fav)
         sub_layout.addWidget(self.btn_comp)
+
+        # Library Filters (Ruleset, Class, Sort)
+        lbl_flt = QLabel()
+        lbl_flt.setFixedSize(16, 16)
+        lbl_flt.setToolTip("Filter & Sort Library")
+        sub_layout.addSpacing(4)
+
+        self.cmb_filter_ruleset = QComboBox()
+        self.cmb_filter_ruleset.setToolTip("Filter by Ruleset")
+        self.cmb_filter_ruleset.addItem("All Rulesets", "")
+        self.cmb_filter_ruleset.addItem("5e (2014)", "5e")
+        self.cmb_filter_ruleset.addItem("5.5e (2024)", "5.5e")
+        self.cmb_filter_ruleset.addItem("Companion", "Companion")
+        configure_dropdown_combo(self.cmb_filter_ruleset, max_visible=8)
+        self.cmb_filter_ruleset.currentIndexChanged.connect(self._render_cards)
+
+        self.cmb_filter_class = QComboBox()
+        self.cmb_filter_class.setToolTip("Filter by Class")
+        self.cmb_filter_class.addItem("All Classes", "")
+        configure_dropdown_combo(self.cmb_filter_class, max_visible=14)
+        self.cmb_filter_class.currentIndexChanged.connect(self._render_cards)
+
+        self.cmb_sort = QComboBox()
+        self.cmb_sort.setToolTip("Sort Library")
+        self.cmb_sort.addItem("Sort: Default", "default")
+        self.cmb_sort.addItem("Name (A–Z)", "name_asc")
+        self.cmb_sort.addItem("Level (High → Low)", "level_desc")
+        self.cmb_sort.addItem("Level (Low → High)", "level_asc")
+        self.cmb_sort.addItem("Recently Modified", "recent")
+        configure_dropdown_combo(self.cmb_sort, max_visible=8)
+        self.cmb_sort.currentIndexChanged.connect(self._render_cards)
+
+        self.btn_reset_filters = QPushButton("Clear")
+        self.btn_reset_filters.setToolTip("Reset all library filters")
+        self.btn_reset_filters.clicked.connect(self._reset_filters)
+        self.btn_reset_filters.hide()
+
+        self.lbl_filter_count = QLabel("")
+        self.lbl_filter_count.setObjectName("MutedText")
+        self.lbl_filter_count.hide()
+
+        sub_layout.addWidget(self.cmb_filter_ruleset)
+        sub_layout.addWidget(self.cmb_filter_class)
+        sub_layout.addWidget(self.cmb_sort)
+        sub_layout.addWidget(self.btn_reset_filters)
+        sub_layout.addWidget(self.lbl_filter_count)
+        sub_layout.addStretch()
+
+        # Three-lines (☰) Dropdown Menu (Create Character, Create Companion, Import, Refresh)
+        self.btn_library_menu = QPushButton("")
+        self.btn_library_menu.setObjectName("IconMenuBtn")
+        self.btn_library_menu.setToolTip("Library Menu")
+        self.btn_library_menu.setCursor(Qt.CursorShape.PointingHandCursor)
+        apply_button_icon(self.btn_library_menu, "menu", theme=self._theme, size=17)
+
+        self.library_menu = QMenu(self)
+        self.act_create_char = QAction("Create Character", self)
+        self.act_create_char.triggered.connect(self.new_character_requested.emit)
+        self.act_create_comp = QAction("Create Companion", self)
+        self.act_create_comp.triggered.connect(self.new_companion_requested.emit)
+        self.act_import = QAction("Import", self)
+        self.act_import.triggered.connect(self.import_dnd5e_requested.emit)
+        self.act_refresh = QAction("Refresh", self)
+        self.act_refresh.triggered.connect(self.refresh_requested.emit)
+
+        self.library_menu.addAction(self.act_create_char)
+        self.library_menu.addAction(self.act_create_comp)
+        self.library_menu.addSeparator()
+        self.library_menu.addAction(self.act_import)
+        self.library_menu.addSeparator()
+        self.library_menu.addAction(self.act_refresh)
+
+        self.btn_library_menu.clicked.connect(self._open_library_menu)
+        sub_layout.addWidget(self.btn_library_menu)
+
         root.addWidget(sub_bar)
 
         # Scrollable Character Grid
@@ -202,6 +223,25 @@ class CharacterSelectView(QWidget):
         root.addWidget(self.scroll_area, 1)
         ensure_widgets_fit(self)
 
+    def _open_library_menu(self) -> None:
+        pos = self.btn_library_menu.mapToGlobal(QPoint(0, self.btn_library_menu.height() + 4))
+        self.library_menu.exec(pos)
+
+    def _reset_filters(self) -> None:
+        self.txt_search.blockSignals(True)
+        self.txt_search.clear()
+        self.txt_search.blockSignals(False)
+        self.cmb_filter_ruleset.blockSignals(True)
+        self.cmb_filter_ruleset.setCurrentIndex(0)
+        self.cmb_filter_ruleset.blockSignals(False)
+        self.cmb_filter_class.blockSignals(True)
+        self.cmb_filter_class.setCurrentIndex(0)
+        self.cmb_filter_class.blockSignals(False)
+        self.cmb_sort.blockSignals(True)
+        self.cmb_sort.setCurrentIndex(0)
+        self.cmb_sort.blockSignals(False)
+        self._set_filter("all")
+
     def set_header_info(
         self,
         folder_path: str,
@@ -209,13 +249,35 @@ class CharacterSelectView(QWidget):
         dup_count: int,
         index_count: int,
     ) -> None:
-        self.lbl_folder.setText(folder_path)
-        dup_part = f" • {dup_count} duplicates" if dup_count else ""
-        self.lbl_content_stats.setText(
-            f"Character Library • {element_count} loaded elements{dup_part}"
-        )
-        self.btn_github.setText(f"Additional Content (GitHub: {index_count})")
-        fit_button(self.btn_github)
+        self._folder_path = folder_path
+        self._element_count = element_count
+        self._dup_count = dup_count
+        self._index_count = index_count
+
+    def _refresh_class_filter_options(self) -> None:
+        prev = self.cmb_filter_class.currentData() or ""
+        classes: set[str] = set()
+        for s in self._summaries:
+            if s.entry_kind == "companion" or not s.class_name:
+                continue
+            for part in s.class_name.split("/"):
+                tok = part.strip()
+                if not tok:
+                    continue
+                # Strip trailing level numbers like "Fighter 3" -> "Fighter"
+                tokens = tok.split()
+                if len(tokens) > 1 and tokens[-1].isdigit():
+                    tok = " ".join(tokens[:-1])
+                if tok:
+                    classes.add(tok)
+        self.cmb_filter_class.blockSignals(True)
+        self.cmb_filter_class.clear()
+        self.cmb_filter_class.addItem("All Classes", "")
+        for cname in sorted(classes, key=str.lower):
+            self.cmb_filter_class.addItem(cname, cname.lower())
+        idx = self.cmb_filter_class.findData(prev)
+        self.cmb_filter_class.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cmb_filter_class.blockSignals(False)
 
     def set_characters(self, summaries: list[CharacterSummary]) -> None:
         self._summaries = list(summaries)
@@ -227,6 +289,7 @@ class CharacterSelectView(QWidget):
         fit_button(self.btn_all)
         fit_button(self.btn_fav)
         fit_button(self.btn_comp)
+        self._refresh_class_filter_options()
         self._render_cards()
 
     def _set_filter(self, mode: str) -> None:
@@ -290,15 +353,48 @@ class CharacterSelectView(QWidget):
         self._cards.clear()
 
         q = self.txt_search.text().strip().lower()
+        rs_filter = (self.cmb_filter_ruleset.currentData() or "").strip().lower()
+        cls_filter = (self.cmb_filter_class.currentData() or "").strip().lower()
+        sort_mode = self.cmb_sort.currentData() or "default"
+
         filtered: list[CharacterSummary] = []
         for s in self._summaries:
             if self._filter_mode == "fav" and not s.favorite:
                 continue
             if self._filter_mode == "comp" and s.entry_kind != "companion":
                 continue
+            if rs_filter:
+                s_rs = (s.ruleset or ("Companion" if s.entry_kind == "companion" else "5e")).strip().lower()
+                if rs_filter == "companion":
+                    if s.entry_kind != "companion":
+                        continue
+                elif s.entry_kind == "companion" or s_rs != rs_filter:
+                    continue
+            if cls_filter:
+                if s.entry_kind == "companion" or cls_filter not in (s.class_name or "").lower():
+                    continue
             if q and q not in f"{s.name} {s.race} {s.class_name} {s.background} {s.ruleset}".lower():
                 continue
             filtered.append(s)
+
+        if sort_mode == "name_asc":
+            filtered.sort(key=lambda s: s.name.lower())
+        elif sort_mode == "level_desc":
+            filtered.sort(key=lambda s: (-s.level, s.name.lower()))
+        elif sort_mode == "level_asc":
+            filtered.sort(key=lambda s: (s.level, s.name.lower()))
+        elif sort_mode == "recent":
+            filtered.sort(key=lambda s: (-s.modified_ts, s.name.lower()))
+
+        has_active_filter = bool(
+            q or rs_filter or cls_filter or self._filter_mode != "all" or sort_mode != "default"
+        )
+        self.btn_reset_filters.setVisible(has_active_filter)
+        if has_active_filter:
+            self.lbl_filter_count.setText(f"{len(filtered)} / {len(self._summaries)}")
+            self.lbl_filter_count.show()
+        else:
+            self.lbl_filter_count.hide()
 
         card_sz = self._card_size()
         cols = self._compute_columns()
@@ -308,11 +404,18 @@ class CharacterSelectView(QWidget):
         for summary in filtered:
             self._cards.append(self._make_card(summary, card_sz))
 
-        # Dashed "+ Create New Character" square card at the end
-        new_btn = QPushButton("+\n\nNew Character\n5e / 5.5e")
+        # Dashed "+" only card at the end (no text)
+        new_btn = QPushButton("")
         new_btn.setObjectName("NewCharDashedCard")
+        new_btn.setToolTip("Create New Character")
         new_btn.setFixedSize(card_sz, card_sz)
         new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        apply_button_icon(
+            new_btn,
+            "plus",
+            theme=self._theme,
+            size=max(36, round(46 * self._ui_scale)),
+        )
         new_btn.clicked.connect(self.new_character_requested.emit)
         self._cards.append(new_btn)
 

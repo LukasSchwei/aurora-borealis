@@ -7,7 +7,6 @@ import random
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
-    QCheckBox,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -43,17 +42,6 @@ class AbilitiesTabMixin:
         btn_row.addStretch()
         btn_row.addWidget(self.lbl_point_buy)
         layout.addLayout(btn_row)
-
-        ov_row = QHBoxLayout()
-        self.chk_override_point_buy = QCheckBox("Override Point Buy (allow custom / rolled scores)")
-        self.chk_override_point_buy.stateChanged.connect(self._on_ability_overrides_toggled)
-        self.chk_override_asi_cap = QCheckBox("Allow Ability Scores Above 20")
-        self.chk_override_asi_cap.stateChanged.connect(self._on_ability_overrides_toggled)
-        ov_row.addWidget(self.chk_override_point_buy)
-        ov_row.addSpacing(12)
-        ov_row.addWidget(self.chk_override_asi_cap)
-        ov_row.addStretch()
-        layout.addLayout(ov_row)
 
         grid_box = QGroupBox("Ability Scores")
         grid = QGridLayout(grid_box)
@@ -121,8 +109,6 @@ class AbilitiesTabMixin:
     def _sync_abilities_tab(self) -> None:
         asi_cap_ov = self.state.has_override("override_asi_cap")
         pb_enforced = self._is_point_buy_enforced()
-        self.chk_override_point_buy.setChecked(self.state.has_override("override_point_buy"))
-        self.chk_override_asi_cap.setChecked(asi_cap_ov)
 
         used_pts = 0
         valid_pb = True
@@ -171,14 +157,6 @@ class AbilitiesTabMixin:
     def _step_ability(self, ab: str, delta: int) -> None:
         spn = self.ab_spinboxes[ab]
         spn.setValue(max(spn.minimum(), min(spn.maximum(), spn.value() + delta)))
-
-    def _on_ability_overrides_toggled(self) -> None:
-        if self._updating:
-            return
-        self.state.set_override("override_point_buy", self.chk_override_point_buy.isChecked())
-        self.state.set_override("override_asi_cap", self.chk_override_asi_cap.isChecked())
-        self._mark_dirty()
-        self._recalculate_and_refresh()
 
     def _on_ability_changed(self) -> None:
         if self._updating:

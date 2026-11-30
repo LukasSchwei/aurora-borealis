@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QAction, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -26,10 +26,12 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
+    QSlider,
     QSpinBox,
     QTabWidget,
     QTableWidget,
@@ -116,65 +118,140 @@ def pixmap_from_portrait(
     return scaled
 
 
+class _ClickablePortraitBox(QLabel):
+    """Clickable square portrait frame that picks an image on left-click and clears on right-click."""
+
+    def __init__(self, on_pick, on_clear, has_image_fn, parent=None) -> None:
+        super().__init__("No Image", parent)
+        self._on_pick = on_pick
+        self._on_clear = on_clear
+        self._has_image_fn = has_image_fn
+        self.setObjectName("CreateCharPortraitBox")
+        self.setFixedSize(116, 116)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Click to choose portrait (right-click to clear)")
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._on_pick()
+            event.accept()
+            return
+        if event.button() == Qt.MouseButton.RightButton and self._has_image_fn():
+            menu = QMenu(self)
+            act_clear = QAction("Clear Portrait", menu)
+            act_clear.triggered.connect(self._on_clear)
+            menu.addAction(act_clear)
+            menu.exec(event.globalPosition().toPoint())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
+class _ClickableLabel(QLabel):
+    """QLabel that invokes a callback on left-click."""
+
+    def __init__(self, text: str, on_click, parent=None) -> None:
+        super().__init__(text, parent)
+        self._on_click = on_click
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._on_click()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
+class _RulesetToggleSlider(QSlider):
+    """Binary 5e / 5.5e toggle slider where clicking anywhere on the track flips the selection."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.setObjectName("RulesetSlider")
+        self.setRange(0, 1)
+        self.setSingleStep(1)
+        self.setPageStep(1)
+        self.setValue(0)
+        self.setFixedWidth(56)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setValue(1 if self.value() == 0 else 0)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
 class NewCharacterDialog(QDialog):
-    """Modal dialog for creating a new character with 5e/5.5e ruleset and portrait."""
+    """Minimal modal dialog for creating a new character: portrait, name, and 5e/5.5e slider."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Create New Character")
-        self.setMinimumWidth(440)
+        self.setWindowTitle("Create Character")
+        self.setMinimumWidth(360)
         self.portrait_path = ""
         self.portrait_base64 = ""
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        layout.setContentsMargins(22, 20, 22, 18)
+        layout.setSpacing(14)
 
+        # 1. Portrait (click "No Image" directly — zero extra buttons)
+        self.lbl_preview = _ClickablePortraitBox(
+            self._pick_portrait,
+            self._clear_portrait,
+            lambda: bool(self.portrait_base64 or self.portrait_path),
+            self,
+        )
+        layout.addWidget(self.lbl_preview, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        # 2. Name input
+        lbl_name = QLabel("Character Name")
+        lbl_name.setObjectName("SectionHeading")
         self.txt_name = QLineEdit("New Adventurer")
+        self.txt_name.setPlaceholderText("Enter character name…")
         self.txt_name.selectAll()
-        form.addRow("Character Name:", self.txt_name)
+        layout.addWidget(lbl_name)
+        layout.addWidget(self.txt_name)
 
-        # Ruleset selection (5e vs 5.5e)
-        rs_box = QVBoxLayout()
-        self.rad_5e = QRadioButton("D&&D 5e (2014) — Classic racial ability bonuses && feats")
-        self.rad_55e = QRadioButton("D&&D 5.5e (2024 Revised) — Background ASI (+2/+1) && Origin Feat")
-        self.rad_5e.setChecked(True)
-        self._rs_group = QButtonGroup(self)
-        self._rs_group.addButton(self.rad_5e)
-        self._rs_group.addButton(self.rad_55e)
-        rs_box.addWidget(self.rad_5e)
-        rs_box.addWidget(self.rad_55e)
-        form.addRow("Ruleset:", rs_box)
-
-        # Portrait picker + preview
-        port_row = QHBoxLayout()
-        self.lbl_preview = QLabel("No Image")
-        self.lbl_preview.setObjectName("PortraitFrame")
-        self.lbl_preview.setFixedSize(72, 72)
-        self.lbl_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        btn_col = QVBoxLayout()
-        btn_pick = QPushButton("Choose Portrait")
-        btn_pick.clicked.connect(self._pick_portrait)
-        btn_clear = QPushButton("Clear")
-        btn_clear.clicked.connect(self._clear_portrait)
-        btn_col.addWidget(btn_pick)
-        btn_col.addWidget(btn_clear)
-        btn_col.addStretch()
-
-        port_row.addWidget(self.lbl_preview)
-        port_row.addLayout(btn_col)
-        port_row.addStretch()
-        form.addRow("Portrait:", port_row)
-
-        layout.addLayout(form)
+        # 3. Binary 5e <-> 5.5e slider
+        rs_row = QHBoxLayout()
+        rs_row.setSpacing(10)
+        rs_row.addStretch()
+        self.lbl_rs_5e = _ClickableLabel("5e", lambda: self.set_ruleset("5e"), self)
+        self.lbl_rs_5e.setObjectName("RulesetSliderLabel")
+        self.sld_ruleset = _RulesetToggleSlider(self)
+        self.sld_ruleset.valueChanged.connect(self._sync_ruleset_labels)
+        self.lbl_rs_55e = _ClickableLabel("5.5e", lambda: self.set_ruleset("5.5e"), self)
+        self.lbl_rs_55e.setObjectName("RulesetSliderLabel")
+        rs_row.addWidget(self.lbl_rs_5e)
+        rs_row.addWidget(self.sld_ruleset)
+        rs_row.addWidget(self.lbl_rs_55e)
+        rs_row.addStretch()
+        layout.addLayout(rs_row)
+        self._sync_ruleset_labels()
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok_btn.setText("Create")
+        ok_btn.setObjectName("PrimaryBtn")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         ensure_widgets_fit(self)
+
+    def _sync_ruleset_labels(self) -> None:
+        is_55e = self.sld_ruleset.value() == 1
+        self.lbl_rs_5e.setProperty("active", not is_55e)
+        self.lbl_rs_55e.setProperty("active", is_55e)
+        for lbl in (self.lbl_rs_5e, self.lbl_rs_55e):
+            lbl.style().unpolish(lbl)
+            lbl.style().polish(lbl)
 
     def _pick_portrait(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -187,8 +264,14 @@ class NewCharacterDialog(QDialog):
             return
         self.portrait_path = path
         self.portrait_base64 = encode_portrait_file(Path(path))
-        pix = pixmap_from_portrait(self.portrait_base64, self.portrait_path, size=72)
+        pix = pixmap_from_portrait(
+            self.portrait_base64,
+            self.portrait_path,
+            size=116,
+            rounded_radius=14.0,
+        )
         if pix:
+            self.lbl_preview.setText("")
             self.lbl_preview.setPixmap(pix)
 
     def _clear_portrait(self) -> None:
@@ -197,11 +280,15 @@ class NewCharacterDialog(QDialog):
         self.lbl_preview.clear()
         self.lbl_preview.setText("No Image")
 
+    def set_ruleset(self, ruleset: str) -> None:
+        self.sld_ruleset.setValue(1 if str(ruleset).strip() == "5.5e" else 0)
+        self._sync_ruleset_labels()
+
     def selected_name(self) -> str:
         return self.txt_name.text().strip() or "New Adventurer"
 
     def selected_ruleset(self) -> str:
-        return "5.5e" if self.rad_55e.isChecked() else "5e"
+        return "5.5e" if self.sld_ruleset.value() == 1 else "5e"
 
 
 class DuplicateReportDialog(QDialog):

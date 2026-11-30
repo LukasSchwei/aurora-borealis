@@ -1,4 +1,4 @@
-"""GitHub & 5e.tools Additional Content Manager view (.index / .xml / 5e.tools JSON)."""
+"""GitHub & 5e.tools Content Manager view (.index / .xml / 5e.tools JSON)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -33,7 +33,8 @@ from ..github_importer import (
     update_index,
 )
 from ..paths import get_os_downloads_dir
-from .icons import apply_button_icon
+from .icons import apply_button_icon, refresh_themed_icons
+from .ui_helpers import ensure_widgets_fit, fit_button
 
 
 class GitHubWorker(QThread):
@@ -109,7 +110,7 @@ class GitHubWorker(QThread):
 
 
 class GitHubContentView(QWidget):
-    """Screen 2: GitHub .index / .xml & 5e.tools manager + duplicate inspector."""
+    """Content hub tab: GitHub .index / .xml & 5e.tools manager + installed sources table."""
 
     back_requested = Signal()
     import_local_folder_requested = Signal()
@@ -122,27 +123,27 @@ class GitHubContentView(QWidget):
         self.custom_root = Path(custom_root)
         self._records: list[IndexRecord] = []
         self._worker: Optional[GitHubWorker] = None
+        self._theme: str = "dark"
         self._build_ui()
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = "light" if str(theme).lower() == "light" else "dark"
+        refresh_themed_icons(self, self._theme)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
+        root.setContentsMargins(18, 14, 18, 16)
+        root.setSpacing(12)
 
-        # Top Bar
-        top_bar = QFrame()
-        top_bar.setObjectName("TopNavBar")
-        top_layout = QHBoxLayout(top_bar)
-        top_layout.setContentsMargins(18, 12, 18, 12)
-
-        btn_back = QPushButton("Back")
-        apply_button_icon(btn_back, "arrow-left", size=15)
-        btn_back.clicked.connect(self.back_requested.emit)
+        # Compact Header Row inside Content page (hub tab bar handles top-level navigation)
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(10)
         title_col = QVBoxLayout()
-        lbl_t = QLabel("Additional Content — GitHub & 5e.tools Manager")
+        title_col.setSpacing(2)
+        lbl_t = QLabel("Content Sources")
         lbl_t.setObjectName("TitleText")
         lbl_sub = QLabel(
-            "Imports Aurora Legacy (.index/.xml, excluding 3rd-party) and 5e.tools JSON datasets."
+            "Official Aurora Legacy indexes, 5e.tools JSON datasets, and local XML packs."
         )
         lbl_sub.setObjectName("MutedText")
         title_col.addWidget(lbl_t)
@@ -151,106 +152,137 @@ class GitHubContentView(QWidget):
         self.btn_dups = QPushButton("Duplicates (0)")
         self.btn_dups.clicked.connect(self.show_duplicates_requested.emit)
 
-        self.btn_homebrew = QPushButton("Homebrew XML Editor")
-        self.btn_homebrew.clicked.connect(self.open_homebrew_requested.emit)
-
-        btn_local = QPushButton("Import Local XML Folder")
-        btn_local.clicked.connect(self.import_local_folder_requested.emit)
-
-        self.btn_official = QPushButton("Sync Official Aurora Legacy")
-        self.btn_official.clicked.connect(self.start_official_sync)
-
-        self.btn_update_all = QPushButton("Check All for Updates")
+        self.btn_update_all = QPushButton("Update All")
         self.btn_update_all.setObjectName("PrimaryBtn")
-        apply_button_icon(self.btn_update_all, "refresh", size=15)
+        apply_button_icon(self.btn_update_all, "refresh", theme=self._theme, size=15)
         self.btn_update_all.clicked.connect(self.start_update_all)
 
-        top_layout.addWidget(btn_back)
-        top_layout.addLayout(title_col, 1)
-        top_layout.addWidget(self.btn_homebrew)
-        top_layout.addWidget(self.btn_dups)
-        top_layout.addWidget(btn_local)
-        top_layout.addWidget(self.btn_official)
-        top_layout.addWidget(self.btn_update_all)
-        root.addWidget(top_bar)
+        hdr_row.addLayout(title_col, 1)
+        hdr_row.addWidget(self.btn_dups)
+        hdr_row.addWidget(self.btn_update_all)
+        root.addLayout(hdr_row)
 
-        body = QWidget()
-        body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(18, 18, 18, 18)
-        body_layout.setSpacing(12)
+        # 2-Column Quick Import Cards
+        cards_row = QHBoxLayout()
+        cards_row.setSpacing(12)
 
-        # Aurora GitHub URL Fetch Box
+        # Left Card: Quick Sources
+        quick_card = QFrame()
+        quick_card.setObjectName("SidebarCard")
+        ql = QVBoxLayout(quick_card)
+        ql.setContentsMargins(14, 12, 14, 12)
+        ql.setSpacing(10)
+        ql.addWidget(QLabel("<b>Quick Import Sources</b>"))
+
+        # Row 1: Aurora Legacy Official
+        r_leg = QHBoxLayout()
+        leg_col = QVBoxLayout()
+        leg_col.setSpacing(1)
+        leg_col.addWidget(QLabel("Aurora Legacy (Official)"))
+        leg_sub = QLabel("Core + supplement .index bundles (excluding 3rd-party).")
+        leg_sub.setObjectName("MutedText")
+        leg_col.addWidget(leg_sub)
+        self.btn_official = QPushButton("Sync Official")
+        self.btn_official.clicked.connect(self.start_official_sync)
+        r_leg.addLayout(leg_col, 1)
+        r_leg.addWidget(self.btn_official)
+        ql.addLayout(r_leg)
+
+        # Row 2: 5e.tools Dataset
+        r_5t = QHBoxLayout()
+        ft_col = QVBoxLayout()
+        ft_col.setSpacing(1)
+        ft_col.addWidget(QLabel("5e.tools Dataset"))
+        ft_sub = QLabel("Converts races, backgrounds, feats, spells, classes & items.")
+        ft_sub.setObjectName("MutedText")
+        ft_col.addWidget(ft_sub)
+        self.btn_5etools_gh = QPushButton("Sync GitHub")
+        self.btn_5etools_gh.setObjectName("PrimaryBtn")
+        self.btn_5etools_gh.clicked.connect(self.start_5etools_github)
+        self.btn_5etools_local = QPushButton("Local Folder")
+        self.btn_5etools_local.clicked.connect(self.start_5etools_local)
+        r_5t.addLayout(ft_col, 1)
+        r_5t.addWidget(self.btn_5etools_gh)
+        r_5t.addWidget(self.btn_5etools_local)
+        ql.addLayout(r_5t)
+
+        # Row 3: Local XML Folder
+        r_loc = QHBoxLayout()
+        loc_col = QVBoxLayout()
+        loc_col.setSpacing(1)
+        loc_col.addWidget(QLabel("Local XML Folder"))
+        loc_sub = QLabel("Add an external directory containing Aurora .xml files.")
+        loc_sub.setObjectName("MutedText")
+        loc_col.addWidget(loc_sub)
+        self.btn_local = QPushButton("Import Folder")
+        self.btn_local.clicked.connect(self.import_local_folder_requested.emit)
+        r_loc.addLayout(loc_col, 1)
+        r_loc.addWidget(self.btn_local)
+        ql.addLayout(r_loc)
+        ql.addStretch()
+
+        # Right Card: Custom GitHub URL + Activity Log
         fetch_card = QFrame()
         fetch_card.setObjectName("SidebarCard")
         fc_layout = QVBoxLayout(fetch_card)
         fc_layout.setContentsMargins(14, 12, 14, 12)
         fc_layout.setSpacing(8)
 
-        hdr = QHBoxLayout()
-        hdr.addWidget(QLabel("<b>Add Aurora GitHub .index or .xml URL</b>"))
-        hdr.addStretch()
-        hint = QLabel("Auto-converts github.com/.../blob/... → raw.githubusercontent.com")
+        url_hdr = QHBoxLayout()
+        url_hdr.addWidget(QLabel("<b>Install from GitHub URL (.index / .xml)</b>"))
+        url_hdr.addStretch()
+        hint = QLabel("Auto-converts github.com/.../blob/... → raw")
         hint.setObjectName("MutedText")
-        hdr.addWidget(hint)
-        fc_layout.addLayout(hdr)
+        url_hdr.addWidget(hint)
+        fc_layout.addLayout(url_hdr)
 
         url_row = QHBoxLayout()
         self.txt_url = QLineEdit(
             "https://raw.githubusercontent.com/AuroraLegacy/elements/master/core.index"
         )
+        self.btn_download = QPushButton("Install")
+        self.btn_download.setObjectName("PrimaryBtn")
+        self.btn_download.clicked.connect(self._on_download_clicked)
+        url_row.addWidget(self.txt_url, 1)
+        url_row.addWidget(self.btn_download)
+        fc_layout.addLayout(url_row)
+
         self.chk_exclude_3rd_party = QCheckBox("Exclude 3rd-party bundles")
         self.chk_exclude_3rd_party.setChecked(False)
         self.chk_exclude_3rd_party.setToolTip(
             "When checked, skips third-party index bundles included inside master .index files."
         )
-        self.btn_download = QPushButton("Download && Install")
-        self.btn_download.setObjectName("PrimaryBtn")
-        self.btn_download.clicked.connect(self._on_download_clicked)
-        url_row.addWidget(self.txt_url, 1)
-        url_row.addWidget(self.chk_exclude_3rd_party)
-        url_row.addWidget(self.btn_download)
-        fc_layout.addLayout(url_row)
-
-        # 5e.tools Importer Row
-        ft_card = QFrame()
-        ft_card.setObjectName("SidebarCard")
-        ft_layout = QHBoxLayout(ft_card)
-        ft_layout.setContentsMargins(14, 12, 14, 12)
-        ft_info = QVBoxLayout()
-        ft_info.addWidget(QLabel("<b>5e.tools JSON Data Importer</b>"))
-        ft_sub = QLabel(
-            "Converts 5e.tools data (races, backgrounds, feats, spells, classes, items) into Aurora XML."
-        )
-        ft_sub.setObjectName("MutedText")
-        ft_info.addWidget(ft_sub)
-        ft_layout.addLayout(ft_info, 1)
-
-        self.btn_5etools_gh = QPushButton("Download 5e.tools Data (GitHub)")
-        self.btn_5etools_gh.setObjectName("PrimaryBtn")
-        self.btn_5etools_gh.clicked.connect(self.start_5etools_github)
-        self.btn_5etools_local = QPushButton("Import Local 5e.tools Folder")
-        self.btn_5etools_local.clicked.connect(self.start_5etools_local)
-        ft_layout.addWidget(self.btn_5etools_gh)
-        ft_layout.addWidget(self.btn_5etools_local)
+        fc_layout.addWidget(self.chk_exclude_3rd_party)
 
         self.txt_log = QPlainTextEdit()
         self.txt_log.setReadOnly(True)
-        self.txt_log.setMaximumHeight(92)
+        self.txt_log.setMaximumHeight(78)
         self.txt_log.setPlainText(
-            "Ready. Paste an Aurora .index/.xml URL, sync Official Aurora Legacy, or import 5e.tools JSON data."
+            "Ready. Sync Official Aurora Legacy, import 5e.tools JSON, or paste a GitHub .index/.xml URL."
         )
-        fc_layout.addWidget(self.txt_log)
-        body_layout.addWidget(fetch_card)
-        body_layout.addWidget(ft_card)
+        fc_layout.addWidget(self.txt_log, 1)
 
-        # Installed Table
+        cards_row.addWidget(quick_card, 1)
+        cards_row.addWidget(fetch_card, 1)
+        root.addLayout(cards_row)
+
+        # Installed Sources Table Header & Live Search
         tbl_hdr = QHBoxLayout()
-        tbl_hdr.addWidget(QLabel("<b>Installed Content Sources</b>"))
-        tbl_hdr.addStretch()
+        tbl_hdr.setSpacing(8)
+        tbl_hdr.addWidget(QLabel("<b>Installed Sources</b>"))
+        self.lbl_source_count = QLabel("0")
+        self.lbl_source_count.setObjectName("RulesetPill")
+        tbl_hdr.addWidget(self.lbl_source_count)
         lbl_loc = QLabel(f"Stored in {self.custom_root}")
         lbl_loc.setObjectName("MutedText")
-        tbl_hdr.addWidget(lbl_loc)
-        body_layout.addLayout(tbl_hdr)
+        tbl_hdr.addWidget(lbl_loc, 1)
+
+        self.txt_source_search = QLineEdit()
+        self.txt_source_search.setPlaceholderText("Filter installed sources…")
+        self.txt_source_search.setMaximumWidth(260)
+        self.txt_source_search.textChanged.connect(self._refresh_table)
+        tbl_hdr.addWidget(self.txt_source_search)
+        root.addLayout(tbl_hdr)
 
         self.tbl_indexes = QTableWidget(0, 5)
         self.tbl_indexes.setHorizontalHeaderLabels(
@@ -264,12 +296,12 @@ class GitHubContentView(QWidget):
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         self.tbl_indexes.verticalHeader().setVisible(False)
         self.tbl_indexes.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        body_layout.addWidget(self.tbl_indexes, 1)
-
-        root.addWidget(body, 1)
+        root.addWidget(self.tbl_indexes, 1)
+        ensure_widgets_fit(self)
 
     def set_duplicate_count(self, count: int) -> None:
         self.btn_dups.setText(f"Duplicates ({count})")
+        fit_button(self.btn_dups)
 
     def set_installed_indexes(self, raw_list: list[dict]) -> None:
         self._records = []
@@ -293,30 +325,42 @@ class GitHubContentView(QWidget):
         self._refresh_table()
 
     def _refresh_table(self) -> None:
-        self.tbl_indexes.setRowCount(len(self._records))
+        q = self.txt_source_search.text().strip().lower() if hasattr(self, "txt_source_search") else ""
+        visible_rows: list[tuple[int, IndexRecord]] = [
+            (idx, rec)
+            for idx, rec in enumerate(self._records)
+            if not q or q in f"{rec.name} {rec.url} {rec.version} {rec.slug}".lower()
+        ]
+        if hasattr(self, "lbl_source_count"):
+            if q:
+                self.lbl_source_count.setText(f"{len(visible_rows)} / {len(self._records)}")
+            else:
+                self.lbl_source_count.setText(str(len(self._records)))
+
+        self.tbl_indexes.setRowCount(len(visible_rows))
         max_action_w = 150
-        for r, rec in enumerate(self._records):
-            self.tbl_indexes.setItem(r, 0, QTableWidgetItem(rec.name))
-            self.tbl_indexes.setItem(r, 1, QTableWidgetItem(rec.url))
-            self.tbl_indexes.setItem(r, 2, QTableWidgetItem(rec.version))
-            self.tbl_indexes.setItem(r, 3, QTableWidgetItem(f"{rec.file_count} files"))
+        for row_idx, (rec_idx, rec) in enumerate(visible_rows):
+            self.tbl_indexes.setItem(row_idx, 0, QTableWidgetItem(rec.name))
+            self.tbl_indexes.setItem(row_idx, 1, QTableWidgetItem(rec.url))
+            self.tbl_indexes.setItem(row_idx, 2, QTableWidgetItem(rec.version))
+            self.tbl_indexes.setItem(row_idx, 3, QTableWidgetItem(f"{rec.file_count} files"))
 
             actions = QWidget()
             al = QHBoxLayout(actions)
             al.setContentsMargins(6, 4, 6, 4)
             al.setSpacing(6)
             btn_upd = QPushButton("Update")
-            btn_upd.clicked.connect(lambda _=False, idx=r: self._update_single(idx))
+            btn_upd.clicked.connect(lambda _=False, idx=rec_idx: self._update_single(idx))
             btn_rem = QPushButton("Remove")
             btn_rem.setObjectName("DangerBtn")
-            btn_rem.clicked.connect(lambda _=False, idx=r: self._remove_single(idx))
+            btn_rem.clicked.connect(lambda _=False, idx=rec_idx: self._remove_single(idx))
             al.addWidget(btn_upd)
             al.addWidget(btn_rem)
             actions.adjustSize()
             hint = actions.sizeHint()
             max_action_w = max(max_action_w, hint.width() + 12)
-            self.tbl_indexes.setRowHeight(r, max(42, hint.height() + 6))
-            self.tbl_indexes.setCellWidget(r, 4, actions)
+            self.tbl_indexes.setRowHeight(row_idx, max(42, hint.height() + 6))
+            self.tbl_indexes.setCellWidget(row_idx, 4, actions)
         self.tbl_indexes.setColumnWidth(4, max_action_w)
 
     def _set_busy(self, busy: bool) -> None:
@@ -326,6 +370,7 @@ class GitHubContentView(QWidget):
             self.btn_update_all,
             self.btn_5etools_gh,
             self.btn_5etools_local,
+            self.btn_local,
         ):
             btn.setEnabled(not busy)
 

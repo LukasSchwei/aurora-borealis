@@ -452,7 +452,8 @@ class FeatureSuiteTests(unittest.TestCase):
             win._recalculate_and_refresh()
             self.assertEqual(win.tbl_animal_forms.rowCount(), 0)
 
-            win.chk_override_animal_forms.setChecked(True)
+            win.state.set_override("allow_all_animal_forms", True)
+            win._recalculate_and_refresh()
             app.processEvents()
             self.assertTrue(win.state.has_override("allow_all_animal_forms"))
             self.assertGreater(win.tbl_animal_forms.rowCount(), 10)

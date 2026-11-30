@@ -159,7 +159,8 @@ class UiAndRuleBugfixTests(unittest.TestCase):
             self.assertTrue(win.ab_plus_btns["dexterity"].isEnabled())
 
             # Override Point Buy unlocks up to 20; Override ASI Cap unlocks up to 30
-            win.chk_override_point_buy.setChecked(True)
+            win.state.set_override("override_point_buy", True)
+            win._recalculate_and_refresh()
             self.assertFalse(win._is_point_buy_enforced())
             win.ab_spinboxes["strength"].setValue(20)
             self.assertEqual(win.state.abilities["strength"], 20)
@@ -169,14 +170,16 @@ class UiAndRuleBugfixTests(unittest.TestCase):
             # Without override_asi_cap, total is capped at 20
             self.assertEqual(win.computed.ability_totals["strength"], 20)
 
-            win.chk_override_asi_cap.setChecked(True)
+            win.state.set_override("override_asi_cap", True)
+            win._recalculate_and_refresh()
             app.processEvents()
             self.assertEqual(win.ab_spinboxes["strength"].maximum(), 30)
             self.assertEqual(win.computed.ability_totals["strength"], 24)
 
             # Manual Proficiency Override (Saves, Skills + Expertise, Extra Proficiencies + Persistence)
             self.assertFalse(win.computed.saving_throws["constitution"].proficient)
-            win.chk_override_proficiencies.setChecked(True)
+            win.state.set_override("override_proficiencies", True)
+            win._recalculate_and_refresh()
             win._on_save_cell_clicked(2, 1)  # CON save
             self.assertTrue(win.computed.saving_throws["constitution"].proficient)
 
@@ -785,6 +788,9 @@ class UiAndRuleBugfixTests(unittest.TestCase):
                 "CharPortraitBtn",
                 "NewCharDashedCard",
                 "OverviewCard",
+                "IconMenuBtn",
+                "SplitBtnArrow",
+                "CreateCharPortraitBtn",
             }
             for btn in win.findChildren(QPushButton):
                 if btn.objectName() in fixed_names or not btn.text().strip():
@@ -795,7 +801,8 @@ class UiAndRuleBugfixTests(unittest.TestCase):
             # Scaling up widens buttons & columns so nothing truncates at 120% (Extra Large)
             win.apply_scale(1.2, persist=False)
             app.processEvents()
-            self.assertGreaterEqual(win.btn_rule_overrides.minimumWidth(), win.btn_rule_overrides.sizeHint().width())
+            self.assertGreaterEqual(win.btn_level_up.minimumWidth(), win.btn_level_up.sizeHint().width())
+            self.assertGreaterEqual(win.btn_export_pdf.minimumWidth(), win.btn_export_pdf.sizeHint().width())
 
             win.current_file = p / "dummy.dnd5e"
             win._dirty = False

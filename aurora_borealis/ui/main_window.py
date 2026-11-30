@@ -41,11 +41,13 @@ from ..engine import RulesEngine
 from ..loader import ContentRepository
 from ..models import CharacterState, ComputedCharacter, Element
 from ..paths import get_config_path, get_custom_dir, get_templates_dir
-from ..platform_utils import is_windows
+from ..platform_utils import apply_windows_taskbar_icon, destroy_windows_icons, is_windows
 from .character_select import CharacterSelectView
 from .companion_view import CompanionEditorView
 from .github_view import GitHubContentView
-from .icons import apply_button_icon, refresh_themed_icons
+from .homebrew_editor import HomebrewEditorWidget
+from .icons import apply_button_icon, build_app_icon, refresh_themed_icons
+from .settings_view import SettingsView
 from .styles import get_stylesheet
 from .tabs.abilities_tab import AbilitiesTabMixin
 from .tabs.animal_forms_tab import AnimalFormsTabMixin
@@ -68,6 +70,7 @@ from .ui_helpers import (
     set_global_ui_scale,
 )
 from .widgets.catalog_selector import _CatalogSelectorTab
+from .widgets.hub_bar import build_builder_top_bar, build_hub_tab_bar
 from .widgets.item_icons import (
     _equip_rarity_icon,
     _equip_type_icon,
@@ -166,11 +169,11 @@ class MainWindow(
         self.setMouseTracking(True)
         assets_dir = Path(__file__).resolve().parent.parent / "assets"
         self._icon_path = assets_dir / "aurora-borealis.svg"
-        win_icon = assets_dir / ("aurora-borealis.ico" if is_windows() else "aurora-borealis.svg")
-        if not win_icon.is_file():
-            win_icon = self._icon_path
-        if win_icon.is_file():
-            self.setWindowIcon(QIcon(str(win_icon)))
+        self._ico_path = assets_dir / "aurora-borealis.ico"
+        self._win_hicons: tuple[int, int] = (0, 0)
+        app_icon = build_app_icon(assets_dir)
+        if not app_icon.isNull():
+            self.setWindowIcon(app_icon)
         install_global_wheel_filter(QApplication.instance())
         self.resize(1520, 940)
 
@@ -184,6 +187,10 @@ class MainWindow(
             cat_tab.set_theme(self.config.theme)
         if hasattr(self, "select_view") and hasattr(self.select_view, "set_theme"):
             self.select_view.set_theme(self.config.theme)
+        if hasattr(self, "github_view") and hasattr(self.github_view, "set_theme"):
+            self.github_view.set_theme(self.config.theme)
+        if hasattr(self, "settings_view") and hasattr(self.settings_view, "set_theme"):
+            self.settings_view.set_theme(self.config.theme)
         self.apply_scale(self.config.ui_scale, persist=False)
 
         self.refresh_library()
@@ -233,12 +240,13 @@ class MainWindow(
         self.title_bar.btn_scale_plus.clicked.connect(lambda: self._step_scale_stage(1))
         self.title_bar.cmb_scale_stage.currentIndexChanged.connect(self._on_scale_stage_selected)
         shell_layout.addWidget(self.title_bar)
+        shell_layout.addWidget(build_hub_tab_bar(self))
 
         self.screen_stack = QStackedWidget()
         shell_layout.addWidget(self.screen_stack, 1)
         self.setCentralWidget(shell)
 
-        # Screen 0: Character Selection
+        # Screen 0: Library
         self.select_view = CharacterSelectView()
         self.select_view.open_character_requested.connect(self.open_character_file)
         self.select_view.open_companion_requested.connect(self.open_companion_file)
@@ -253,20 +261,37 @@ class MainWindow(
         self.select_view.change_folder_requested.connect(self._change_characters_folder)
         self.select_view.refresh_requested.connect(self.refresh_library)
         self.select_view.open_github_requested.connect(self.show_github_manager)
-        self.select_view.open_homebrew_requested.connect(self.open_homebrew_editor)
+        self.select_view.open_homebrew_requested.connect(self.show_homebrew_tab)
 
-        # Screen 1: GitHub & 5e.tools Content Manager
+        # Screen 1: Content (GitHub & 5e.tools Content Manager)
         self.github_view = GitHubContentView(self.custom_dir)
         self.github_view.back_requested.connect(self.show_character_select)
         self.github_view.import_local_folder_requested.connect(self.import_custom_folder)
         self.github_view.show_duplicates_requested.connect(self.show_duplicates_dialog)
-        self.github_view.open_homebrew_requested.connect(self.open_homebrew_editor)
+        self.github_view.open_homebrew_requested.connect(self.show_homebrew_tab)
         self.github_view.content_changed.connect(self._on_github_content_changed)
 
-        # Screen 2: 10-Tab Clickable Character Builder
+        # Screen 2: Homebrew Tab
+        self.homebrew_view = HomebrewEditorWidget(self.custom_dir)
+        self.homebrew_view.pack_saved.connect(self._on_homebrew_pack_saved)
+
+        # Screen 3: Settings Tab
+        self.settings_view = SettingsView()
+        self.settings_view.change_folder_requested.connect(self._change_characters_folder)
+        self.settings_view.refresh_library_requested.connect(self.refresh_library)
+        self.settings_view.default_overrides_changed.connect(self._on_default_overrides_changed)
+        self.settings_view.enforce_attunement_changed.connect(self._on_settings_attunement_changed)
+        self.settings_view.theme_changed.connect(lambda th: self.apply_theme(th, persist=True))
+        self.settings_view.scale_changed.connect(lambda sc: self.apply_scale(sc, persist=True))
+        self.settings_view.import_custom_folder_requested.connect(self.import_custom_folder)
+        self.settings_view.remove_custom_folder_requested.connect(self.remove_custom_folder)
+        self.settings_view.show_duplicates_requested.connect(self.show_duplicates_dialog)
+        self.settings_view.reload_content_requested.connect(self.reload_repository)
+
+        # Screen 4: 10-Tab Clickable Character Builder
         self.builder_view = self._build_builder_screen()
 
-        # Screen 3: Standalone Companion Sheet & Editor (.dndcomp)
+        # Screen 5: Standalone Companion Sheet & Editor (.dndcomp)
         self._editing_attached_companion_idx: Optional[int] = None
         self.companion_view = CompanionEditorView()
         self.companion_view.set_characters_dir(self._characters_dir())
@@ -276,10 +301,48 @@ class MainWindow(
 
         self.screen_stack.addWidget(self.select_view)
         self.screen_stack.addWidget(self.github_view)
+        self.screen_stack.addWidget(self.homebrew_view)
+        self.screen_stack.addWidget(self.settings_view)
         self.screen_stack.addWidget(self.builder_view)
         self.screen_stack.addWidget(self.companion_view)
+        self.screen_stack.currentChanged.connect(self._sync_hub_tabs)
+        self._sync_hub_tabs()
         ensure_widgets_fit(self)
         self._update_status_summary()
+
+    def _sync_hub_tabs(self) -> None:
+        if not hasattr(self, "hub_tab_bar"):
+            return
+        cur = self.screen_stack.currentWidget()
+        hub_map = (
+            (self.btn_hub_library, self.select_view),
+            (self.btn_hub_content, self.github_view),
+            (self.btn_hub_homebrew, self.homebrew_view),
+            (self.btn_hub_settings, self.settings_view),
+        )
+        is_hub = any(cur is page for _btn, page in hub_map)
+        self.hub_tab_bar.setVisible(is_hub)
+        for btn, page in hub_map:
+            btn.setProperty("active", cur is page)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            fit_button(btn)
+
+    def _on_homebrew_pack_saved(self, saved_path: Path) -> None:
+        self.reload_repository()
+        self.statusBar().showMessage(f"Saved homebrew pack {saved_path.name} and reloaded content")
+
+    def _on_default_overrides_changed(self, overrides: dict) -> None:
+        self.config.default_rule_overrides = {str(k): bool(v) for k, v in overrides.items() if v}
+        self._save_config()
+
+    def _on_settings_attunement_changed(self, enabled: bool) -> None:
+        self.config.enforce_attunement = bool(enabled)
+        self._save_config()
+        if self.screen_stack.currentWidget() is self.builder_view:
+            self._sync_equipment_tab()
+        else:
+            self._sync_equipment_tab()
 
     def apply_theme(self, theme: str, persist: bool = True) -> None:
         normalized = "light" if str(theme).lower() == "light" else "dark"
@@ -290,8 +353,10 @@ class MainWindow(
         refresh_themed_icons(self, normalized)
         for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
             cat_tab.set_theme(normalized)
-        if hasattr(self, "select_view") and hasattr(self.select_view, "set_theme"):
-            self.select_view.set_theme(normalized)
+        for view_name in ("select_view", "github_view", "settings_view"):
+            view = getattr(self, view_name, None)
+            if view is not None and hasattr(view, "set_theme"):
+                view.set_theme(normalized)
         if persist:
             save_config(self.config, self.config_path)
 
@@ -376,6 +441,12 @@ class MainWindow(
                     self._select_view_scale_dirty = False
                 else:
                     self._select_view_scale_dirty = True
+            if hasattr(self, "settings_view"):
+                self.settings_view.sync_from_config(
+                    self.config,
+                    element_count=len(self.repo.by_id),
+                    dup_count=len(self.repo.duplicates),
+                )
         finally:
             self.setUpdatesEnabled(True)
         if persist:
@@ -495,18 +566,44 @@ class MainWindow(
             self.select_view.set_ui_scale(self.config.ui_scale)
             self._select_view_scale_dirty = False
         self.screen_stack.setCurrentWidget(self.select_view)
-        self.title_bar.set_breadcrumb("Character Library")
+        self.title_bar.set_breadcrumb("Library")
 
     def show_github_manager(self) -> None:
         if not self.confirm_leave_character():
             return
         self.github_view.set_duplicate_count(len(self.repo.duplicates))
         self.screen_stack.setCurrentWidget(self.github_view)
-        self.title_bar.set_breadcrumb("Additional Content")
+        self.title_bar.set_breadcrumb("Content")
+
+    def show_homebrew_tab(self) -> None:
+        if not self.confirm_leave_character():
+            return
+        self.homebrew_view.refresh_packs()
+        self.screen_stack.setCurrentWidget(self.homebrew_view)
+        self.title_bar.set_breadcrumb("Homebrew")
+
+    def show_settings_tab(self) -> None:
+        if not self.confirm_leave_character():
+            return
+        self.settings_view.sync_from_config(
+            self.config,
+            element_count=len(self.repo.by_id),
+            dup_count=len(self.repo.duplicates),
+        )
+        self.screen_stack.setCurrentWidget(self.settings_view)
+        self.title_bar.set_breadcrumb("Settings")
 
     def show_builder(self) -> None:
         self.screen_stack.setCurrentWidget(self.builder_view)
         self.title_bar.set_breadcrumb(self.state.name or "New Adventurer")
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        if is_windows() and self._win_hicons == (0, 0):
+            try:
+                self._win_hicons = apply_windows_taskbar_icon(int(self.winId()), self._ico_path)
+            except Exception:
+                pass
 
     def _mark_dirty(self) -> None:
         if not self._updating:
@@ -539,11 +636,13 @@ class MainWindow(
     def closeEvent(self, event) -> None:  # type: ignore[override]
         if self.confirm_leave_character():
             event.accept()
+            destroy_windows_icons(self._win_hicons)
+            self._win_hicons = (0, 0)
         else:
             event.ignore()
 
     # ------------------------------------------------------------------
-    # Screen 2: 10-Tab Clickable Character Builder
+    # Screen 4: 10-Tab Clickable Character Builder
     # ------------------------------------------------------------------
     def _build_builder_screen(self) -> QWidget:
         root = QWidget()
@@ -552,68 +651,7 @@ class MainWindow(
         root_layout.setSpacing(0)
 
         # Row 1: Identity & Actions Bar
-        top_bar = QFrame()
-        top_bar.setObjectName("TopNavBar")
-        tb_layout = QHBoxLayout(top_bar)
-        tb_layout.setContentsMargins(14, 8, 14, 8)
-
-        btn_back = QPushButton("Characters")
-        apply_button_icon(btn_back, "arrow-left", size=15)
-        btn_back.clicked.connect(self.show_character_select)
-        self.lbl_top_name = QLabel("New Adventurer")
-        self.lbl_top_name.setObjectName("TitleText")
-        self.lbl_top_sub = QLabel("Lv 1")
-        self.lbl_top_sub.setObjectName("RulesetPill")
-        self.lbl_top_ruleset = QLabel("5e")
-        self.lbl_top_ruleset.setObjectName("RulesetPill")
-
-        tb_layout.addWidget(btn_back)
-        tb_layout.addWidget(self.lbl_top_name)
-        tb_layout.addWidget(self.lbl_top_sub)
-        tb_layout.addWidget(self.lbl_top_ruleset)
-        tb_layout.addStretch()
-
-        self.btn_rule_overrides = QPushButton("Rule Overrides")
-        apply_button_icon(self.btn_rule_overrides, "settings", size=15)
-        self.btn_rule_overrides.clicked.connect(self.open_rule_overrides_dialog)
-        self.btn_level_up = QPushButton("Level Up")
-        apply_button_icon(self.btn_level_up, "arrow-up-circle", size=15)
-        self.btn_level_up.clicked.connect(self.open_level_up_wizard)
-        self.btn_planner = QPushButton("Build Planner")
-        self.btn_planner.clicked.connect(self.open_build_planner)
-        self.btn_homebrew = QPushButton("Homebrew")
-        self.btn_homebrew.clicked.connect(self.open_homebrew_editor)
-        btn_bundle = QPushButton("Export Bundle")
-        btn_bundle.clicked.connect(self.export_bundle_dialog)
-        self.btn_save = QPushButton("Save")
-        self.btn_save.setObjectName("PrimaryBtn")
-        self.btn_save.clicked.connect(self.save_character)
-        self.lbl_save_status = QLabel("• Unsaved")
-        self.lbl_save_status.setObjectName("SaveStatusPill")
-        self.lbl_save_status.setProperty("status", "unsaved")
-        self.lbl_save_status.setToolTip("Character save status (Ctrl+S to save)")
-        btn_pdf = QPushButton("Export Official PDF")
-        btn_pdf.clicked.connect(self.export_pdf_dialog)
-        btn_gh = QPushButton("Content (GitHub / 5e.tools)")
-        btn_gh.clicked.connect(self.show_github_manager)
-
-        tb_layout.addWidget(self.btn_rule_overrides)
-        tb_layout.addWidget(self.btn_level_up)
-        tb_layout.addWidget(self.btn_planner)
-        tb_layout.addWidget(self.btn_homebrew)
-        tb_layout.addWidget(btn_bundle)
-        tb_layout.addWidget(self.btn_save)
-        tb_layout.addWidget(self.lbl_save_status)
-        tb_layout.addWidget(btn_pdf)
-        tb_layout.addWidget(btn_gh)
-        self.top_bar_scroll = QScrollArea()
-        self.top_bar_scroll.setWidgetResizable(True)
-        self.top_bar_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.top_bar_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.top_bar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.top_bar_scroll.setWidget(top_bar)
-        self.top_bar_scroll.setFixedHeight(max(50, top_bar.sizeHint().height() + 4))
-        root_layout.addWidget(self.top_bar_scroll)
+        root_layout.addWidget(build_builder_top_bar(self))
 
         # Row 2: Dedicated 10-Tab Clickable Bar
         tab_bar = QFrame()

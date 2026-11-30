@@ -213,12 +213,12 @@ class AuroraBorealisTests(unittest.TestCase):
             self.assertEqual(win.state.class_id, "")
             self.assertEqual(win.state.background_id, "")
 
-            # 3 screens + 10 builder tabs
+            # 6 screens + 10 builder tabs
             self.assertEqual(win.screen_stack.currentIndex(), 0)
             win.show_github_manager()
-            self.assertEqual(win.screen_stack.currentIndex(), 1)
+            self.assertIs(win.screen_stack.currentWidget(), win.github_view)
             win.show_builder()
-            self.assertEqual(win.screen_stack.currentIndex(), 2)
+            self.assertIs(win.screen_stack.currentWidget(), win.builder_view)
             self.assertEqual(win.builder_tabs_stack.count(), 10)
 
             win.spn_level.setValue(4)
@@ -232,7 +232,7 @@ class AuroraBorealisTests(unittest.TestCase):
             self.assertTrue(win._dirty)
             self.assertEqual(win.state.race_id, "ID_RACE_DRAGONBORN")
             self.assertEqual(win.state.class_id, "ID_WOTC_PHB_CLASS_WIZARD")
-            self.assertFalse(win.chk_manual_spells.isChecked())
+            self.assertFalse(win.state.has_override("allow_extra_spells"))
             self.assertFalse(win.state.allow_extra_spells)
             self.assertGreater(win.tbl_spell_catalog.rowCount(), 0)
             self.assertGreater(win.tbl_equip_catalog.rowCount(), 0)
@@ -270,7 +270,7 @@ class AuroraBorealisTests(unittest.TestCase):
             self.assertEqual(_item_rarity_info(vr_el)[:3], (4, "V", "Very Rare"))
 
             dlg = NewCharacterDialog(win)
-            dlg.rad_55e.setChecked(True)
+            dlg.set_ruleset("5.5e")
             self.assertEqual(dlg.selected_ruleset(), "5.5e")
 
             dup_dlg = DuplicateReportDialog(self.repo.duplicates, win)
@@ -590,8 +590,8 @@ class AuroraBorealisTests(unittest.TestCase):
                 cb4.setChecked(True)
                 self.assertTrue(mock_info.called)
                 self.assertFalse(win.state.inventory[3].attuned)
-            # Disabling enforcement allows 4th attuned item
-            win.chk_enforce_attunement.setChecked(False)
+            # Disabling enforcement in Settings allows 4th attuned item
+            win.settings_view.chk_enforce_attunement.setChecked(False)
             cb4 = win.tbl_inventory.cellWidget(3, 4)
             cb4.setChecked(True)
             self.assertTrue(win.state.inventory[3].attuned)

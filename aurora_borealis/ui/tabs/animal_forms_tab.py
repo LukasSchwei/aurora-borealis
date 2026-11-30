@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QHeaderView,
@@ -40,10 +39,7 @@ class AnimalFormsTabMixin:
         self.lbl_animal_access = QLabel("Wild Shape / Animal Forms")
         self.lbl_animal_access.setObjectName("AccentText")
         self.lbl_animal_access.setWordWrap(True)
-        self.chk_override_animal_forms = QCheckBox("Allow all animal forms (manual override)")
-        self.chk_override_animal_forms.stateChanged.connect(self._on_animal_override_toggled)
         af_hdr.addWidget(self.lbl_animal_access, 1)
-        af_hdr.addWidget(self.chk_override_animal_forms)
         fw_l.addLayout(af_hdr)
 
         af_filter = QHBoxLayout()
@@ -115,8 +111,6 @@ class AnimalFormsTabMixin:
 
     def _sync_animal_forms_tab(self) -> None:
         access = compute_animal_form_access(self.state, self.computed, self.repo)
-        ov_all = self.state.has_override("allow_all_animal_forms")
-        self.chk_override_animal_forms.setChecked(ov_all)
         known_names = [
             (f.name if (f := find_animal_form(fid, self.state)) is not None else fid)
             for fid in self.state.animal_forms
@@ -194,13 +188,6 @@ class AnimalFormsTabMixin:
         self.tbl_animal_forms.setUpdatesEnabled(True)
         if rows and self.tbl_animal_forms.currentRow() < 0:
             self.tbl_animal_forms.selectRow(0)
-
-    def _on_animal_override_toggled(self, checked: int) -> None:
-        if self._updating:
-            return
-        self.state.set_override("allow_all_animal_forms", bool(checked))
-        self._mark_dirty()
-        self._sync_animal_forms_tab()
 
     def _selected_animal_form_id(self) -> str:
         row = self.tbl_animal_forms.currentRow()
@@ -288,7 +275,7 @@ class AnimalFormsTabMixin:
                 QMessageBox.information(
                     self,
                     "Form Not Eligible",
-                    f"{form.name} is restricted: {reason}\nEnable 'Allow all animal forms (manual override)' to add it anyway.",
+                    f"{form.name} is restricted: {reason}\nEnable 'Allow All Animal Forms' in Menu (☰) → Rule Overrides to add it anyway.",
                 )
                 return
             if (
@@ -300,7 +287,7 @@ class AnimalFormsTabMixin:
                     self,
                     "Known Forms Limit Reached",
                     f"5.5e Druid Known Forms limit ({access.known_forms_limit}) reached.\n"
-                    "Remove a form or enable 'Allow all animal forms (manual override)'.",
+                    "Remove a form or enable 'Allow All Animal Forms' in Menu (☰) → Rule Overrides.",
                 )
                 return
         self.state.animal_forms.append(fid)

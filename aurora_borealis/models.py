@@ -324,12 +324,21 @@ class CharacterState:
         """Return True if a manual rule override is enabled for this character."""
         if key == "allow_extra_spells":
             return bool(self.allow_extra_spells or self.rule_overrides.get("allow_extra_spells", False))
+        if key in ("allow_all_companions", "override_companion_limits"):
+            return bool(
+                self.rule_overrides.get("allow_all_companions", False)
+                or self.rule_overrides.get("override_companion_limits", False)
+            )
         return bool(self.rule_overrides.get(key, False))
 
     def set_override(self, key: str, value: bool) -> None:
         val = bool(value)
         if key == "allow_extra_spells":
             self.allow_extra_spells = val
+        elif key in ("allow_all_companions", "override_companion_limits"):
+            self.rule_overrides["allow_all_companions"] = val
+            self.rule_overrides["override_companion_limits"] = val
+            return
         self.rule_overrides[key] = val
 
 

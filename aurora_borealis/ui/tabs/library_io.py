@@ -31,49 +31,40 @@ class LibraryIOMixin:
     def _on_character_marked_dirty(self) -> None:
         if hasattr(self, "_save_flash_timer") and self._save_flash_timer.isActive():
             self._save_flash_timer.stop()
-        if hasattr(self, "btn_save") and self.btn_save.text() != "Save":
-            self.btn_save.setText("Save")
-            self.btn_save.setIcon(QIcon())
-            fit_button(self.btn_save)
-        self._set_save_status("unsaved", "• Unsaved")
+        self._set_save_status("unsaved")
 
     def _set_save_status(self, status: str, label: Optional[str] = None) -> None:
-        if not hasattr(self, "lbl_save_status"):
+        if not hasattr(self, "btn_save"):
             return
-        if label is not None:
-            self.lbl_save_status.setText(label)
-        self.lbl_save_status.setProperty("status", status)
-        self.lbl_save_status.style().unpolish(self.lbl_save_status)
-        self.lbl_save_status.style().polish(self.lbl_save_status)
+        if status == "unsaved":
+            text = label if label is not None else "• Unsaved"
+            tip = "Unsaved changes — click to save (Ctrl+S)"
+        elif status == "saved_flash":
+            text = label if label is not None else "✓ Saved!"
+            tip = "Saved!"
+        else:
+            status = "saved"
+            text = label if label is not None else "✓ Saved"
+            tip = "All changes saved (Ctrl+S)"
+        self.btn_save.setIcon(QIcon())
+        self.btn_save.setText(text)
+        self.btn_save.setToolTip(tip)
+        self.btn_save.setProperty("save_state", status)
+        self.btn_save.style().unpolish(self.btn_save)
+        self.btn_save.style().polish(self.btn_save)
+        fit_button(self.btn_save)
 
     def _show_saved_feedback(self) -> None:
         if hasattr(self, "_save_flash_timer"):
             self._save_flash_timer.stop()
-        self._set_save_status("saved_flash", "✓ Saved!")
-        if hasattr(self, "btn_save"):
-            self.btn_save.setText("✓ Saved")
-            apply_button_icon(
-                self.btn_save,
-                "check",
-                theme=self.config.theme,
-                size=14,
-                fixed_color="#111214" if self.config.theme == "dark" else "#ffffff",
-            )
-            fit_button(self.btn_save)
+        self._set_save_status("saved_flash")
         if hasattr(self, "_save_flash_timer"):
             self._save_flash_timer.start(2200)
 
     def _finish_save_flash(self) -> None:
         if hasattr(self, "_save_flash_timer"):
             self._save_flash_timer.stop()
-        if hasattr(self, "btn_save"):
-            self.btn_save.setText("Save")
-            self.btn_save.setIcon(QIcon())
-            fit_button(self.btn_save)
-        if self._dirty:
-            self._set_save_status("unsaved", "• Unsaved")
-        else:
-            self._set_save_status("saved", "✓ Saved")
+        self._set_save_status("unsaved" if self._dirty else "saved")
     def _characters_dir(self) -> Path:
         return Path(self.config.characters_dir)
 
@@ -92,6 +83,16 @@ class LibraryIOMixin:
             index_count=len(self.config.installed_indexes),
         )
         self.select_view.set_characters(summaries)
+        if hasattr(self, "settings_view"):
+            self.settings_view.sync_from_config(
+                self.config,
+                element_count=len(self.repo.by_id),
+                dup_count=len(self.repo.duplicates),
+            )
+        if hasattr(self, "lbl_hub_stats"):
+            dup_cnt = len(self.repo.duplicates)
+            dup_part = f" • {dup_cnt} duplicates" if dup_cnt else ""
+            self.lbl_hub_stats.setText(f"{len(self.repo.by_id)} elements{dup_part}")
 
     def _change_characters_folder(self) -> None:
         chosen = QFileDialog.getExistingDirectory(
@@ -276,11 +277,18 @@ class LibraryIOMixin:
             )
             return
         self.current_file = None
+        default_ov = {
+            str(k): True
+            for k, v in getattr(self.config, "default_rule_overrides", {}).items()
+            if v
+        }
         self.state = CharacterState(
             name=chosen_name,
             ruleset=dlg.selected_ruleset(),
             portrait_path=dlg.portrait_path,
             portrait_base64=dlg.portrait_base64,
+            allow_extra_spells=bool(default_ov.get("allow_extra_spells", False)),
+            rule_overrides=default_ov,
         )
         self._choices_sig = None
         self._feat_browser_sig = None
@@ -288,7 +296,7 @@ class LibraryIOMixin:
         for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
             cat_tab.reset_view()
         self._dirty = True
-        self._set_save_status("unsaved", "• Unsaved")
+        self._set_save_status("unsaved")
         self._recalculate_and_refresh()
         self._switch_builder_tab(0)
         self.show_builder()
@@ -297,14 +305,22 @@ class LibraryIOMixin:
         if not self.confirm_leave_character():
             return
         self.current_file = None
-        self.state = CharacterState()
+        default_ov = {
+            str(k): True
+            for k, v in getattr(self.config, "default_rule_overrides", {}).items()
+            if v
+        }
+        self.state = CharacterState(
+            allow_extra_spells=bool(default_ov.get("allow_extra_spells", False)),
+            rule_overrides=default_ov,
+        )
         self._choices_sig = None
         self._feat_browser_sig = None
         self._tab_scroll_positions.clear()
         for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
             cat_tab.reset_view()
         self._dirty = True
-        self._set_save_status("unsaved", "• Unsaved")
+        self._set_save_status("unsaved")
         self._recalculate_and_refresh()
         self._switch_builder_tab(0)
         self.show_builder()
@@ -551,6 +567,8 @@ class LibraryIOMixin:
         self._recalculate_and_refresh()
         self.refresh_library()
         self.github_view.set_duplicate_count(len(self.repo.duplicates))
+        if hasattr(self, "homebrew_view"):
+            self.homebrew_view.refresh_packs()
         self._update_status_summary()
 
     def _update_status_summary(self) -> None:
@@ -583,6 +601,13 @@ class LibraryIOMixin:
                 self._save_config()
             self.reload_repository()
             self.statusBar().showMessage(f"Imported custom XML folder: {folder}")
+
+    def remove_custom_folder(self, folder: str) -> None:
+        if folder in self.config.custom_dirs:
+            self.config.custom_dirs.remove(folder)
+            self._save_config()
+            self.reload_repository()
+            self.statusBar().showMessage(f"Removed custom XML folder: {folder}")
 
     def reextract_msi_data(self) -> None:
         msi = self.msi_path

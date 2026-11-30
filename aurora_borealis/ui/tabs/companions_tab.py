@@ -7,7 +7,6 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -51,10 +50,6 @@ class CompanionsTabMixin:
         cmp_top.addWidget(self.btn_import_companion)
         cw_l.addLayout(cmp_top)
 
-        self.chk_override_companions = QCheckBox("Allow all companion templates (manual override)")
-        self.chk_override_companions.stateChanged.connect(self._on_companion_override_toggled)
-        cw_l.addWidget(self.chk_override_companions)
-
         self.lst_char_companions = QListWidget()
         self.lst_char_companions.currentRowChanged.connect(self._on_char_companion_selected)
         cw_l.addWidget(self.lst_char_companions, 1)
@@ -86,7 +81,6 @@ class CompanionsTabMixin:
         return comp_w
 
     def _sync_companions_tab(self) -> None:
-        self.chk_override_companions.setChecked(self.state.has_override("allow_all_companions"))
         prev_row = self.lst_char_companions.currentRow()
         self.lst_char_companions.clear()
         for idx, cdict in enumerate(self.state.companions):
@@ -105,13 +99,6 @@ class CompanionsTabMixin:
             self.companion_preview_browser.setHtml(
                 "<p>No companions attached. Choose a template above or import a <code>.dndcomp</code> file.</p>"
             )
-
-    def _on_companion_override_toggled(self, checked: int) -> None:
-        if self._updating:
-            return
-        self.state.set_override("allow_all_companions", bool(checked))
-        self._mark_dirty()
-        self._sync_companions_tab()
 
     def _on_char_companion_selected(self, row: int) -> None:
         if row < 0 or row >= len(self.state.companions):

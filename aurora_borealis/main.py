@@ -19,6 +19,7 @@ from .github_importer import install_official_aurora_content
 from .loader import ContentRepository
 from .paths import get_config_path, get_custom_dir, get_elements_dir, get_templates_dir
 from .platform_utils import configure_windows_app_id, is_windows
+from .ui.icons import build_app_icon
 from .ui.main_window import MainWindow
 from .ui.ui_helpers import install_global_wheel_filter
 
@@ -173,11 +174,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     install_global_wheel_filter(app)
     app.setApplicationName("Aurora Borealis")
     assets_dir = Path(__file__).resolve().parent / "assets"
-    icon_path = assets_dir / ("aurora-borealis.ico" if is_windows() else "aurora-borealis.svg")
-    if not icon_path.is_file():
-        icon_path = assets_dir / "aurora-borealis.svg"
-    if icon_path.is_file():
-        app.setWindowIcon(QIcon(str(icon_path)))
+    app_icon = build_app_icon(assets_dir)
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
 
     win = MainWindow(
         repo=repo,

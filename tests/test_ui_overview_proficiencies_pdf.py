@@ -646,36 +646,41 @@ class OverviewProficienciesPdfTests(unittest.TestCase):
             self.app.processEvents()
             self.assertTrue(any(e.id == "ID_FEAT_EXTRA_01" for e in win.computed.granted_elements))
 
-            # 4. Save Status indicator lifecycle on MainWindow
-            self.assertEqual(win.lbl_save_status.property("status"), "unsaved")
+            # 4. Save Status indicator lifecycle directly on btn_save in MainWindow (Issue #10)
+            self.assertFalse(hasattr(win, "lbl_save_status"))
+            self.assertEqual(win.btn_save.property("save_state"), "unsaved")
+            self.assertIn("Unsaved", win.btn_save.text())
             self.assertTrue(win.save_character())
-            self.assertEqual(win.lbl_save_status.property("status"), "saved_flash")
-            self.assertIn("Saved", win.lbl_save_status.text())
+            self.assertEqual(win.btn_save.property("save_state"), "saved_flash")
             self.assertIn("Saved", win.btn_save.text())
             self.assertEqual(win.btn_save.cursor().shape(), Qt.CursorShape.PointingHandCursor)
 
             win._finish_save_flash()
-            self.assertEqual(win.lbl_save_status.property("status"), "saved")
-            self.assertEqual(win.btn_save.text(), "Save")
+            self.assertEqual(win.btn_save.property("save_state"), "saved")
+            self.assertIn("Saved", win.btn_save.text())
 
             # Editing flips indicator back to unsaved
             win.txt_overview_name.setText("Varek Edited")
             self.app.processEvents()
-            self.assertEqual(win.lbl_save_status.property("status"), "unsaved")
+            self.assertEqual(win.btn_save.property("save_state"), "unsaved")
+            self.assertIn("Unsaved", win.btn_save.text())
 
-            # CompanionEditorView save indicator
+            # CompanionEditorView save indicator directly on btn_save
             comp_view = CompanionEditorView()
+            self.assertFalse(hasattr(comp_view, "lbl_save_status"))
             comp_file = p / "chars" / "wolf.dndcomp"
             comp_view.load_companion(CompanionState(name="Fang"), path=comp_file)
-            self.assertEqual(comp_view.lbl_save_status.property("status"), "saved")
+            self.assertEqual(comp_view.btn_save.property("save_state"), "saved")
+            self.assertIn("Saved", comp_view.btn_save.text())
             self.assertTrue(comp_view.save_companion())
-            self.assertEqual(comp_view.lbl_save_status.property("status"), "saved_flash")
+            self.assertEqual(comp_view.btn_save.property("save_state"), "saved_flash")
             self.assertIn("Saved", comp_view.btn_save.text())
             comp_view._finish_save_flash()
-            self.assertEqual(comp_view.lbl_save_status.property("status"), "saved")
+            self.assertEqual(comp_view.btn_save.property("save_state"), "saved")
             comp_view.txt_name.setText("Fang II")
             self.app.processEvents()
-            self.assertEqual(comp_view.lbl_save_status.property("status"), "unsaved")
+            self.assertEqual(comp_view.btn_save.property("save_state"), "unsaved")
+            self.assertIn("Unsaved", comp_view.btn_save.text())
             comp_view.close()
 
             win._dirty = False

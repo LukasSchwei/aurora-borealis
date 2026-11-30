@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...config import save_config
 from ...engine import is_equipment_proficient, parse_weight_lb
 from ...equipment import (
     deduct_currency,
@@ -185,13 +184,10 @@ class EquipmentTabMixin:
         inv_layout = QVBoxLayout(inv_box)
 
         attune_row = QHBoxLayout()
-        self.chk_enforce_attunement = QCheckBox("Enforce Magic Item Attunement Rules (max 3)")
-        self.chk_enforce_attunement.setChecked(self.config.enforce_attunement)
-        self.chk_enforce_attunement.stateChanged.connect(self._on_attunement_rule_toggled)
         self.lbl_attunement = QLabel("Attuned: 0 / 3")
         self.lbl_attunement.setObjectName("AccentText")
-        attune_row.addWidget(self.chk_enforce_attunement, 1)
         attune_row.addWidget(self.lbl_attunement)
+        attune_row.addStretch()
         inv_layout.addLayout(attune_row)
 
         cont_filter_row = QHBoxLayout()
@@ -243,10 +239,7 @@ class EquipmentTabMixin:
         m55_top = QHBoxLayout()
         self.lbl_mastery_limit = QLabel("Masteries: 0 / 0")
         self.lbl_mastery_limit.setObjectName("AccentText")
-        self.chk_override_mastery = QCheckBox("Override mastery limit")
-        self.chk_override_mastery.stateChanged.connect(self._on_mastery_override_toggled)
         m55_top.addWidget(self.lbl_mastery_limit, 1)
-        m55_top.addWidget(self.chk_override_mastery)
         m55_l.addLayout(m55_top)
         m55_pick = QHBoxLayout()
         self.cmb_mastery_weapon = QComboBox()
@@ -288,11 +281,6 @@ class EquipmentTabMixin:
                     return 4
         return 3
 
-    def _on_attunement_rule_toggled(self, checked: int) -> None:
-        self.config.enforce_attunement = bool(checked)
-        save_config(self.config, self.config_path)
-        self._sync_equipment_tab()
-
     def _sync_equipment_tab(self) -> None:
         for coin, spn in self.cur_spins.items():
             spn.blockSignals(True)
@@ -322,13 +310,7 @@ class EquipmentTabMixin:
 
         max_att = self._max_attuned_items()
         cur_att = sum(1 for it in self.state.inventory if it.attuned)
-        if hasattr(self, "chk_enforce_attunement"):
-            self.chk_enforce_attunement.blockSignals(True)
-            self.chk_enforce_attunement.setChecked(self.config.enforce_attunement)
-            self.chk_enforce_attunement.blockSignals(False)
-            self.chk_enforce_attunement.setText(
-                f"Enforce Magic Item Attunement Rules (max {max_att})"
-            )
+        if hasattr(self, "lbl_attunement"):
             self.lbl_attunement.setText(
                 f"Attuned: {cur_att} / {max_att}"
                 if self.config.enforce_attunement
@@ -340,7 +322,6 @@ class EquipmentTabMixin:
         if is_55e:
             limit = self.computed.weapon_mastery_limit
             ov_mastery = self.state.has_override("override_weapon_mastery")
-            self.chk_override_mastery.setChecked(ov_mastery)
             self.lbl_mastery_limit.setText(
                 f"Masteries: {len(self.state.weapon_masteries)} / {'∞ (Override)' if ov_mastery else limit}"
             )
@@ -470,13 +451,6 @@ class EquipmentTabMixin:
             inv_sb.setValue(min(prev_inv_scroll, inv_sb.maximum()))
         self._refresh_equip_catalog()
 
-    def _on_mastery_override_toggled(self, checked: int) -> None:
-        if self._updating:
-            return
-        self.state.set_override("override_weapon_mastery", bool(checked))
-        self._mark_dirty()
-        self._recalculate_and_refresh()
-
     def _add_weapon_mastery(self) -> None:
         wname = self.cmb_mastery_weapon.currentData()
         if not wname:
@@ -490,7 +464,7 @@ class EquipmentTabMixin:
                 self,
                 "Weapon Mastery Limit Reached",
                 f"Your current classes grant {limit} Weapon Mastery slot(s).\n"
-                "Enable 'Override mastery limit' to add more.",
+                "Enable 'Override 5.5e Weapon Mastery Limits' in Menu (☰) → Rule Overrides to add more.",
             )
             return
         cur.append(wname)

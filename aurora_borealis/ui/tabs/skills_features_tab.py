@@ -7,7 +7,6 @@ from typing import Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QFrame,
     QGroupBox,
@@ -160,14 +159,6 @@ class SkillsFeaturesTabMixin:
         self.lbl_prof_lang_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         prof_card_l.addWidget(self.lbl_prof_lang_summary)
 
-        prof_ov_hdr = QHBoxLayout()
-        self.chk_override_proficiencies = QCheckBox(
-            "Override Proficiencies (click Save / Skill Prof column, or add below)"
-        )
-        self.chk_override_proficiencies.stateChanged.connect(self._on_proficiency_override_toggled)
-        prof_ov_hdr.addWidget(self.chk_override_proficiencies)
-        prof_card_l.addLayout(prof_ov_hdr)
-
         self.manual_prof_bar = QWidget()
         mp_row = QHBoxLayout(self.manual_prof_bar)
         mp_row.setContentsMargins(0, 0, 0, 0)
@@ -254,7 +245,6 @@ class SkillsFeaturesTabMixin:
 
     def _sync_skills_features_tab(self) -> None:
         ov_profs = self.state.has_override("override_proficiencies")
-        self.chk_override_proficiencies.setChecked(ov_profs)
         self.manual_prof_bar.setVisible(ov_profs)
 
         for row, ab in enumerate(ABILITIES):
@@ -423,13 +413,6 @@ class SkillsFeaturesTabMixin:
         <h3>Sheet Actions &amp; Limited Uses</h3>
         {actions_html}
         """
-
-    def _on_proficiency_override_toggled(self, checked: int) -> None:
-        if self._updating:
-            return
-        self.state.set_override("override_proficiencies", bool(checked))
-        self._mark_dirty()
-        self._recalculate_and_refresh()
 
     def _on_save_cell_clicked(self, row: int, col: int) -> None:
         if not self.state.has_override("override_proficiencies") or col != 1 or not (0 <= row < len(ABILITIES)):

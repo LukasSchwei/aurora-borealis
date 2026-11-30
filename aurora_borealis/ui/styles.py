@@ -201,7 +201,7 @@ QPushButton#KdeCloseBtn:hover {{
 }}
 
 /* Top Nav & Sub Nav Bars */
-QFrame#TopNavBar {{
+QFrame#TopNavBar, QFrame#HubTabBar {{
     background-color: {t["titlebar"]};
     border-bottom: 1px solid {t["border_subtle"]};
 }}
@@ -376,7 +376,7 @@ QCheckBox::indicator:checked {{
     border-color: {t["accent"]};
 }}
 QSpinBox[buttonSymbols="0"] {{
-    padding: {px(4)} {px(22)} {px(4)} {px(8)};
+    padding: {px(4)} {px(22)} {px(4)} 0px;
     min-height: {px(26)};
 }}
 QSpinBox[buttonSymbols="0"]::up-button {{
@@ -543,6 +543,86 @@ QPushButton#FavBtn {{
 }}
 QPushButton#FavBtn[fav="true"] {{
     color: #f59e0b;
+}}
+QPushButton#IconMenuBtn {{
+    background-color: {t["btn_bg"]};
+    border: 1px solid {t["border"]};
+    border-radius: {px(15)};
+    min-width: {px(32)};
+    max-width: {px(32)};
+    min-height: {px(30)};
+    max-height: {px(30)};
+    padding: 0px;
+}}
+QPushButton#IconMenuBtn:hover {{
+    background-color: {t["btn_hover"]};
+    border-color: {t["accent"]};
+}}
+QPushButton#SaveStatusBtn {{
+    background-color: {t["card_elev"]};
+    color: {t["text_muted"]};
+    border: 1px solid {t["border"]};
+    border-radius: {px(16)};
+    padding: {px(6)} {px(15)};
+    font-weight: 700;
+}}
+QPushButton#SaveStatusBtn[save_state="unsaved"] {{
+    background-color: {t["pill_active_bg"]};
+    color: {t["pill_active_fg"]};
+    border: 1.5px solid {t["warn_border"]};
+}}
+QPushButton#SaveStatusBtn[save_state="unsaved"]:hover {{
+    background-color: {t["pill_active_hover"]};
+}}
+QPushButton#SaveStatusBtn[save_state="saved"] {{
+    background-color: {t["accent_soft"]};
+    color: {t["accent"]};
+    border: 1px solid {t["accent_border"]};
+}}
+QPushButton#SaveStatusBtn[save_state="saved"]:hover {{
+    background-color: {t["btn_hover"]};
+}}
+QPushButton#SaveStatusBtn[save_state="saved_flash"] {{
+    background-color: {t["accent"]};
+    color: {t["pill_active_fg"]};
+    border: 1px solid {t["accent"]};
+}}
+QFrame#SplitBtnGroup {{
+    background-color: {t["btn_bg"]};
+    border: 1px solid {t["border"]};
+    border-radius: {px(16)};
+}}
+QFrame#SplitBtnGroup:hover {{
+    border-color: {t["text_dim"]};
+}}
+QPushButton#SplitBtnMain {{
+    background-color: transparent;
+    border: none;
+    border-top-left-radius: {px(15)};
+    border-bottom-left-radius: {px(15)};
+    border-top-right-radius: 0px;
+    border-bottom-right-radius: 0px;
+    padding: {px(6)} {px(12)};
+    font-weight: 600;
+}}
+QPushButton#SplitBtnMain:hover {{
+    background-color: {t["btn_hover"]};
+}}
+QPushButton#SplitBtnArrow {{
+    background-color: transparent;
+    border: none;
+    border-left: 1px solid {t["border"]};
+    border-top-left-radius: 0px;
+    border-bottom-left-radius: 0px;
+    border-top-right-radius: {px(15)};
+    border-bottom-right-radius: {px(15)};
+    min-width: {px(28)};
+    max-width: {px(28)};
+    min-height: {px(28)};
+    padding: 0px;
+}}
+QPushButton#SplitBtnArrow:hover {{
+    background-color: {t["btn_hover"]};
 }}
 
 /* Headers & Table Items */
@@ -712,6 +792,46 @@ QLabel#PortraitFrame {{
     border-radius: {px(12)};
     color: {t["accent"]};
     font-weight: 700;
+}}
+QLabel#CreateCharPortraitBox {{
+    background-color: {t["card_elev"]};
+    border: 2px dashed {t["border"]};
+    border-radius: {px(14)};
+    color: {t["text_muted"]};
+    font-weight: 600;
+}}
+QLabel#CreateCharPortraitBox:hover {{
+    border-color: {t["accent"]};
+    color: {t["text"]};
+}}
+QLabel#RulesetSliderLabel {{
+    font-size: {pt(10.5)};
+    font-weight: 600;
+    color: {t["text_muted"]};
+    padding: {px(2)} {px(6)};
+}}
+QLabel#RulesetSliderLabel[active="true"] {{
+    color: {t["accent"]};
+    font-weight: 700;
+}}
+QSlider#RulesetSlider::groove:horizontal {{
+    border: 1px solid {t["border"]};
+    height: {px(22)};
+    background: {t["card_elev"]};
+    border-radius: {px(11)};
+}}
+QSlider#RulesetSlider::handle:horizontal {{
+    background: {t["accent"]};
+    border: none;
+    width: {px(20)};
+    height: {px(20)};
+    margin: 1px;
+    border-radius: {px(10)};
+}}
+QSlider#RulesetSlider::sub-page:horizontal {{
+    background: {t["accent_soft"]};
+    border: 1px solid {t["accent_border"]};
+    border-radius: {px(11)};
 }}
 QSplitter::handle {{
     background-color: {t["border_subtle"]};

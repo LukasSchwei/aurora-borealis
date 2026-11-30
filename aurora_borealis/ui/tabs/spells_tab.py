@@ -50,11 +50,7 @@ class SpellsTabMixin:
         hdr_row = QHBoxLayout()
         self.lbl_spellcasting_header = QLabel("Spellcasting: None active for current class/level")
         self.lbl_spellcasting_header.setObjectName("TitleText")
-        self.chk_manual_spells = QCheckBox("Allow manual extra spells (override limits)")
-        self.chk_manual_spells.setChecked(False)
-        self.chk_manual_spells.stateChanged.connect(self._on_manual_spells_toggled)
         hdr_row.addWidget(self.lbl_spellcasting_header, 1)
-        hdr_row.addWidget(self.chk_manual_spells)
         layout.addLayout(hdr_row)
 
         self.lbl_spell_limits = QLabel("")
@@ -238,7 +234,6 @@ class SpellsTabMixin:
         return cnt
 
     def _sync_spells_tab(self) -> None:
-        self.chk_manual_spells.setChecked(self.state.has_override("allow_extra_spells"))
         sc = self.computed.spellcasting
         cantrip_cnt, leveled_cnt, combined = self._spell_counts()
 
@@ -315,7 +310,7 @@ class SpellsTabMixin:
                 )
             else:
                 self.lbl_spell_limits.setText(
-                    "Select a spellcasting class or enable 'Allow manual extra spells' to add spells."
+                    "Select a spellcasting class or enable 'Allow Extra / Off-List Spells' in Menu (☰) → Rule Overrides."
                 )
 
         prepared_set = set(self.state.prepared_spells)
@@ -423,7 +418,7 @@ class SpellsTabMixin:
                                         self,
                                         "Prepared Spell Limit Reached",
                                         f"{target_c.source_class_name} can prepare up to {target_c.max_prepared_spells} spells.\n"
-                                        "Enable 'Allow manual extra spells' to override.",
+                                        "Enable 'Allow Extra / Off-List Spells' in Menu (☰) → Rule Overrides to override.",
                                     )
                                     return
                             else:
@@ -442,7 +437,7 @@ class SpellsTabMixin:
                                         self,
                                         "Prepared Spell Limit Reached",
                                         f"You can prepare up to {sc_now.max_prepared_spells} spells. "
-                                        "Enable 'Allow manual extra spells' to override.",
+                                        "Enable 'Allow Extra / Off-List Spells' in Menu (☰) → Rule Overrides to override.",
                                     )
                                     return
                         if spell_id not in self.state.prepared_spells:
@@ -620,13 +615,6 @@ class SpellsTabMixin:
                 if el:
                     self._show_element_description(el, self.spell_desc_browser)
 
-    def _on_manual_spells_toggled(self, checked: int) -> None:
-        if self._updating:
-            return
-        self.state.set_override("allow_extra_spells", bool(checked))
-        self._mark_dirty()
-        self._recalculate_and_refresh()
-
     def _add_selected_spell(self) -> None:
         row = self.tbl_spell_catalog.currentRow()
         if row < 0:
@@ -645,7 +633,7 @@ class SpellsTabMixin:
                 QMessageBox.information(
                     self,
                     "Spellcasting Not Active",
-                    "Select a spellcasting class first, or enable 'Allow manual extra spells (override limits)'.",
+                    "Select a spellcasting class first, or enable 'Allow Extra / Off-List Spells' in Menu (☰) → Rule Overrides.",
                 )
                 return
             el = self.repo.get(sid)
@@ -664,7 +652,7 @@ class SpellsTabMixin:
                         self,
                         "Spell Not on Class List",
                         f"{el.name} is not on your active class or subclass spell list(s). "
-                        "Enable 'Allow manual extra spells' to override.",
+                        "Enable 'Allow Extra / Off-List Spells' in Menu (☰) → Rule Overrides to override.",
                     )
                     return
                 target_caster = max(eligible, key=lambda c: c.max_spell_level) if eligible else (sc.casters[0] if sc.casters else None)
@@ -676,7 +664,7 @@ class SpellsTabMixin:
                     "Spell Level Too High",
                     f"{el.name if el else sid} is level {lvl}, but your max spell level for "
                     f"{target_caster.source_class_name if target_caster else sc.caster_name} is {max_lvl_allowed}. "
-                    "Enable 'Allow manual extra spells' to override.",
+                    "Enable 'Allow Extra / Off-List Spells' in Menu (☰) → Rule Overrides to override.",
                 )
                 return
             if lvl == 0 and cantrip_cnt >= sc.max_cantrips:
@@ -684,7 +672,7 @@ class SpellsTabMixin:
                     self,
                     "Cantrip Limit Reached",
                     f"You already have {cantrip_cnt} / {sc.max_cantrips} cantrips. "
-                    "Enable 'Allow manual extra spells' to override.",
+                    "Enable 'Allow Extra / Off-List Spells' in Menu (☰) → Rule Overrides to override.",
                 )
                 return
             if lvl > 0 and sc.max_known_spells is not None and leveled_cnt >= sc.max_known_spells:
@@ -692,7 +680,7 @@ class SpellsTabMixin:
                     self,
                     "Spell Limit Reached",
                     f"You already have {leveled_cnt} / {sc.max_known_spells} leveled spells. "
-                    "Enable 'Allow manual extra spells' to override.",
+                    "Enable 'Allow Extra / Off-List Spells' in Menu (☰) → Rule Overrides to override.",
                 )
                 return
             if target_caster is not None and target_caster.source_class_id:

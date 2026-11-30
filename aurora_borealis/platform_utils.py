@@ -127,3 +127,83 @@ def configure_windows_app_id(app_id: str = "AuroraBorealis.CharacterBuilder") ->
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)  # type: ignore[attr-defined]
     except Exception:
         pass
+
+
+def apply_windows_taskbar_icon(hwnd: int, ico_path: Path) -> tuple[int, int]:
+    """Explicitly bind native Windows HICONs and WS_EX_APPWINDOW to a frameless top-level window."""
+    if not is_windows() or not hwnd:
+        return (0, 0)
+    ico_path = Path(ico_path)
+    if not ico_path.is_file():
+        return (0, 0)
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+
+        gwl_exstyle = -20
+        ws_ex_appwindow = 0x00040000
+        ws_ex_toolwindow = 0x00000080
+
+        get_long = getattr(user32, "GetWindowLongPtrW", None) or user32.GetWindowLongW
+        set_long = getattr(user32, "SetWindowLongPtrW", None) or user32.SetWindowLongW
+        ex_style = int(get_long(wintypes.HWND(hwnd), gwl_exstyle))
+        new_ex_style = (ex_style | ws_ex_appwindow) & ~ws_ex_toolwindow
+        if new_ex_style != ex_style:
+            set_long(wintypes.HWND(hwnd), gwl_exstyle, new_ex_style)
+
+        cx_sm = int(user32.GetSystemMetrics(49)) or 16
+        cy_sm = int(user32.GetSystemMetrics(50)) or 16
+        cx_lg = int(user32.GetSystemMetrics(11)) or 32
+        cy_lg = int(user32.GetSystemMetrics(12)) or 32
+
+        image_icon = 1
+        lr_loadfromfile = 0x0010
+        lr_defaultsize = 0x0040
+        ico_str = str(ico_path)
+
+        h_small = int(user32.LoadImageW(None, ico_str, image_icon, cx_sm, cy_sm, lr_loadfromfile) or 0)
+        if not h_small:
+            h_small = int(
+                user32.LoadImageW(None, ico_str, image_icon, cx_sm, cy_sm, lr_loadfromfile | lr_defaultsize) or 0
+            )
+        h_big = int(user32.LoadImageW(None, ico_str, image_icon, cx_lg, cy_lg, lr_loadfromfile) or 0)
+        if not h_big:
+            h_big = int(
+                user32.LoadImageW(None, ico_str, image_icon, cx_lg, cy_lg, lr_loadfromfile | lr_defaultsize) or 0
+            )
+
+        wm_seticon = 0x0080
+        icon_small = 0
+        icon_big = 1
+        if h_small:
+            user32.SendMessageW(wintypes.HWND(hwnd), wm_seticon, icon_small, wintypes.HANDLE(h_small))
+        if h_big:
+            user32.SendMessageW(wintypes.HWND(hwnd), wm_seticon, icon_big, wintypes.HANDLE(h_big))
+
+        set_cls_long = getattr(user32, "SetClassLongPtrW", None) or user32.SetClassLongW
+        if h_big:
+            set_cls_long(wintypes.HWND(hwnd), -14, h_big)  # GCLP_HICON
+        if h_small:
+            set_cls_long(wintypes.HWND(hwnd), -34, h_small)  # GCLP_HICONSM
+
+        return (h_small, h_big)
+    except Exception:
+        return (0, 0)
+
+
+def destroy_windows_icons(handles: tuple[int, int]) -> None:
+    """Safely destroy native Windows HICON handles returned by apply_windows_taskbar_icon."""
+    if not is_windows() or not handles:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        for h in handles:
+            if h:
+                user32.DestroyIcon(wintypes.HICON(h))
+    except Exception:
+        pass

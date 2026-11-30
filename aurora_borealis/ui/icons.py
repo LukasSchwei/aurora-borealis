@@ -109,6 +109,70 @@ def apply_button_icon(
     btn.setIconSize(QSize(int(size), int(size)))
 
 
+def build_app_icon(assets_dir: Path) -> QIcon:
+    """Build a multi-size QIcon from .ico, .svg, and .png assets for window and taskbar use."""
+    assets_dir = Path(assets_dir)
+    icon = QIcon()
+    populated_sizes: set[int] = set()
+    target_sizes = (16, 24, 32, 48, 64, 128, 256)
+
+    ico_path = assets_dir / "aurora-borealis.ico"
+    if ico_path.is_file():
+        ico_icon = QIcon(str(ico_path))
+        if not ico_icon.isNull():
+            for sz in ico_icon.availableSizes():
+                w = int(sz.width())
+                h = int(sz.height())
+                if w > 0 and h > 0:
+                    pix = ico_icon.pixmap(w, h)
+                    if not pix.isNull():
+                        icon.addPixmap(pix)
+                        populated_sizes.add(w)
+            if not populated_sizes:
+                for sz in target_sizes:
+                    pix = ico_icon.pixmap(sz, sz)
+                    if not pix.isNull():
+                        icon.addPixmap(pix)
+                        populated_sizes.add(sz)
+
+    svg_path = assets_dir / "aurora-borealis.svg"
+    if svg_path.is_file():
+        renderer = QSvgRenderer(str(svg_path))
+        if renderer.isValid():
+            for sz in target_sizes:
+                if sz in populated_sizes:
+                    continue
+                pix = QPixmap(sz, sz)
+                pix.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(pix)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                renderer.render(painter, QRectF(0.0, 0.0, float(sz), float(sz)))
+                painter.end()
+                if not pix.isNull():
+                    icon.addPixmap(pix)
+                    populated_sizes.add(sz)
+
+    png_path = assets_dir / "aurora-borealis.png"
+    if png_path.is_file():
+        png_pix = QPixmap(str(png_path))
+        if not png_pix.isNull():
+            for sz in target_sizes:
+                if sz in populated_sizes:
+                    continue
+                scaled = png_pix.scaled(
+                    sz,
+                    sz,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                if not scaled.isNull():
+                    icon.addPixmap(scaled)
+                    populated_sizes.add(sz)
+
+    return icon
+
+
 def refresh_themed_icons(root: QWidget, theme: str = "dark") -> None:
     """Re-tint all SVG icons on QPushButtons inside `root` for the given theme."""
     buttons: list[QPushButton] = []
