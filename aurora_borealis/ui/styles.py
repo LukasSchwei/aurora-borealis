@@ -500,6 +500,45 @@ QPushButton#TrashBtn {{
     min-height: {px(30)};
     max-height: {px(30)};
 }}
+QPushButton#IconActionBtn {{
+    background-color: {t["btn_bg"]};
+    border: 1px solid {t["border"]};
+    color: {t["text"]};
+    padding: {px(4)};
+    border-radius: {px(10)};
+    min-width: {px(32)};
+    max-width: {px(32)};
+    min-height: {px(30)};
+    max-height: {px(30)};
+}}
+QPushButton#IconActionBtn:hover {{
+    background-color: {t["btn_hover"]};
+    border-color: {t["accent"]};
+}}
+QPushButton#IconActionBtn:pressed {{
+    background-color: {t["btn_pressed"]};
+}}
+QPushButton#IconActionBtn:disabled, QPushButton#TrashBtn:disabled {{
+    opacity: 0.45;
+}}
+QProgressBar#HpBar {{
+    background-color: {t["input"]};
+    border: 1px solid {t["border"]};
+    border-radius: {px(6)};
+    min-height: {px(10)};
+    max-height: {px(10)};
+    text-align: center;
+}}
+QProgressBar#HpBar::chunk {{
+    border-radius: {px(5)};
+    background-color: {t["accent"]};
+}}
+QProgressBar#HpBar[hp_state="mid"]::chunk {{
+    background-color: #f59e0b;
+}}
+QProgressBar#HpBar[hp_state="low"]::chunk {{
+    background-color: #ef4444;
+}}
 QPushButton#CompactCardBtn {{
     padding: {px(4)} {px(10)};
     border-radius: {px(10)};

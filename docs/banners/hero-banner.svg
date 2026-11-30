@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Aurora Borealis — Cross-Platform D&amp;D 5e and 5.5e Character, Companion and Homebrew Builder">
+  <defs>
+    <linearGradient id="heroBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#191b22"/>
+      <stop offset="55%" stop-color="#12141a"/>
+      <stop offset="100%" stop-color="#0d0e12"/>
+    </linearGradient>
+    <radialGradient id="auroraGlow" cx="22%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0d0e12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ribbonMain" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00c882"/>
+      <stop offset="35%" stop-color="#18cfb8"/>
+      <stop offset="70%" stop-color="#35aae8"/>
+      <stop offset="100%" stop-color="#7c82ff"/>
+    </linearGradient>
+    <linearGradient id="ribbonCurtain" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#009e68" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#14968c" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#695eb8" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="tileBg" x1="14" y1="6" x2="114" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22252e"/>
+      <stop offset="100%" stop-color="#0e0f12"/>
+    </linearGradient>
+    <clipPath id="heroCardClip">
+      <rect x="8" y="8" width="1184" height="304" rx="28"/>
+    </clipPath>
+    <clipPath id="emblemClip">
+      <rect x="0" y="0" width="144" height="144" rx="34"/>
+    </clipPath>
+  </defs>
+
+  <!-- Outer Card -->
+  <rect x="8" y="8" width="1184" height="304" rx="28" fill="url(#heroBg)" stroke="#2c303a" stroke-width="2.5"/>
+
+  <g clip-path="url(#heroCardClip)">
+    <!-- Subtle Aurora Ambient Glow -->
+    <rect x="8" y="8" width="1184" height="304" fill="url(#auroraGlow)"/>
+
+    <!-- Background Aurora Curtain Sweep -->
+    <path d="M 460 320 C 610 190, 740 245, 900 135 C 1015 55, 1110 70, 1210 105 L 1210 320 Z" fill="url(#ribbonCurtain)" opacity="0.22"/>
+    <path d="M 420 315 C 580 185, 735 235, 905 125 C 1020 50, 1115 62, 1205 94" fill="none" stroke="url(#ribbonMain)" stroke-width="10" stroke-linecap="round" opacity="0.45"/>
+    <path d="M 480 325 C 630 220, 780 260, 945 162 C 1055 95, 1140 105, 1215 130" fill="none" stroke="url(#ribbonMain)" stroke-width="4" stroke-linecap="round" opacity="0.30"/>
+
+    <!-- Subtle Decorative Stars -->
+    <circle cx="945" cy="64" r="2.2" fill="#e6fffa" opacity="0.65"/>
+    <circle cx="1078" cy="52" r="1.8" fill="#a7f3d0" opacity="0.55"/>
+    <circle cx="1125" cy="148" r="2.5" fill="#93c5fd" opacity="0.5"/>
+    <path d="M 1015 74 Q 1018 88 1032 91 Q 1018 94 1015 108 Q 1012 94 998 91 Q 1012 88 1015 74 Z" fill="#f8fafc" opacity="0.88"/>
+  </g>
+
+  <!-- Left App Emblem (scaled 144x144) -->
+  <g transform="translate(64, 88)">
+    <rect x="0" y="0" width="144" height="144" rx="34" fill="url(#tileBg)" stroke="#383d4a" stroke-width="3"/>
+    <g clip-path="url(#emblemClip)">
+      <polygon points="72,22 115,47 115,97 72,122 29,97 29,47" fill="none" stroke="#ffffff" stroke-opacity="0.13" stroke-width="4" stroke-linejoin="round"/>
+      <path d="M 10 97 C 38 48, 63 108, 92 58 C 106 34, 122 38, 138 49 L 138 88 C 117 77, 106 74, 90 99 C 63 135, 38 85, 10 124 Z" fill="url(#ribbonCurtain)"/>
+      <path d="M 12 99 C 39 45, 65 106, 94 54 C 107 32, 119 35, 133 43" fill="none" stroke="url(#ribbonMain)" stroke-width="18" stroke-linecap="round"/>
+      <path d="M 20 94 C 43 49, 66 101, 94 54 C 106 35, 117 37, 129 43" fill="none" stroke="#e6fffa" stroke-opacity="0.52" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M 102 25 C 104 33, 107 36, 115 37.5 C 107 39, 104 42, 102 50 C 100 42, 97 39, 89 37.5 C 97 36, 100 33, 102 25 Z" fill="#f8fafc"/>
+    </g>
+  </g>
+
+  <!-- Title & Subtitle -->
+  <text x="242" y="138" fill="#f8fafc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif" font-size="52" font-weight="800" letter-spacing="-0.8">Aurora Borealis</text>
+  <text x="244" y="178" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif" font-size="21" font-weight="500">Cross-Platform D&amp;D 5e &amp; 5.5e Character, Companion &amp; Homebrew Builder</text>
+
+  <!-- Feature Pills -->
+  <g transform="translate(244, 206)" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif" font-size="14" font-weight="700">
+    <rect x="0" y="0" width="142" height="34" rx="17" fill="#162a24" stroke="#245446" stroke-width="1.5"/>
+    <text x="71" y="22" text-anchor="middle" fill="#34d399">D&amp;D 5e &amp; 5.5e</text>
+
+    <rect x="154" y="0" width="154" height="34" rx="17" fill="#192338" stroke="#2b4570" stroke-width="1.5"/>
+    <text x="231" y="22" text-anchor="middle" fill="#60a5fa">Linux AppImage</text>
+
+    <rect x="320" y="0" width="136" height="34" rx="17" fill="#1f1e36" stroke="#3c3a6e" stroke-width="1.5"/>
+    <text x="388" y="22" text-anchor="middle" fill="#a78bfa">Windows MSI</text>
+
+    <rect x="468" y="0" width="160" height="34" rx="17" fill="#1d1f24" stroke="#2c2f36" stroke-width="1.5"/>
+    <text x="548" y="22" text-anchor="middle" fill="#e2e8f0">Companion &amp; PDF</text>
+  </g>
+</svg>

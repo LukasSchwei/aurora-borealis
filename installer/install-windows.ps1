@@ -221,7 +221,7 @@ if ($DoDesktopShortcut) {
 if ($DoFileAssociations) {
     Write-Host "[5/5] Registering .dnd5e, .dnd55e, and .dndcomp file associations (HKCU)..."
     $ProgId = "AuroraBorealis.CharacterFile"
-    $CmdStr = "`"$LauncherPath`" --open `"%1`""
+    $CmdStr = "`"$LauncherPath`" `"%1`""
     $ClsBase = "Registry::HKEY_CURRENT_USER\Software\Classes"
 
     New-Item -Path "$ClsBase\$ProgId" -Force | Out-Null
@@ -244,7 +244,7 @@ if ($DoFileAssociations) {
 $UninstallKey = "Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\AuroraBorealis"
 New-Item -Path $UninstallKey -Force | Out-Null
 Set-ItemProperty -Path $UninstallKey -Name "DisplayName" -Value "Aurora Borealis (D&D 5e / 5.5e)"
-Set-ItemProperty -Path $UninstallKey -Name "DisplayVersion" -Value "0.5.0"
+Set-ItemProperty -Path $UninstallKey -Name "DisplayVersion" -Value "0.6.0"
 Set-ItemProperty -Path $UninstallKey -Name "Publisher" -Value "Aurora Borealis"
 Set-ItemProperty -Path $UninstallKey -Name "InstallLocation" -Value $TargetDir
 Set-ItemProperty -Path $UninstallKey -Name "UninstallString" -Value "powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TargetDir\installer\windows_wizard.ps1`" -InitialAction Uninstall"
@@ -266,12 +266,12 @@ public class AuroraShellNotify {
 $InstalledPacks = @()
 if ($InstallAuroraLegacy) {
     Write-Host "[Content] Downloading & installing official Aurora Legacy content from GitHub..."
-    Invoke-NativeChecked { & $VenvPy -u -m aurora_borealis.main --sync-official } "Sync Aurora Legacy content"
+    Invoke-NativeChecked { & $VenvPy -u -c "from aurora_borealis.main import sync_official_content_packs; sync_official_content_packs()" } "Sync Aurora Legacy content"
     $InstalledPacks += "Aurora Legacy"
 }
 if ($InstallFiveTools) {
     Write-Host "[Content] Downloading & converting 5e.tools D&D 5e/5.5e content from GitHub..."
-    Invoke-NativeChecked { & $VenvPy -u -m aurora_borealis.main --sync-5etools } "Sync 5e.tools content"
+    Invoke-NativeChecked { & $VenvPy -u -c "from aurora_borealis.main import sync_5etools_content_pack; sync_5etools_content_pack()" } "Sync 5e.tools content"
     $InstalledPacks += "5e.tools"
 }
 $PackSummary = if ($InstalledPacks.Count -gt 0) { $InstalledPacks -join ", " } else { "On-demand in app" }

@@ -9,34 +9,24 @@ if defined PYTHONPATH (
 )
 
 if exist "%SCRIPT_DIR%\.venv\Scripts\pythonw.exe" (
-    if "%~1"=="" (
-        start "" "%SCRIPT_DIR%\.venv\Scripts\pythonw.exe" -m aurora_borealis.main
-        exit /b 0
-    ) else (
-        "%SCRIPT_DIR%\.venv\Scripts\python.exe" -m aurora_borealis.main %*
-        exit /b %ERRORLEVEL%
-    )
+    start "" "%SCRIPT_DIR%\.venv\Scripts\pythonw.exe" -m aurora_borealis.main %*
+    exit /b 0
 )
 
 if exist "%SCRIPT_DIR%\.venv\Scripts\python.exe" (
-    "%SCRIPT_DIR%\.venv\Scripts\python.exe" -m aurora_borealis.main %*
-    exit /b %ERRORLEVEL%
+    start "" "%SCRIPT_DIR%\.venv\Scripts\python.exe" -m aurora_borealis.main %*
+    exit /b 0
 )
 
-where py >nul 2>&1
+where pyw >nul 2>&1
 if %ERRORLEVEL%==0 (
-    if "%~1"=="" (
-        start "" pyw -3 -m aurora_borealis.main
-        exit /b 0
-    ) else (
-        py -3 -m aurora_borealis.main %*
-        exit /b %ERRORLEVEL%
-    )
+    start "" pyw -3 -m aurora_borealis.main %*
+    exit /b 0
 )
 
 where pythonw >nul 2>&1
-if %ERRORLEVEL%==0 if "%~1"=="" (
-    start "" pythonw -m aurora_borealis.main
+if %ERRORLEVEL%==0 (
+    start "" pythonw -m aurora_borealis.main %*
     exit /b 0
 )
 

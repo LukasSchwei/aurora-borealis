@@ -338,7 +338,7 @@ class GitHubContentView(QWidget):
                 self.lbl_source_count.setText(str(len(self._records)))
 
         self.tbl_indexes.setRowCount(len(visible_rows))
-        max_action_w = 150
+        max_action_w = 92
         for row_idx, (rec_idx, rec) in enumerate(visible_rows):
             self.tbl_indexes.setItem(row_idx, 0, QTableWidgetItem(rec.name))
             self.tbl_indexes.setItem(row_idx, 1, QTableWidgetItem(rec.url))
@@ -349,18 +349,30 @@ class GitHubContentView(QWidget):
             al = QHBoxLayout(actions)
             al.setContentsMargins(6, 4, 6, 4)
             al.setSpacing(6)
-            btn_upd = QPushButton("Update")
+            al.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            btn_upd = QPushButton("")
+            btn_upd.setObjectName("IconActionBtn")
+            btn_upd.setToolTip(f"Update {rec.name}")
+            btn_upd.setAccessibleName("Update")
+            apply_button_icon(btn_upd, "refresh", theme=self._theme, size=15)
             btn_upd.clicked.connect(lambda _=False, idx=rec_idx: self._update_single(idx))
-            btn_rem = QPushButton("Remove")
-            btn_rem.setObjectName("DangerBtn")
+
+            btn_rem = QPushButton("")
+            btn_rem.setObjectName("TrashBtn")
+            btn_rem.setToolTip(f"Remove {rec.name}")
+            btn_rem.setAccessibleName("Remove")
+            apply_button_icon(btn_rem, "trash", theme=self._theme, size=15)
             btn_rem.clicked.connect(lambda _=False, idx=rec_idx: self._remove_single(idx))
+
             al.addWidget(btn_upd)
             al.addWidget(btn_rem)
+            self.tbl_indexes.setCellWidget(row_idx, 4, actions)
+            actions.ensurePolished()
             actions.adjustSize()
             hint = actions.sizeHint()
             max_action_w = max(max_action_w, hint.width() + 12)
             self.tbl_indexes.setRowHeight(row_idx, max(42, hint.height() + 6))
-            self.tbl_indexes.setCellWidget(row_idx, 4, actions)
         self.tbl_indexes.setColumnWidth(4, max_action_w)
 
     def _set_busy(self, busy: bool) -> None:
@@ -373,6 +385,11 @@ class GitHubContentView(QWidget):
             self.btn_local,
         ):
             btn.setEnabled(not busy)
+        for r in range(self.tbl_indexes.rowCount()):
+            cell = self.tbl_indexes.cellWidget(r, 4)
+            if cell is not None:
+                for row_btn in cell.findChildren(QPushButton):
+                    row_btn.setEnabled(not busy)
 
     def append_log(self, msg: str) -> None:
         self.txt_log.appendPlainText(msg)

@@ -866,8 +866,8 @@ class UiAndRuleBugfixTests(unittest.TestCase):
         win_inst_ps1 = (root_dir / "installer" / "install-windows.ps1").read_text(encoding="utf-8")
         self.assertIn("$InstallAuroraLegacy", win_inst_ps1)
         self.assertIn("$InstallFiveTools", win_inst_ps1)
-        self.assertIn("--sync-official", win_inst_ps1)
-        self.assertIn("--sync-5etools", win_inst_ps1)
+        self.assertIn("sync_official_content_packs", win_inst_ps1)
+        self.assertIn("sync_5etools_content_pack", win_inst_ps1)
 
         # Command builder & --help checks
         help_proc = subprocess.run(["bash", str(root_dir / "installer" / "install-linux.sh"), "--help"], capture_output=True, text=True, check=False)
@@ -1558,7 +1558,7 @@ class UiAndRuleBugfixTests(unittest.TestCase):
         from PySide6.QtGui import QFont, QFontMetricsF
         from PySide6.QtWidgets import QApplication
 
-        from aurora_borealis.main import _build_arg_parser
+        from aurora_borealis.main import _resolve_open_target
         from aurora_borealis.pdf_export import _fit_text_layout, export_character_pdf
         from aurora_borealis.platform_utils import is_windows
 
@@ -1634,16 +1634,11 @@ class UiAndRuleBugfixTests(unittest.TestCase):
             self.assertTrue(out_pdf.is_file())
             self.assertTrue(out_pdf.read_bytes().startswith(b"%PDF"))
 
-        # 5. CLI parser handles Start Menu launches (--open with no arg, positional %f, or empty)
-        parser = _build_arg_parser()
-        a_empty = parser.parse_args([])
-        self.assertEqual((a_empty.open or a_empty.file or "").strip(), "")
-        a_legacy = parser.parse_args(["--open"])
-        self.assertEqual((a_legacy.open or a_legacy.file or "").strip(), "")
-        a_opt = parser.parse_args(["--open", "/tmp/hero.dnd5e"])
-        self.assertEqual((a_opt.open or a_opt.file or "").strip(), "/tmp/hero.dnd5e")
-        a_pos = parser.parse_args(["/tmp/hero.dnd55e"])
-        self.assertEqual((a_pos.open or a_pos.file or "").strip(), "/tmp/hero.dnd55e")
+        # 5. Startup target resolver handles Start Menu launches, positional %f, or legacy --open
+        self.assertIsNone(_resolve_open_target([]))
+        self.assertIsNone(_resolve_open_target(["--open"]))
+        self.assertEqual(_resolve_open_target(["--open", "/tmp/hero.dnd5e"]), Path("/tmp/hero.dnd5e"))
+        self.assertEqual(_resolve_open_target(["/tmp/hero.dnd55e"]), Path("/tmp/hero.dnd55e"))
 
 
 if __name__ == "__main__":

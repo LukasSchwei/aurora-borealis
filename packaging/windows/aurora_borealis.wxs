@@ -39,7 +39,7 @@
           Icon="AuroraBorealisExe"
           Advertise="no">
         <Extension Id="dnd5e" ContentType="application/x-dnd5e">
-          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="--open &quot;%1&quot;" />
+          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="&quot;%1&quot;" />
         </Extension>
       </ProgId>
       <ProgId
@@ -48,7 +48,7 @@
           Icon="AuroraBorealisExe"
           Advertise="no">
         <Extension Id="dnd55e" ContentType="application/x-dnd55e">
-          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="--open &quot;%1&quot;" />
+          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="&quot;%1&quot;" />
         </Extension>
       </ProgId>
       <ProgId
@@ -57,7 +57,7 @@
           Icon="AuroraBorealisExe"
           Advertise="no">
         <Extension Id="dndcomp" ContentType="application/x-dndcomp">
-          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="--open &quot;%1&quot;" />
+          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="&quot;%1&quot;" />
         </Extension>
       </ProgId>
       <ProgId
@@ -66,7 +66,7 @@
           Icon="AuroraBorealisExe"
           Advertise="no">
         <Extension Id="aurorapack" ContentType="application/x-aurorapack">
-          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="--open &quot;%1&quot;" />
+          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="&quot;%1&quot;" />
         </Extension>
       </ProgId>
     </Component>

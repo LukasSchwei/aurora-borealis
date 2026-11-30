@@ -198,6 +198,7 @@ _FIXED_BUTTON_OBJECT_NAMES = frozenset(
         "NewCharDashedCard",
         "OverviewCard",
         "IconMenuBtn",
+        "IconActionBtn",
         "SplitBtnArrow",
         "CreateCharPortraitBtn",
     }

@@ -104,7 +104,16 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          "dist/Aurora-Borealis-${{ steps.meta.outputs.version }}-x86_64.AppImage" --appimage-extract-and-run --help
+          APPIMG="dist/Aurora-Borealis-${{ steps.meta.outputs.version }}-x86_64.AppImage"
+          "${APPIMG}" --appimage-extract
+          test -x "squashfs-root/usr/bin/AuroraBorealis/AuroraBorealis"
+          test -f "squashfs-root/usr/bin/AuroraBorealis/_internal/aurora_borealis/assets/aurora-borealis.svg"
+          rm -rf squashfs-root
+          set +e
+          timeout 4s "${APPIMG}" --appimage-extract-and-run
+          rc=$?
+          set -e
+          test "$rc" -eq 124 -o "$rc" -eq 0
 
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4

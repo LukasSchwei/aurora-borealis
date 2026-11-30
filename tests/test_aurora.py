@@ -544,12 +544,14 @@ class AuroraBorealisTests(unittest.TestCase):
             self.assertEqual(win.tbl_spell_catalog.rowCount(), 1)
             self.assertEqual(win.tbl_spell_catalog.item(0, 0).text(), "Identify")
 
-            # 4. Additional Content actions column scales width to buttons
+            # 4. Additional Content actions column scales width to icon-only buttons
             win.github_view.set_installed_indexes([{
                 "slug": "core", "name": "Core", "url": "https://example.com/core.index",
                 "version": "1.0", "file_count": 10, "local_dir": str(p / "c" / "core"),
             }])
-            self.assertGreaterEqual(win.github_view.tbl_indexes.columnWidth(4), 150)
+            actions_w = win.github_view.tbl_indexes.cellWidget(0, 4)
+            self.assertIsNotNone(actions_w)
+            self.assertGreaterEqual(win.github_view.tbl_indexes.columnWidth(4), actions_w.sizeHint().width())
 
             # 5. Square portrait character cards + trash bin icon on delete button
             win.refresh_library()

@@ -392,6 +392,118 @@ COMPANION_TEMPLATES: dict[str, dict] = {
         "traits": [("Trampling Charge", "If moving 20+ ft straight, DC 14 STR save or Prone + bonus Hooves attack.")],
         "actions": [("Hooves", "+6", "2d6+4 bludgeoning", "Melee Weapon Attack.")],
     },
+    "familiar_pseudodragon": {
+        "name": "Pseudodragon Familiar (Pact of the Chain)",
+        "companion_type": "Familiar",
+        "creature_type": "Dragon",
+        "size": "Tiny",
+        "cr": "1/4",
+        "ac_base": 13,
+        "ac_pb": False,
+        "hp_base": 7,
+        "hp_per_lvl": 0,
+        "speed": "15 ft., fly 60 ft.",
+        "abilities": {"strength": 6, "dexterity": 15, "constitution": 13, "intelligence": 10, "wisdom": 12, "charisma": 10},
+        "skill_profs": ["Perception", "Stealth"],
+        "senses": "Blindsight 10 ft., Darkvision 60 ft.",
+        "traits": [
+            ("Keen Senses", "Advantage on Wisdom (Perception) checks relying on sight, hearing, or smell."),
+            ("Magic Resistance", "Advantage on saving throws against spells and other magical effects."),
+            ("Limited Telepathy", "Communicates simple ideas, emotions, and images telepathically within 100 ft."),
+        ],
+        "actions": [
+            ("Bite", "+4", "1d4+2 piercing", "Melee Weapon Attack."),
+            ("Sting", "+4", "1d4+2 piercing", "Target makes DC 11 CON save or is Poisoned for 1 hour (unconscious on fail by 5+)."),
+        ],
+    },
+    "familiar_sprite": {
+        "name": "Sprite Familiar (Pact of the Chain)",
+        "companion_type": "Familiar",
+        "creature_type": "Fey",
+        "size": "Tiny",
+        "cr": "1/4",
+        "ac_base": 15,
+        "ac_pb": False,
+        "hp_base": 2,
+        "hp_per_lvl": 0,
+        "speed": "10 ft., fly 40 ft.",
+        "abilities": {"strength": 3, "dexterity": 18, "constitution": 10, "intelligence": 14, "wisdom": 13, "charisma": 11},
+        "skill_profs": ["Perception", "Stealth"],
+        "senses": "Passive Perception 13",
+        "traits": [
+            ("Heart Sight", "Touches a creature to learn its emotional state and alignment (CHA save DC 10)."),
+        ],
+        "actions": [
+            ("Longsword", "+2", "1 slashing", "Melee Weapon Attack."),
+            ("Shortbow", "+6", "1 piercing", "Ranged Weapon Attack (40/160 ft.); DC 10 CON save or Poisoned for 1 minute."),
+            ("Invisibility", "", "", "Magically turns invisible until it attacks, casts a spell, or loses concentration."),
+        ],
+    },
+    "eldritch_cannon": {
+        "name": "Eldritch Cannon",
+        "companion_type": "Artillerist Construct",
+        "creature_type": "Construct",
+        "size": "Small",
+        "cr": "PB",
+        "ac_base": 18,
+        "ac_pb": False,
+        "hp_base": 0,
+        "hp_per_lvl": 5,
+        "speed": "15 ft., climb 15 ft.",
+        "abilities": {"strength": 10, "dexterity": 10, "constitution": 10, "intelligence": 10, "wisdom": 10, "charisma": 10},
+        "senses": "None",
+        "damage_immunities": "Poison, Psychic",
+        "condition_immunities": "All Conditions",
+        "traits": [
+            ("Magical Object", "Can be Tiny (held in one hand) or Small (walks 15 ft.); uses your Spell Attack & Save DC."),
+        ],
+        "actions": [
+            ("Force Ballista", "Spell Attack", "2d8 force", "Ranged Spell Attack (120 ft.); pushes target 5 ft. away."),
+            ("Flamethrower", "", "2d8 fire", "15-ft. cone; DEX save for half damage."),
+            ("Protector", "", "1d8 + Mod temp HP", "Grants temporary HP to creatures of your choice within 10 ft."),
+        ],
+    },
+    "find_steed_mastiff": {
+        "name": "Find Steed (Mastiff)",
+        "companion_type": "Mount",
+        "creature_type": "Celestial / Fey / Fiend",
+        "size": "Medium",
+        "cr": "1/8",
+        "ac_base": 12,
+        "ac_pb": False,
+        "hp_base": 5,
+        "hp_per_lvl": 0,
+        "speed": "40 ft.",
+        "abilities": {"strength": 13, "dexterity": 14, "constitution": 12, "intelligence": 6, "wisdom": 12, "charisma": 7},
+        "skill_profs": ["Perception"],
+        "senses": "Passive Perception 13",
+        "traits": [
+            ("Keen Hearing and Smell", "Advantage on Wisdom (Perception) checks relying on hearing or smell."),
+            ("Bonded Mount", "Communicates telepathically within 1 mile; spells targeting only you can also target your steed."),
+        ],
+        "actions": [("Bite", "+3", "1d6+1 piercing", "Melee Weapon Attack; target must succeed on DC 11 STR save or be knocked Prone.")],
+    },
+    "sidekick_warrior": {
+        "name": "Warrior Sidekick",
+        "companion_type": "Sidekick",
+        "creature_type": "Humanoid",
+        "size": "Medium",
+        "cr": "Level",
+        "ac_base": 15,
+        "ac_pb": False,
+        "hp_base": 6,
+        "hp_per_lvl": 6,
+        "speed": "30 ft.",
+        "abilities": {"strength": 16, "dexterity": 13, "constitution": 14, "intelligence": 10, "wisdom": 11, "charisma": 10},
+        "saving_throw_profs": ["strength", "constitution"],
+        "skill_profs": ["Athletics", "Perception"],
+        "senses": "Passive Perception 10",
+        "traits": [
+            ("Martial Role (Attacker / Defender)", "+2 bonus to attack rolls OR reaction to impose Disadvantage on attacks near you."),
+            ("Second Wind", "Bonus action to regain 1d10 + sidekick level HP (1/Short or Long Rest)."),
+        ],
+        "actions": [("Longsword", "+3 + PB", "1d8+3 slashing", "Melee Weapon Attack (1d10+3 versatile).")],
+    },
     "custom": {
         "name": "Custom Companion",
         "companion_type": "Custom",
@@ -491,6 +603,25 @@ def compute_companion_stats(comp: CompanionState) -> dict:
         "skills": skills,
         "passive_perception": passive_perc,
     }
+
+
+def compute_companion_scaling_hint(comp: CompanionState) -> str:
+    """Return a concise human-readable scaling formula for the active template."""
+    if not comp.scale_with_owner:
+        return "Manual AC & Max HP (owner scaling disabled)"
+    tpl = COMPANION_TEMPLATES.get(comp.template_key)
+    if tpl is None or comp.template_key == "custom":
+        return f"Custom stats • PB +{comp.owner_proficiency} (Lv {comp.owner_level})"
+    ac_part = f"{tpl['ac_base']} + PB" if tpl.get("ac_pb") else f"{tpl['ac_base']}"
+    hp_parts: list[str] = []
+    if tpl.get("hp_base", 0):
+        hp_parts.append(str(tpl["hp_base"]))
+    if tpl.get("hp_per_lvl", 0):
+        hp_parts.append(f"{tpl['hp_per_lvl']}×Lv")
+    if tpl.get("hp_add_mod"):
+        hp_parts.append("Mod")
+    hp_part = " + ".join(hp_parts) if hp_parts else str(comp.max_hp)
+    return f"Scaling active: AC = {ac_part} • HP = {hp_part} • PB +{comp.owner_proficiency}"
 
 
 def save_dndcomp(comp: CompanionState, path: Path) -> None:
@@ -655,14 +786,35 @@ def _fmt_signed(val: int) -> str:
     return f"+{val}" if val >= 0 else str(val)
 
 
-def render_companion_sheet_html(comp: CompanionState, for_pdf: bool = False) -> str:
+def _resolve_companion_formula(text: str, comp: CompanionState, pb: int) -> str:
+    """Annotate dynamic template tokens (Spell Attack, + PB, + Mod) with live numbers."""
+    raw = (text or "").strip()
+    if not raw or not comp.scale_with_owner:
+        return raw
+    if raw.lower() == "spell attack":
+        return f"Spell Attack ({_fmt_signed(comp.owner_spell_attack)})"
+    out = raw
+    if re.search(r"\bPB\b", out):
+        out = f"{out} [PB={pb}]"
+    if re.search(r"\bMod\b", out):
+        out = f"{out} [Mod={_fmt_signed(comp.owner_ability_mod)}]"
+    return out
+
+
+def render_companion_sheet_html(
+    comp: CompanionState, for_pdf: bool = False, theme: str = "dark"
+) -> str:
     """Render a full stat-block & character sheet HTML for a Companion."""
     stats = compute_companion_stats(comp)
-    fg = "#111827" if for_pdf else "#eef0f3"
-    muted = "#4b5563" if for_pdf else "#9aa0a6"
-    card_bg = "#f8fafc" if for_pdf else "#1d1f24"
-    border = "#cbd5e1" if for_pdf else "#2c2f36"
-    accent = "#0f766e" if for_pdf else "#34d399"
+    is_light = for_pdf or str(theme).lower() == "light"
+    fg = "#111827" if for_pdf else ("#1f1f1f" if is_light else "#eef0f3")
+    muted = "#4b5563" if for_pdf else ("#5f6368" if is_light else "#9aa0a6")
+    card_bg = "#f8fafc" if is_light else "#1d1f24"
+    elev_bg = "#f1f3f4" if is_light else "#24262c"
+    border = "#cbd5e1" if for_pdf else ("#dadce0" if is_light else "#2c2f36")
+    accent = "#0f766e" if is_light else "#34d399"
+    header_bg = "#0f3d36" if is_light else "#162a24"
+    badge_bg = "#e6f4f1" if is_light else "#162a24"
 
     ab_cells = "".join(
         f"<td align='center' style='border:1px solid {border}; background:{card_bg}; padding:6px;'>"
@@ -682,18 +834,34 @@ def render_companion_sheet_html(comp: CompanionState, for_pdf: bool = False) -> 
     ) or "None"
 
     traits_html = "".join(
-        f"<p><b>{html.escape(t.name)}.</b> {html.escape(t.description)}</p>"
+        f"<div style='background:{elev_bg}; border:1px solid {border}; border-radius:6px; padding:7px 10px; margin-bottom:6px;'>"
+        f"<b>{html.escape(t.name)}.</b> {html.escape(t.description)}</div>"
         for t in comp.traits
     ) or f"<p style='color:{muted};'>None</p>"
 
-    actions_html = "".join(
-        f"<p><b>{html.escape(a.name)}</b>"
-        + (f" <i>({html.escape(a.attack_bonus)}" if a.attack_bonus else "")
-        + (f", {html.escape(a.damage)}" if a.attack_bonus and a.damage else (f" <i>({html.escape(a.damage)}" if a.damage else ""))
-        + (")</i>" if (a.attack_bonus or a.damage) else "")
-        + f". {html.escape(a.description)}</p>"
-        for a in comp.actions
-    ) or f"<p style='color:{muted};'>None</p>"
+    pb = stats["proficiency"]
+    actions_rows = []
+    for a in comp.actions:
+        atk_txt = _resolve_companion_formula(a.attack_bonus, comp, pb)
+        dmg_txt = _resolve_companion_formula(a.damage, comp, pb)
+        badges = []
+        if atk_txt:
+            badges.append(
+                f"<span style='background:{badge_bg}; color:{accent}; border:1px solid {border}; "
+                f"padding:1px 6px; border-radius:4px; font-size:8.8pt;'>{html.escape(atk_txt)}</span>"
+            )
+        if dmg_txt:
+            badges.append(
+                f"<span style='background:{card_bg}; color:{fg}; border:1px solid {border}; "
+                f"padding:1px 6px; border-radius:4px; font-size:8.8pt;'>{html.escape(dmg_txt)}</span>"
+            )
+        badge_html = (" &nbsp;" + " ".join(badges)) if badges else ""
+        desc_html = f"<div style='margin-top:3px;'>{html.escape(a.description)}</div>" if a.description else ""
+        actions_rows.append(
+            f"<div style='background:{elev_bg}; border:1px solid {border}; border-radius:6px; padding:7px 10px; margin-bottom:6px;'>"
+            f"<b>{html.escape(a.name)}</b>{badge_html}{desc_html}</div>"
+        )
+    actions_html = "".join(actions_rows) or f"<p style='color:{muted};'>None</p>"
 
     portrait_td = ""
     if comp.portrait_base64:
@@ -703,16 +871,18 @@ def render_companion_sheet_html(comp: CompanionState, for_pdf: bool = False) -> 
         )
 
     owner_txt = f" • Master: {comp.owner_name} (Lv {comp.owner_level})" if comp.owner_name else ""
+    init_str = _fmt_signed(stats["mods"]["dexterity"])
+    notes_html = html.escape(comp.notes).replace("\n", "<br/>")
     return f"""
     <html>
     <body style='font-family:sans-serif; font-size:9.8pt; color:{fg};'>
-      <div style='background-color:#162a24; color:#ffffff; padding:10px 14px; border-radius:6px;'>
+      <div style='background-color:{header_bg}; color:#ffffff; padding:10px 14px; border-radius:6px;'>
         <table width='100%' cellspacing='0' cellpadding='0'>
           <tr>
             <td valign='middle'>
               <h2 style='margin:0; color:#ffffff;'>{html.escape(comp.name)}</h2>
               <div style='color:#a7f3d0; font-size:9.5pt;'>
-                {html.escape(comp.size)} {html.escape(comp.creature_type)} • {html.escape(comp.companion_type)} • CR {html.escape(comp.cr)}{html.escape(owner_txt)}
+                {html.escape(comp.size)} {html.escape(comp.creature_type)} • {html.escape(comp.companion_type)} • CR {html.escape(comp.cr)} • {html.escape(comp.ruleset or '5e')}{html.escape(owner_txt)}
               </div>
             </td>
             {portrait_td}
@@ -722,6 +892,7 @@ def render_companion_sheet_html(comp: CompanionState, for_pdf: bool = False) -> 
       <p style='margin-top:10px;'>
         <b>Armor Class:</b> {stats['ac']} &nbsp;|&nbsp;
         <b>Hit Points:</b> {comp.current_hp} / {stats['max_hp']} (Temp: {comp.temp_hp}, Hit Dice: {html.escape(comp.hit_dice)}) &nbsp;|&nbsp;
+        <b>Initiative:</b> {init_str} &nbsp;|&nbsp;
         <b>Speed:</b> {html.escape(comp.speed)} &nbsp;|&nbsp;
         <b>PB:</b> +{stats['proficiency']} &nbsp;|&nbsp;
         <b>Passive Perception:</b> {stats['passive_perception']}
@@ -733,11 +904,11 @@ def render_companion_sheet_html(comp: CompanionState, for_pdf: bool = False) -> 
       {f"<p><b>Damage Immunities:</b> {html.escape(comp.damage_immunities)}</p>" if comp.damage_immunities else ""}
       {f"<p><b>Condition Immunities:</b> {html.escape(comp.condition_immunities)}</p>" if comp.condition_immunities else ""}
       <hr/>
-      <h3 style='color:{accent}; margin-bottom:4px;'>Traits</h3>
+      <h3 style='color:{accent}; margin-bottom:6px;'>Traits</h3>
       {traits_html}
-      <h3 style='color:{accent}; margin-bottom:4px;'>Actions</h3>
+      <h3 style='color:{accent}; margin-bottom:6px;'>Actions</h3>
       {actions_html}
-      {f"<hr/><h3 style='color:{accent}; margin-bottom:4px;'>Notes</h3><p>{html.escape(comp.notes)}</p>" if comp.notes else ""}
+      {f"<hr/><h3 style='color:{accent}; margin-bottom:4px;'>Notes</h3><p>{notes_html}</p>" if comp.notes else ""}
     </body>
     </html>
     """

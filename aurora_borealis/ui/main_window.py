@@ -349,7 +349,9 @@ class MainWindow(
             self.tab_background,
             getattr(self, "select_view", None),
             getattr(self, "github_view", None),
+            getattr(self, "homebrew_view", None),
             getattr(self, "settings_view", None),
+            getattr(self, "companion_view", None),
         ):
             if view is not None and hasattr(view, "set_theme"):
                 view.set_theme(normalized)

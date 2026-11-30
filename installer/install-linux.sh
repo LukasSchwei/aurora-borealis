@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Aurora Borealis Linux All-in-One Installer
 # Installs Python virtualenv + dependencies from pyproject.toml, system tools (7z/qpdf),
-# CLI command (~/.local/bin/aurora-borealis), SVG/PNG icon, MIME types (.dnd5e/.dnd55e/.dndcomp),
+# desktop launcher (~/.local/bin/aurora-borealis), SVG/PNG icon, MIME types (.dnd5e/.dnd55e/.dndcomp),
 # and desktop application menu shortcut.
 
 INSTALLER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -267,13 +267,13 @@ fi
 INSTALLED_PACKS=""
 if [ "${INSTALL_AURORA_LEGACY}" -eq 1 ]; then
     echo "[Content] Downloading & installing official Aurora Legacy content from GitHub..."
-    QT_QPA_PLATFORM=offscreen "${TARGET_DIR}/.venv/bin/python" -u -m aurora_borealis.main --sync-official
+    QT_QPA_PLATFORM=offscreen "${TARGET_DIR}/.venv/bin/python" -u -c "from aurora_borealis.main import sync_official_content_packs; sync_official_content_packs()"
     INSTALLED_PACKS="${INSTALLED_PACKS}Aurora Legacy"
 fi
 
 if [ "${INSTALL_5ETOOLS}" -eq 1 ]; then
     echo "[Content] Downloading & converting 5e.tools D&D 5e/5.5e content from GitHub..."
-    QT_QPA_PLATFORM=offscreen "${TARGET_DIR}/.venv/bin/python" -u -m aurora_borealis.main --sync-5etools
+    QT_QPA_PLATFORM=offscreen "${TARGET_DIR}/.venv/bin/python" -u -c "from aurora_borealis.main import sync_5etools_content_pack; sync_5etools_content_pack()"
     if [ -n "${INSTALLED_PACKS}" ]; then
         INSTALLED_PACKS="${INSTALLED_PACKS}, 5e.tools"
     else
@@ -285,7 +285,7 @@ cat <<EOF
 
 Aurora Borealis installation complete!
   App directory : ${TARGET_DIR}
-  CLI launcher  : ${BIN_DIR}/aurora-borealis
+  App launcher  : ${BIN_DIR}/aurora-borealis
   Content packs : ${INSTALLED_PACKS:-On-demand in app}
   Run now       : aurora-borealis  (or "${TARGET_DIR}/aurora-borealis")
 EOF
