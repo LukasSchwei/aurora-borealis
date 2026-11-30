@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -159,6 +160,9 @@ class HomebrewEditorWidget(QWidget):
         self._add_new_element()
         self._set_dirty(False)
         ensure_widgets_fit(self)
+        for cmb in (self.cmb_existing, self.cmb_template):
+            cmb.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            cmb.setMinimumWidth(0)
 
     def set_theme(self, theme: str) -> None:
         self._theme = "light" if str(theme).lower() == "light" else "dark"
@@ -247,18 +251,18 @@ class HomebrewEditorWidget(QWidget):
         self.lst_elements.currentRowChanged.connect(self._on_list_row_changed)
         ll.addWidget(self.lst_elements, 1)
 
-        tpl_row = QHBoxLayout()
-        tpl_row.setSpacing(4)
+        tpl_col = QVBoxLayout()
+        tpl_col.setSpacing(4)
         self.cmb_template = QComboBox()
         self.cmb_template.addItem("Blank Feat", "")
         for tkey, (tlabel, _spec) in HOMEBREW_STARTER_TEMPLATES.items():
             self.cmb_template.addItem(tlabel, tkey)
-        btn_add = QPushButton("+ New")
+        btn_add = QPushButton("+ New Element")
         btn_add.setObjectName("PrimaryBtn")
         btn_add.clicked.connect(self._add_element_from_picker)
-        tpl_row.addWidget(self.cmb_template, 1)
-        tpl_row.addWidget(btn_add)
-        ll.addLayout(tpl_row)
+        tpl_col.addWidget(self.cmb_template)
+        tpl_col.addWidget(btn_add)
+        ll.addLayout(tpl_col)
 
         l_btns = QHBoxLayout()
         l_btns.setSpacing(4)

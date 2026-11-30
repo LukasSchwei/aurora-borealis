@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -152,6 +153,16 @@ class CompanionEditorView(QWidget):
         refresh_themed_icons(self, self._theme)
         self._refresh_sheet_html()
 
+    def apply_scale(self, scale: float) -> None:
+        s = max(0.8, min(1.2, float(scale)))
+        if hasattr(self, "left_rail_scroll"):
+            self.left_rail_scroll.setMinimumWidth(round(320 * s))
+            self.left_rail_scroll.setMaximumWidth(round(420 * s))
+        if hasattr(self, "ab_spins"):
+            ab_w = max(64, round(72 * s))
+            for sp in self.ab_spins.values():
+                sp.setFixedWidth(ab_w)
+
     def set_characters_dir(self, folder: Path) -> None:
         self._characters_dir = Path(folder)
 
@@ -190,7 +201,8 @@ class CompanionEditorView(QWidget):
         apply_button_icon(self.btn_save_as, "save", theme=self._theme, size=14)
         self.btn_save_as.clicked.connect(self.save_companion_as)
 
-        self.btn_pdf = QPushButton("Export Companion PDF")
+        self.btn_pdf = QPushButton("Export PDF")
+        self.btn_pdf.setToolTip("Export Companion Sheet PDF")
         apply_button_icon(self.btn_pdf, "file", theme=self._theme, size=14)
         self.btn_pdf.clicked.connect(self.export_pdf_dialog)
 
@@ -212,21 +224,30 @@ class CompanionEditorView(QWidget):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self._build_left_rail())
         splitter.addWidget(self._build_right_tabs())
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
         splitter.setSizes([355, 1005])
         root.addWidget(splitter, 1)
         ensure_widgets_fit(self)
+        self.cmb_template.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.cmb_template.setMinimumWidth(0)
+        for cmb in (self.cmb_trait_preset, self.cmb_action_preset):
+            cmb.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            cmb.setMinimumWidth(150)
+            cmb.setMaximumWidth(230)
 
     def _build_left_rail(self) -> QWidget:
         scroll = QScrollArea()
+        self.left_rail_scroll = scroll
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setMinimumWidth(320)
-        scroll.setMaximumWidth(430)
+        scroll.setMaximumWidth(420)
 
         panel = QWidget()
         vl = QVBoxLayout(panel)
-        vl.setContentsMargins(10, 10, 8, 12)
+        vl.setContentsMargins(10, 10, 10, 12)
         vl.setSpacing(10)
 
         # Identity + Clickable Portrait Card
@@ -282,25 +303,28 @@ class CompanionEditorView(QWidget):
         cl.addLayout(ncol, 1)
         vl.addWidget(card)
 
-        # Quick Vitals Grid (6 pills)
+        # Quick Vitals Grid (2 columns x 3 rows — never crowds horizontally)
         stats_card = QFrame()
         stats_card.setObjectName("SidebarCard")
         sg = QGridLayout(stats_card)
         sg.setContentsMargins(10, 10, 10, 10)
         sg.setSpacing(6)
+        sg.setColumnStretch(0, 1)
+        sg.setColumnStretch(1, 1)
         self.lbl_ac = QLabel("13")
         self.lbl_hp = QLabel("15")
         self.lbl_init = QLabel("+2")
         self.lbl_spd = QLabel("40 ft.")
+        self.lbl_spd.setWordWrap(True)
         self.lbl_pb = QLabel("+2")
         self.lbl_pp = QLabel("11")
         for lbl, title, r, c in (
             (self.lbl_ac, "Armor Class", 0, 0),
             (self.lbl_hp, "Max HP", 0, 1),
-            (self.lbl_init, "Initiative", 0, 2),
-            (self.lbl_spd, "Speed", 1, 0),
-            (self.lbl_pb, "Prof. Bonus", 1, 1),
-            (self.lbl_pp, "Passive Perc.", 1, 2),
+            (self.lbl_init, "Initiative", 1, 0),
+            (self.lbl_spd, "Speed", 1, 1),
+            (self.lbl_pb, "Prof. Bonus", 2, 0),
+            (self.lbl_pp, "Passive Perc.", 2, 1),
         ):
             pill = QFrame()
             pill.setObjectName("StatPillBox")
@@ -321,11 +345,11 @@ class CompanionEditorView(QWidget):
         hp_card = QFrame()
         hp_card.setObjectName("SidebarCard")
         hl = QVBoxLayout(hp_card)
-        hl.setContentsMargins(12, 10, 12, 10)
+        hl.setContentsMargins(10, 10, 10, 10)
         hl.setSpacing(6)
 
         hp_hdr = QHBoxLayout()
-        hp_hdr.addWidget(QLabel("<b>Hit Points Tracker</b>"))
+        hp_hdr.addWidget(QLabel("<b>Hit Points</b>"))
         hp_hdr.addStretch()
         self.lbl_hp_fraction = QLabel("15 / 15")
         self.lbl_hp_fraction.setObjectName("AccentText")
@@ -338,40 +362,49 @@ class CompanionEditorView(QWidget):
         self.hp_bar.setProperty("hp_state", "high")
         hl.addWidget(self.hp_bar)
 
-        hp_btn_row = QHBoxLayout()
-        hp_btn_row.setSpacing(4)
+        hp_btn_grid = QGridLayout()
+        hp_btn_grid.setSpacing(4)
         self.hp_adjust_buttons: list[QPushButton] = []
-        for label, delta in (("-5", -5), ("-1", -1), ("+1", 1), ("+5", 5)):
+        for idx, (label, delta) in enumerate((("-5", -5), ("-1", -1), ("+1", 1), ("+5", 5))):
             b = QPushButton(label)
             b.setObjectName("CompactCardBtn")
             b.clicked.connect(lambda _=False, d=delta: self._adjust_hp(d))
-            hp_btn_row.addWidget(b)
+            r, c = divmod(idx, 2)
+            hp_btn_grid.addWidget(b, r, c)
             self.hp_adjust_buttons.append(b)
-        self.btn_hp_full = QPushButton("Full")
+        hp_btn_grid.setColumnStretch(0, 1)
+        hp_btn_grid.setColumnStretch(1, 1)
+        self.btn_hp_full = QPushButton("Restore Full HP")
         self.btn_hp_full.setObjectName("CompactCardBtn")
         self.btn_hp_full.clicked.connect(self._restore_full_hp)
-        hp_btn_row.addWidget(self.btn_hp_full)
-        hl.addLayout(hp_btn_row)
+        hp_btn_grid.addWidget(self.btn_hp_full, 2, 0, 1, 2)
+        hl.addLayout(hp_btn_grid)
         vl.addWidget(hp_card)
 
         # Template & Master Scaling
         tpl_box = QGroupBox("Template && Master Scaling")
-        tl = QFormLayout(tpl_box)
-        tl.setSpacing(8)
+        tpl_v = QVBoxLayout(tpl_box)
+        tpl_v.setContentsMargins(10, 12, 10, 10)
+        tpl_v.setSpacing(6)
+
+        tpl_v.addWidget(QLabel("Template:"))
         self.cmb_template = QComboBox()
         for key, tpl in COMPANION_TEMPLATES.items():
             self.cmb_template.addItem(tpl["name"], key)
-        btn_apply_tpl = QPushButton("Apply")
+        tpl_v.addWidget(self.cmb_template)
+
+        btn_apply_tpl = QPushButton("Apply Template")
         btn_apply_tpl.setObjectName("PrimaryBtn")
         btn_apply_tpl.setToolTip("Reset stats, traits, and actions from selected template")
         btn_apply_tpl.clicked.connect(self._apply_template)
-        trow = QHBoxLayout()
-        trow.setSpacing(6)
-        trow.addWidget(self.cmb_template, 1)
-        trow.addWidget(btn_apply_tpl)
-        tl.addRow("Template:", trow)
+        tpl_v.addWidget(btn_apply_tpl)
+
+        tl = QFormLayout()
+        tl.setSpacing(6)
+        tl.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
 
         self.txt_owner = QLineEdit()
+        self.txt_owner.setMinimumWidth(0)
         self.txt_owner.setPlaceholderText("Character / Master name")
         self.txt_owner.textChanged.connect(self._on_meta_changed)
         tl.addRow("Owner / Master:", self.txt_owner)
@@ -382,28 +415,34 @@ class CompanionEditorView(QWidget):
 
         self.spn_owner_lvl = QSpinBox()
         self.spn_owner_lvl.setRange(1, 20)
+        self.spn_owner_lvl.setMinimumWidth(0)
         self.spn_owner_lvl.valueChanged.connect(self._on_owner_level_changed)
         tl.addRow("Owner Level:", self.spn_owner_lvl)
 
         self.spn_owner_pb = QSpinBox()
         self.spn_owner_pb.setRange(2, 6)
+        self.spn_owner_pb.setMinimumWidth(0)
         self.spn_owner_pb.valueChanged.connect(self._on_meta_changed)
         tl.addRow("Owner PB:", self.spn_owner_pb)
 
         self.spn_owner_mod = QSpinBox()
         self.spn_owner_mod.setRange(-2, 10)
+        self.spn_owner_mod.setMinimumWidth(0)
         self.spn_owner_mod.valueChanged.connect(self._on_meta_changed)
         tl.addRow("Spell/Ability Mod:", self.spn_owner_mod)
 
         self.spn_owner_atk = QSpinBox()
         self.spn_owner_atk.setRange(-2, 20)
+        self.spn_owner_atk.setMinimumWidth(0)
         self.spn_owner_atk.valueChanged.connect(self._on_meta_changed)
         tl.addRow("Owner Spell Attack:", self.spn_owner_atk)
+
+        tpl_v.addLayout(tl)
 
         self.lbl_scaling_hint = QLabel("")
         self.lbl_scaling_hint.setObjectName("MutedText")
         self.lbl_scaling_hint.setWordWrap(True)
-        tl.addRow(self.lbl_scaling_hint)
+        tpl_v.addWidget(self.lbl_scaling_hint)
 
         vl.addWidget(tpl_box)
         vl.addStretch()
@@ -423,7 +462,10 @@ class CompanionEditorView(QWidget):
 
         # Tab 1: Stats & Defenses
         stats_scroll = QScrollArea()
+        self.stats_scroll = stats_scroll
         stats_scroll.setWidgetResizable(True)
+        stats_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        stats_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         stats_host = QWidget()
         stl = QVBoxLayout(stats_host)
         stl.setSpacing(10)
@@ -481,12 +523,14 @@ class CompanionEditorView(QWidget):
 
         ab_box = QGroupBox("Ability Scores && Saving Throws")
         abl = QGridLayout(ab_box)
-        abl.setSpacing(8)
+        abl.setSpacing(6)
+        abl.setColumnStretch(0, 1)
+        abl.setColumnStretch(1, 1)
         self.ab_spins: dict[str, QSpinBox] = {}
         self.ab_mod_labels: dict[str, QLabel] = {}
         self.save_checks: dict[str, QCheckBox] = {}
         for idx, ab in enumerate(ABILITIES):
-            r, c = divmod(idx, 3)
+            r, c = divmod(idx, 2)
             cell = QFrame()
             cell.setObjectName("StatPillBox")
             cl = QHBoxLayout(cell)
@@ -495,6 +539,7 @@ class CompanionEditorView(QWidget):
             lbl_ab = QLabel(f"<b>{ABILITY_ABBR[ab]}</b>")
             sp = QSpinBox()
             sp.setRange(1, 30)
+            sp.setFixedWidth(72)
             sp.valueChanged.connect(self._on_meta_changed)
             mod_lbl = QLabel("+0")
             mod_lbl.setObjectName("AccentText")
@@ -714,13 +759,13 @@ class CompanionEditorView(QWidget):
             else:
                 w.textChanged.connect(self._on_action_detail_edited)
         adl.addWidget(QLabel("Name:"), 0, 0)
-        adl.addWidget(self.txt_action_name, 0, 1)
-        adl.addWidget(QLabel("Attack:"), 0, 2)
-        adl.addWidget(self.txt_action_atk, 0, 3)
-        adl.addWidget(QLabel("Damage:"), 0, 4)
-        adl.addWidget(self.txt_action_dmg, 0, 5)
-        adl.addWidget(QLabel("Details:"), 1, 0)
-        adl.addWidget(self.txt_action_desc, 1, 1, 1, 5)
+        adl.addWidget(self.txt_action_name, 0, 1, 1, 3)
+        adl.addWidget(QLabel("Attack:"), 1, 0)
+        adl.addWidget(self.txt_action_atk, 1, 1)
+        adl.addWidget(QLabel("Damage:"), 1, 2)
+        adl.addWidget(self.txt_action_dmg, 1, 3)
+        adl.addWidget(QLabel("Details:"), 2, 0)
+        adl.addWidget(self.txt_action_desc, 2, 1, 1, 3)
         acl.addWidget(ac_detail)
 
         tal.addWidget(act_box, 1)

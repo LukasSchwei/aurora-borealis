@@ -159,6 +159,29 @@ class V060FeaturesTests(unittest.TestCase):
         # Theme switch updates sheet HTML
         view.set_theme("light")
         self.assertIn("#1f1f1f", view.sheet_browser.toHtml())
+
+        # Layout fits cleanly inside viewport without horizontal clipping/overlap at 1.0x & 1.2x
+        from aurora_borealis.ui.styles import get_stylesheet
+
+        for scale in (1.0, 1.2):
+            view.setStyleSheet(get_stylesheet("dark", scale))
+            view.left_rail_scroll.setMinimumWidth(round(320 * scale))
+            view.left_rail_scroll.setMaximumWidth(round(420 * scale))
+            view.resize(1280, 800)
+            view.show()
+            self.app.processEvents()
+            self.assertLessEqual(
+                view.left_rail_scroll.widget().width(),
+                view.left_rail_scroll.viewport().width(),
+                f"Companion left rail overflowed viewport at scale {scale}",
+            )
+            view.tabs.setCurrentIndex(1)
+            self.app.processEvents()
+            self.assertLessEqual(
+                view.stats_scroll.widget().width(),
+                view.stats_scroll.viewport().width(),
+                f"Companion stats tab overflowed viewport at scale {scale}",
+            )
         view.close()
 
     def test_03_homebrew_studio_preserves_rules_syncs_xml_and_renders_preview(self) -> None:
@@ -217,6 +240,7 @@ class V060FeaturesTests(unittest.TestCase):
             self.assertIn("Aurora Bolt", prev_html)
 
             hb.set_theme("light")
+            self.assertLessEqual(hb.minimumSizeHint().width(), 1100)
             self.assertTrue(delete_homebrew_pack(saved, custom_dir))
             self.assertFalse(saved.exists())
             hb.close()

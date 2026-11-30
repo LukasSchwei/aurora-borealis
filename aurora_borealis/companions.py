@@ -817,10 +817,10 @@ def render_companion_sheet_html(
     badge_bg = "#e6f4f1" if is_light else "#162a24"
 
     ab_cells = "".join(
-        f"<td align='center' style='border:1px solid {border}; background:{card_bg}; padding:6px;'>"
-        f"<b style='color:{muted};'>{ABILITY_ABBR[ab]}</b><br/>"
-        f"<span style='font-size:12pt; font-weight:bold;'>{comp.abilities.get(ab, 10)}</span> "
-        f"<span style='color:{accent};'>({_fmt_signed(stats['mods'][ab])})</span></td>"
+        f"<td align='center' style='border:1px solid {border}; background:{card_bg}; padding:4px 2px;'>"
+        f"<b style='color:{muted}; font-size:8.6pt;'>{ABILITY_ABBR[ab]}</b><br/>"
+        f"<span style='font-size:11pt; font-weight:bold;'>{comp.abilities.get(ab, 10)}</span><br/>"
+        f"<span style='color:{accent}; font-size:9pt;'>({_fmt_signed(stats['mods'][ab])})</span></td>"
         for ab in ABILITIES
     )
     saves_txt = ", ".join(
@@ -889,18 +889,18 @@ def render_companion_sheet_html(
           </tr>
         </table>
       </div>
-      <p style='margin-top:10px;'>
-        <b>Armor Class:</b> {stats['ac']} &nbsp;|&nbsp;
-        <b>Hit Points:</b> {comp.current_hp} / {stats['max_hp']} (Temp: {comp.temp_hp}, Hit Dice: {html.escape(comp.hit_dice)}) &nbsp;|&nbsp;
-        <b>Initiative:</b> {init_str} &nbsp;|&nbsp;
-        <b>Speed:</b> {html.escape(comp.speed)} &nbsp;|&nbsp;
-        <b>PB:</b> +{stats['proficiency']} &nbsp;|&nbsp;
+      <p style='margin-top:10px; line-height:1.45;'>
+        <b>Armor Class:</b> {stats['ac']} &bull;
+        <b>Hit Points:</b> {comp.current_hp} / {stats['max_hp']} (Temp: {comp.temp_hp}, Hit Dice: {html.escape(comp.hit_dice)}) &bull;
+        <b>Initiative:</b> {init_str} &bull;
+        <b>Speed:</b> {html.escape(comp.speed)} &bull;
+        <b>PB:</b> +{stats['proficiency']} &bull;
         <b>Passive Perception:</b> {stats['passive_perception']}
       </p>
       <table width='100%' cellspacing='4' cellpadding='2'><tr>{ab_cells}</tr></table>
       <p><b>Saving Throws:</b> {html.escape(saves_txt)}</p>
       <p><b>Skill Proficiencies:</b> {skills_txt}</p>
-      <p><b>Senses:</b> {html.escape(comp.senses or '—')} &nbsp;|&nbsp; <b>Languages:</b> {html.escape(comp.languages or '—')}</p>
+      <p><b>Senses:</b> {html.escape(comp.senses or '—')} &bull; <b>Languages:</b> {html.escape(comp.languages or '—')}</p>
       {f"<p><b>Damage Immunities:</b> {html.escape(comp.damage_immunities)}</p>" if comp.damage_immunities else ""}
       {f"<p><b>Condition Immunities:</b> {html.escape(comp.condition_immunities)}</p>" if comp.condition_immunities else ""}
       <hr/>

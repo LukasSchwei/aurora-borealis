@@ -465,6 +465,8 @@ class MainWindow(
         if hasattr(self, "sidebar_panel"):
             self.sidebar_panel.setMinimumWidth(round(265 * s))
             self.sidebar_panel.setMaximumWidth(round(340 * s))
+        if hasattr(self, "companion_view"):
+            self.companion_view.apply_scale(s)
         if hasattr(self, "btn_rail_portrait") and hasattr(self, "_sidebar_portrait_size"):
             psz = self._sidebar_portrait_size(s)
             self.btn_rail_portrait.setFixedSize(psz, psz)
