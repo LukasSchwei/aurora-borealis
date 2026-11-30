@@ -7,9 +7,10 @@ import hashlib
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QEasingCurve, QRectF, QVariantAnimation, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -31,7 +32,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
-    QSlider,
     QSpinBox,
     QTabWidget,
     QTableWidget,
@@ -164,25 +164,138 @@ class _ClickableLabel(QLabel):
         super().mousePressEvent(event)
 
 
-class _RulesetToggleSlider(QSlider):
-    """Binary 5e / 5.5e toggle slider where clicking anywhere on the track flips the selection."""
+class RulesetToggleSwitch(QWidget):
+    """Smooth pill-shaped toggle switch for binary 5e (0) vs 5.5e (1) selection."""
+
+    valueChanged = Signal(int)
 
     def __init__(self, parent=None) -> None:
-        super().__init__(Qt.Orientation.Horizontal, parent)
-        self.setObjectName("RulesetSlider")
-        self.setRange(0, 1)
-        self.setSingleStep(1)
-        self.setPageStep(1)
-        self.setValue(0)
-        self.setFixedWidth(56)
+        super().__init__(parent)
+        self._value: int = 0
+        self._knob_pos: float = 0.0
+        self._hovered: bool = False
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(140)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._on_anim_step)
+        self.setObjectName("RulesetToggleSwitch")
+        self.setFixedSize(54, 28)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Toggle between D&D 5e and D&D 5.5e")
+
+    def value(self) -> int:
+        return self._value
+
+    def setValue(self, val: int) -> None:
+        target = 1 if int(val) else 0
+        if target == self._value:
+            return
+        self._value = target
+        target_pos = 1.0 if target else 0.0
+        self._anim.stop()
+        if self.isVisible():
+            self._anim.setStartValue(self._knob_pos)
+            self._anim.setEndValue(target_pos)
+            self._anim.start()
+        else:
+            self._knob_pos = target_pos
+            self.update()
+        self.valueChanged.emit(target)
+
+    def toggle(self) -> None:
+        self.setValue(0 if self._value else 1)
+
+    def _on_anim_step(self, pos) -> None:
+        self._knob_pos = float(pos)
+        self.update()
+
+    def enterEvent(self, event) -> None:  # type: ignore[override]
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # type: ignore[override]
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
         if event.button() == Qt.MouseButton.LeftButton:
-            self.setValue(1 if self.value() == 0 else 0)
+            self.toggle()
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # type: ignore[override]
+        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.toggle()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Left:
+            self.setValue(0)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Right:
+            self.setValue(1)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        app = QApplication.instance()
+        is_light = (
+            str(app.property("_aurora_theme") or "dark").lower() == "light"
+            if app is not None
+            else False
+        )
+        t = max(0.0, min(1.0, float(self._knob_pos)))
+
+        w = float(self.width())
+        h = float(self.height())
+        radius = h / 2.0
+
+        accent = QColor("#0f766e" if is_light else "#34d399")
+        track_off = QColor("#e2e8f0" if is_light else "#1b1f24")
+        track_on = QColor("#ccebe4" if is_light else "#18332b")
+        track_color = QColor(
+            round(track_off.red() + (track_on.red() - track_off.red()) * t),
+            round(track_off.green() + (track_on.green() - track_off.green()) * t),
+            round(track_off.blue() + (track_on.blue() - track_off.blue()) * t),
+        )
+        if self._hovered or self.hasFocus():
+            border_color = accent
+        else:
+            border_color = (
+                QColor("#99d5c9" if is_light else "#245446")
+                if t > 0.5
+                else QColor("#cbd5e1" if is_light else "#2e343d")
+            )
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # Pill Track
+        track_rect = QRectF(1.0, 1.0, w - 2.0, h - 2.0)
+        painter.setBrush(track_color)
+        painter.setPen(QPen(border_color, 1.5))
+        painter.drawRoundedRect(track_rect, radius - 1.0, radius - 1.0)
+
+        # Smooth Sliding Circular Knob
+        inset = 3.5
+        knob_d = h - 2.0 * inset
+        knob_x = inset + t * (w - 2.0 * inset - knob_d)
+        knob_rect = QRectF(knob_x, inset, knob_d, knob_d)
+
+        shadow_color = QColor(0, 0, 0, 38 if is_light else 90)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(shadow_color)
+        painter.drawEllipse(knob_rect.translated(0.0, 1.0))
+
+        painter.setBrush(accent)
+        painter.setPen(QPen(QColor(255, 255, 255, 70 if is_light else 45), 1.0))
+        painter.drawEllipse(knob_rect)
+        painter.end()
 
 
 class NewCharacterDialog(QDialog):
@@ -223,7 +336,7 @@ class NewCharacterDialog(QDialog):
         rs_row.addStretch()
         self.lbl_rs_5e = _ClickableLabel("5e", lambda: self.set_ruleset("5e"), self)
         self.lbl_rs_5e.setObjectName("RulesetSliderLabel")
-        self.sld_ruleset = _RulesetToggleSlider(self)
+        self.sld_ruleset = RulesetToggleSwitch(self)
         self.sld_ruleset.valueChanged.connect(self._sync_ruleset_labels)
         self.lbl_rs_55e = _ClickableLabel("5.5e", lambda: self.set_ruleset("5.5e"), self)
         self.lbl_rs_55e.setObjectName("RulesetSliderLabel")

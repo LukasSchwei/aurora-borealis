@@ -83,6 +83,7 @@ def _build_stylesheet(t: dict[str, str], scale: float = 1.0, is_light: bool = Fa
     suffix = "dark" if is_light else "light"
     up_svg = (_ASSETS_DIR / f"chevron-up-{suffix}.svg").as_posix()
     down_svg = (_ASSETS_DIR / f"chevron-down-{suffix}.svg").as_posix()
+    check_svg = (_ASSETS_DIR / f"check-{'light' if is_light else 'dark'}.svg").as_posix()
 
     def pt(val: float) -> str:
         return f"{val * s:.1f}pt"
@@ -374,6 +375,7 @@ QCheckBox::indicator:hover {{
 QCheckBox::indicator:checked {{
     background-color: {t["accent"]};
     border-color: {t["accent"]};
+    image: url("{check_svg}");
 }}
 QSpinBox[buttonSymbols="0"] {{
     padding: {px(4)} {px(22)} {px(4)} 0px;
@@ -813,25 +815,6 @@ QLabel#RulesetSliderLabel {{
 QLabel#RulesetSliderLabel[active="true"] {{
     color: {t["accent"]};
     font-weight: 700;
-}}
-QSlider#RulesetSlider::groove:horizontal {{
-    border: 1px solid {t["border"]};
-    height: {px(22)};
-    background: {t["card_elev"]};
-    border-radius: {px(11)};
-}}
-QSlider#RulesetSlider::handle:horizontal {{
-    background: {t["accent"]};
-    border: none;
-    width: {px(20)};
-    height: {px(20)};
-    margin: 1px;
-    border-radius: {px(10)};
-}}
-QSlider#RulesetSlider::sub-page:horizontal {{
-    background: {t["accent_soft"]};
-    border: 1px solid {t["accent_border"]};
-    border-radius: {px(11)};
 }}
 QSplitter::handle {{
     background-color: {t["border_subtle"]};

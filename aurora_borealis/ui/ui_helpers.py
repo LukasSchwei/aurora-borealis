@@ -23,6 +23,9 @@ from PySide6.QtWidgets import (
 )
 
 
+from .icons import style_dialog_button_boxes
+
+
 class _NoWheelScrollFilter(QObject):
     """Prevent hovered QComboBox / QAbstractSpinBox widgets from stealing scroll-wheel events."""
 
@@ -219,6 +222,7 @@ def refit_buttons(root: QWidget) -> None:
 
 def ensure_widgets_fit(root: QWidget) -> None:
     """Size buttons, combos, tabs, and tables to fit their labels without '...' truncation."""
+    style_dialog_button_boxes(root)
     for btn in root.findChildren(QPushButton):
         fit_button(btn)
     for tb in root.findChildren(QToolButton):

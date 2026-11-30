@@ -10,7 +10,7 @@ from typing import Optional
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QProxyStyle, QPushButton, QStyle, QWidget
 
 ICONS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
 
@@ -173,8 +173,168 @@ def build_app_icon(assets_dir: Path) -> QIcon:
     return icon
 
 
+_STANDARD_PIXMAP_SVGS: dict[QStyle.StandardPixmap, tuple[str, int, Optional[str]]] = {
+    QStyle.StandardPixmap.SP_DialogOkButton: ("check", 15, None),
+    QStyle.StandardPixmap.SP_DialogApplyButton: ("check", 15, None),
+    QStyle.StandardPixmap.SP_DialogYesButton: ("check", 15, None),
+    QStyle.StandardPixmap.SP_DialogYesToAllButton: ("check", 15, None),
+    QStyle.StandardPixmap.SP_DialogCancelButton: ("x", 15, None),
+    QStyle.StandardPixmap.SP_DialogCloseButton: ("x", 15, None),
+    QStyle.StandardPixmap.SP_DialogNoButton: ("x", 15, None),
+    QStyle.StandardPixmap.SP_DialogNoToAllButton: ("x", 15, None),
+    QStyle.StandardPixmap.SP_DialogAbortButton: ("x", 15, None),
+    QStyle.StandardPixmap.SP_DialogDiscardButton: ("x", 15, None),
+    QStyle.StandardPixmap.SP_DialogIgnoreButton: ("x", 15, None),
+    QStyle.StandardPixmap.SP_BrowserStop: ("x", 15, None),
+    QStyle.StandardPixmap.SP_LineEditClearButton: ("x", 14, None),
+    QStyle.StandardPixmap.SP_DockWidgetCloseButton: ("x", 14, None),
+    QStyle.StandardPixmap.SP_DialogSaveButton: ("save", 15, None),
+    QStyle.StandardPixmap.SP_DialogSaveAllButton: ("save", 15, None),
+    QStyle.StandardPixmap.SP_DialogOpenButton: ("folder", 15, None),
+    QStyle.StandardPixmap.SP_DirIcon: ("folder", 15, None),
+    QStyle.StandardPixmap.SP_DirOpenIcon: ("folder", 15, None),
+    QStyle.StandardPixmap.SP_DirClosedIcon: ("folder", 15, None),
+    QStyle.StandardPixmap.SP_DirHomeIcon: ("folder", 15, None),
+    QStyle.StandardPixmap.SP_DirLinkIcon: ("folder", 15, None),
+    QStyle.StandardPixmap.SP_FileDialogNewFolder: ("folder", 15, None),
+    QStyle.StandardPixmap.SP_DialogResetButton: ("refresh", 15, None),
+    QStyle.StandardPixmap.SP_DialogRetryButton: ("refresh", 15, None),
+    QStyle.StandardPixmap.SP_BrowserReload: ("refresh", 15, None),
+    QStyle.StandardPixmap.SP_DialogHelpButton: ("help-circle", 15, None),
+    QStyle.StandardPixmap.SP_TitleBarContextHelpButton: ("help-circle", 15, None),
+    QStyle.StandardPixmap.SP_ArrowLeft: ("arrow-left", 15, None),
+    QStyle.StandardPixmap.SP_ArrowBack: ("arrow-left", 15, None),
+    QStyle.StandardPixmap.SP_ArrowRight: ("arrow-right", 15, None),
+    QStyle.StandardPixmap.SP_ArrowForward: ("arrow-right", 15, None),
+    QStyle.StandardPixmap.SP_ArrowUp: ("chevron-up", 14, None),
+    QStyle.StandardPixmap.SP_ArrowDown: ("chevron-down", 14, None),
+    QStyle.StandardPixmap.SP_FileIcon: ("file", 15, None),
+    QStyle.StandardPixmap.SP_FileLinkIcon: ("file", 15, None),
+    QStyle.StandardPixmap.SP_TrashIcon: ("trash", 15, None),
+    QStyle.StandardPixmap.SP_TitleBarMinButton: ("window-minimize", 14, None),
+    QStyle.StandardPixmap.SP_TitleBarMaxButton: ("window-maximize", 14, None),
+    QStyle.StandardPixmap.SP_TitleBarNormalButton: ("window-restore", 14, None),
+    QStyle.StandardPixmap.SP_TitleBarCloseButton: ("window-close", 14, None),
+}
+
+_DIALOG_BUTTON_SVGS: tuple[tuple[QDialogButtonBox.StandardButton, str], ...] = (
+    (QDialogButtonBox.StandardButton.Ok, "check"),
+    (QDialogButtonBox.StandardButton.Apply, "check"),
+    (QDialogButtonBox.StandardButton.Yes, "check"),
+    (QDialogButtonBox.StandardButton.YesToAll, "check"),
+    (QDialogButtonBox.StandardButton.Cancel, "x"),
+    (QDialogButtonBox.StandardButton.Close, "x"),
+    (QDialogButtonBox.StandardButton.No, "x"),
+    (QDialogButtonBox.StandardButton.NoToAll, "x"),
+    (QDialogButtonBox.StandardButton.Abort, "x"),
+    (QDialogButtonBox.StandardButton.Discard, "x"),
+    (QDialogButtonBox.StandardButton.Save, "save"),
+    (QDialogButtonBox.StandardButton.SaveAll, "save"),
+    (QDialogButtonBox.StandardButton.Open, "folder"),
+    (QDialogButtonBox.StandardButton.Reset, "refresh"),
+    (QDialogButtonBox.StandardButton.RestoreDefaults, "refresh"),
+    (QDialogButtonBox.StandardButton.Retry, "refresh"),
+    (QDialogButtonBox.StandardButton.Help, "help-circle"),
+)
+
+
+class AuroraProxyStyle(QProxyStyle):
+    """Application proxy style replacing all Qt/OS standard icons with Aurora custom SVGs."""
+
+    def __init__(self, base_style_name: Optional[str] = None, theme: str = "dark") -> None:
+        if base_style_name:
+            super().__init__(base_style_name)
+        else:
+            super().__init__()
+        self._theme = "light" if str(theme).lower() == "light" else "dark"
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = "light" if str(theme).lower() == "light" else "dark"
+
+    def _resolve_standard_svg(
+        self,
+        standard_pixmap: QStyle.StandardPixmap,
+        widget: Optional[QWidget] = None,
+    ) -> Optional[tuple[str, int, str]]:
+        is_light = self._theme == "light"
+        if standard_pixmap == QStyle.StandardPixmap.SP_MessageBoxWarning:
+            return ("warning", 32, "#d97706" if is_light else "#f59e0b")
+        if standard_pixmap == QStyle.StandardPixmap.SP_MessageBoxInformation:
+            return ("info", 32, "#0f766e" if is_light else "#34d399")
+        if standard_pixmap == QStyle.StandardPixmap.SP_MessageBoxQuestion:
+            return ("help-circle", 32, "#2563eb" if is_light else "#60a5fa")
+        if standard_pixmap == QStyle.StandardPixmap.SP_MessageBoxCritical:
+            return ("x-circle", 32, "#dc2626" if is_light else "#f87171")
+
+        spec = _STANDARD_PIXMAP_SVGS.get(standard_pixmap)
+        if spec is None:
+            return None
+        icon_name, size, fixed_color = spec
+        if fixed_color:
+            return (icon_name, size, fixed_color)
+        role = _button_role(widget) if isinstance(widget, QPushButton) else "default"
+        return (icon_name, size, theme_icon_color(self._theme, role))
+
+    def standardIcon(self, standardPixmap, option=None, widget=None) -> QIcon:  # type: ignore[override]
+        resolved = self._resolve_standard_svg(standardPixmap, widget)
+        if resolved is not None:
+            name, size, color = resolved
+            return svg_icon(name, color, size)
+        return super().standardIcon(standardPixmap, option, widget)
+
+    def standardPixmap(self, standardPixmap, option=None, widget=None) -> QPixmap:  # type: ignore[override]
+        resolved = self._resolve_standard_svg(standardPixmap, widget)
+        if resolved is not None:
+            name, size, color = resolved
+            return svg_pixmap(name, color, size)
+        return super().standardPixmap(standardPixmap, option, widget)
+
+
+def install_aurora_proxy_style(app: Optional[QApplication], theme: str = "dark") -> None:
+    """Idempotently install AuroraProxyStyle on QApplication so all standard Qt icons use custom SVGs."""
+    if app is None:
+        return
+    normalized = "light" if str(theme).lower() == "light" else "dark"
+    app.setProperty("_aurora_theme", normalized)
+    cur_style = app.style()
+    if isinstance(cur_style, AuroraProxyStyle):
+        cur_style.set_theme(normalized)
+        return
+    base_name = cur_style.objectName() if cur_style is not None else ""
+    app.setStyle(AuroraProxyStyle(base_name or None, theme=normalized))
+
+
+def set_aurora_proxy_theme(app: Optional[QApplication], theme: str) -> None:
+    """Update the active AuroraProxyStyle theme on QApplication."""
+    if app is None:
+        return
+    normalized = "light" if str(theme).lower() == "light" else "dark"
+    app.setProperty("_aurora_theme", normalized)
+    cur_style = app.style()
+    if isinstance(cur_style, AuroraProxyStyle):
+        cur_style.set_theme(normalized)
+
+
+def style_dialog_button_boxes(root: QWidget, theme: Optional[str] = None) -> None:
+    """Apply custom themed SVG icons to all QDialogButtonBox buttons inside `root`."""
+    if theme is None:
+        app = QApplication.instance()
+        theme = str(app.property("_aurora_theme") or "dark") if app is not None else "dark"
+    normalized = "light" if str(theme).lower() == "light" else "dark"
+    boxes: list[QDialogButtonBox] = []
+    if isinstance(root, QDialogButtonBox):
+        boxes.append(root)
+    boxes.extend(root.findChildren(QDialogButtonBox))
+    for box in boxes:
+        for std_btn, icon_name in _DIALOG_BUTTON_SVGS:
+            btn = box.button(std_btn)
+            if btn is not None:
+                apply_button_icon(btn, icon_name, theme=normalized, size=14)
+
+
 def refresh_themed_icons(root: QWidget, theme: str = "dark") -> None:
-    """Re-tint all SVG icons on QPushButtons inside `root` for the given theme."""
+    """Re-tint all SVG icons on QPushButtons and QDialogButtonBoxes inside `root`."""
+    style_dialog_button_boxes(root, theme)
     buttons: list[QPushButton] = []
     if isinstance(root, QPushButton):
         buttons.append(root)

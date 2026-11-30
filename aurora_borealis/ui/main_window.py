@@ -46,7 +46,13 @@ from .character_select import CharacterSelectView
 from .companion_view import CompanionEditorView
 from .github_view import GitHubContentView
 from .homebrew_editor import HomebrewEditorWidget
-from .icons import apply_button_icon, build_app_icon, refresh_themed_icons
+from .icons import (
+    apply_button_icon,
+    build_app_icon,
+    install_aurora_proxy_style,
+    refresh_themed_icons,
+    set_aurora_proxy_theme,
+)
 from .settings_view import SettingsView
 from .styles import get_stylesheet
 from .tabs.abilities_tab import AbilitiesTabMixin
@@ -177,9 +183,10 @@ class MainWindow(
         install_global_wheel_filter(QApplication.instance())
         self.resize(1520, 940)
 
+        self.config.theme = "light" if str(self.config.theme).lower() == "light" else "dark"
+        install_aurora_proxy_style(QApplication.instance(), self.config.theme)
         self._build_shortcuts()
         self._build_screens()
-        self.config.theme = "light" if str(self.config.theme).lower() == "light" else "dark"
         if hasattr(self, "title_bar"):
             self.title_bar.set_theme_icon(self.config.theme)
         refresh_themed_icons(self, self.config.theme)
@@ -347,6 +354,7 @@ class MainWindow(
     def apply_theme(self, theme: str, persist: bool = True) -> None:
         normalized = "light" if str(theme).lower() == "light" else "dark"
         self.config.theme = normalized
+        set_aurora_proxy_theme(QApplication.instance(), normalized)
         self.setStyleSheet(get_stylesheet(normalized, self.config.ui_scale))
         if hasattr(self, "title_bar"):
             self.title_bar.set_theme_icon(normalized)
