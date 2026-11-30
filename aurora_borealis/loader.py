@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import functools
+import hashlib
+import os
+import pickle
 import re
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
@@ -19,6 +23,10 @@ from .models import (
     SpellcastingInfo,
     StatRule,
 )
+from .paths import get_cache_dir
+
+_CACHE_SCHEMA_VERSION = 1
+_MIN_FILES_FOR_DEFAULT_CACHE = 20
 
 _EXPR_TOKEN_RE = re.compile(r"\s*(\|\||\||&&|&|\(|\)|,|!|[^|&(),!]+)")
 
@@ -77,12 +85,43 @@ def _parse_int(value: Optional[str], default: int = 1) -> int:
 def _inner_html(node: Optional[etree._Element]) -> str:
     if node is None:
         return ""
+    if len(node) == 0:
+        return (node.text or "").strip()
     parts: list[str] = []
     if node.text:
         parts.append(node.text)
     for child in node:
         parts.append(etree.tostring(child, encoding="unicode"))
     return "".join(parts).strip()
+
+
+def _scan_xml_files(directory: Path) -> list[tuple[str, int, int]]:
+    """Return sorted (path, mtime_ns, size) tuples for all *.xml files under directory."""
+    entries: list[tuple[str, int, int]] = []
+    stack = [str(directory)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                    elif entry.name.endswith(".xml") and entry.is_file(follow_symlinks=False):
+                        try:
+                            st = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        entries.append((entry.path, st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    entries.sort(key=lambda item: item[0])
+    return entries
+
+
+def _directory_cache_path(directory: Path, cache_dir: Optional[Path] = None) -> Path:
+    base = Path(cache_dir) if cache_dir is not None else (get_cache_dir() / "xml_index")
+    digest = hashlib.sha256(str(directory.resolve()).encode("utf-8", errors="replace")).hexdigest()[:24]
+    return base / f"{digest}.pkl"
 
 
 @functools.lru_cache(maxsize=1024)
@@ -234,20 +273,104 @@ class ContentRepository:
                 tokens.add("ritual")
         self._support_tokens[el.id] = frozenset(tokens)
 
-    def load_directory(self, directory: Path) -> int:
+    def load_directory(
+        self,
+        directory: Path,
+        *,
+        use_cache: bool = True,
+        cache_dir: Optional[Path] = None,
+    ) -> int:
         directory = Path(directory)
         if not directory.is_dir():
             return 0
         if directory not in self.loaded_dirs:
             self.loaded_dirs.append(directory)
 
-        parser = etree.XMLParser(recover=True, remove_comments=True)
+        fingerprint = _scan_xml_files(directory)
+        if not fingerprint:
+            return 0
+
+        records: Optional[
+            list[
+                tuple[
+                    str,
+                    list[Element],
+                    list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]],
+                ]
+            ]
+        ] = None
+        cache_path = _directory_cache_path(directory, cache_dir) if use_cache else None
+        if cache_path is not None and cache_path.is_file():
+            try:
+                with cache_path.open("rb") as fh:
+                    payload = pickle.load(fh)
+                if (
+                    isinstance(payload, dict)
+                    and payload.get("version") == _CACHE_SCHEMA_VERSION
+                    and payload.get("fingerprint") == fingerprint
+                    and isinstance(payload.get("records"), list)
+                ):
+                    records = payload["records"]
+            except Exception:
+                records = None
+
         count = 0
-        for xml_path in sorted(directory.rglob("*.xml")):
-            loaded = self._load_file(xml_path, parser)
-            if loaded > 0:
-                self.file_count += 1
-                count += loaded
+        if records is not None:
+            for file_str, elements, appends in records:
+                loaded = self._register_parsed_file(Path(file_str), elements, appends)
+                if loaded > 0:
+                    self.file_count += 1
+                    count += loaded
+        else:
+            parser = etree.XMLParser(recover=True, remove_comments=True)
+            parsed_records: list[
+                tuple[
+                    str,
+                    list[Element],
+                    list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]],
+                ]
+            ] = []
+            for file_str, _mtime_ns, _size in fingerprint:
+                xml_path = Path(file_str)
+                elements, appends = self._parse_file_records(xml_path, parser)
+                parsed_records.append((file_str, elements, appends))
+                loaded = self._register_parsed_file(xml_path, elements, appends)
+                if loaded > 0:
+                    self.file_count += 1
+                    count += loaded
+
+            should_write = (
+                cache_path is not None
+                and (cache_dir is not None or len(fingerprint) >= _MIN_FILES_FOR_DEFAULT_CACHE)
+            )
+            if should_write and cache_path is not None:
+                try:
+                    cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    fd, tmp_name = tempfile.mkstemp(
+                        prefix=f"{cache_path.stem}.",
+                        suffix=".tmp",
+                        dir=str(cache_path.parent),
+                    )
+                    try:
+                        with os.fdopen(fd, "wb") as fh:
+                            pickle.dump(
+                                {
+                                    "version": _CACHE_SCHEMA_VERSION,
+                                    "fingerprint": fingerprint,
+                                    "records": parsed_records,
+                                },
+                                fh,
+                                protocol=pickle.HIGHEST_PROTOCOL,
+                            )
+                        os.replace(tmp_name, cache_path)
+                    except Exception:
+                        try:
+                            os.unlink(tmp_name)
+                        except OSError:
+                            pass
+                except OSError:
+                    pass
+
         self._apply_pending_appends()
         self._sync_type_lists_and_caches()
         return count
@@ -258,16 +381,23 @@ class ContentRepository:
             total += self.load_directory(d)
         return total
 
-    def _load_file(self, path: Path, parser: etree.XMLParser) -> int:
+    def _parse_file_records(
+        self,
+        path: Path,
+        parser: etree.XMLParser,
+    ) -> tuple[
+        list[Element],
+        list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]],
+    ]:
         try:
             tree = etree.parse(str(path), parser)
         except Exception:
-            return 0
+            return [], []
         root = tree.getroot()
         if root is None or root.tag != "elements":
-            return 0
+            return [], []
 
-        added = 0
+        appends: list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]] = []
         for app_node in root.findall("append"):
             target_id = (app_node.get("id") or "").strip()
             if not target_id:
@@ -276,13 +406,27 @@ class ContentRepository:
             extra_sups = [s.strip() for s in sup_txt.split(",") if s.strip()]
             g_rules, s_rules, st_rules = self._parse_rules(app_node.find("rules"))
             if extra_sups or g_rules or s_rules or st_rules:
-                self._pending_appends.append((target_id, extra_sups, g_rules, s_rules, st_rules))
-                added += 1
+                appends.append((target_id, extra_sups, g_rules, s_rules, st_rules))
 
+        elements: list[Element] = []
         for node in root.findall("element"):
             el = self._parse_element(node)
-            if el is None:
-                continue
+            if el is not None:
+                elements.append(el)
+        return elements, appends
+
+    def _register_parsed_file(
+        self,
+        path: Path,
+        elements: list[Element],
+        appends: list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]],
+    ) -> int:
+        added = 0
+        if appends:
+            self._pending_appends.extend(appends)
+            added += len(appends)
+
+        for el in elements:
             if el.id in self.by_id:
                 old = self.by_id[el.id]
                 new_prio = _source_priority(el.source)
@@ -325,6 +469,10 @@ class ContentRepository:
             self._register_in_type_list(el, path)
             added += 1
         return added
+
+    def _load_file(self, path: Path, parser: etree.XMLParser) -> int:
+        elements, appends = self._parse_file_records(path, parser)
+        return self._register_parsed_file(path, elements, appends)
 
     def _apply_pending_appends(self) -> None:
         """Apply Aurora <append id='...'> extensions to loaded elements."""

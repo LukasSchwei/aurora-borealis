@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QAbstractSpinBox,
@@ -40,7 +40,7 @@ from ..config import (
 from ..engine import RulesEngine
 from ..loader import ContentRepository
 from ..models import CharacterState, ComputedCharacter, Element
-from ..paths import get_config_path, get_custom_dir, get_templates_dir
+from ..paths import get_assets_dir, get_config_path, get_custom_dir, get_templates_dir
 from ..platform_utils import apply_windows_taskbar_icon, destroy_windows_icons, is_windows
 from .character_select import CharacterSelectView
 from .companion_view import CompanionEditorView
@@ -67,6 +67,7 @@ from .tabs.sidebar import SidebarMixin
 from .tabs.skills_features_tab import SkillsFeaturesTabMixin
 from .tabs.spells_tab import SpellsTabMixin
 from .ui_helpers import (
+    apply_widget_stylesheet,
     configure_dropdown_combo,
     ensure_widgets_fit,
     fit_button,
@@ -173,7 +174,7 @@ class MainWindow(
             )
         self.setWindowFlags(win_flags)
         self.setMouseTracking(True)
-        assets_dir = Path(__file__).resolve().parent.parent / "assets"
+        assets_dir = get_assets_dir()
         self._icon_path = assets_dir / "aurora-borealis.svg"
         self._ico_path = assets_dir / "aurora-borealis.ico"
         self._win_hicons: tuple[int, int] = (0, 0)
@@ -187,17 +188,7 @@ class MainWindow(
         install_aurora_proxy_style(QApplication.instance(), self.config.theme)
         self._build_shortcuts()
         self._build_screens()
-        if hasattr(self, "title_bar"):
-            self.title_bar.set_theme_icon(self.config.theme)
-        refresh_themed_icons(self, self.config.theme)
-        for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
-            cat_tab.set_theme(self.config.theme)
-        if hasattr(self, "select_view") and hasattr(self.select_view, "set_theme"):
-            self.select_view.set_theme(self.config.theme)
-        if hasattr(self, "github_view") and hasattr(self.github_view, "set_theme"):
-            self.github_view.set_theme(self.config.theme)
-        if hasattr(self, "settings_view") and hasattr(self.settings_view, "set_theme"):
-            self.settings_view.set_theme(self.config.theme)
+        self._sync_theme_views(self.config.theme)
         self.apply_scale(self.config.ui_scale, persist=False)
 
         self.refresh_library()
@@ -314,7 +305,7 @@ class MainWindow(
         self.screen_stack.addWidget(self.companion_view)
         self.screen_stack.currentChanged.connect(self._sync_hub_tabs)
         self._sync_hub_tabs()
-        ensure_widgets_fit(self)
+        ensure_widgets_fit(self, include_buttons=False)
         self._update_status_summary()
 
     def _sync_hub_tabs(self) -> None:
@@ -346,25 +337,34 @@ class MainWindow(
     def _on_settings_attunement_changed(self, enabled: bool) -> None:
         self.config.enforce_attunement = bool(enabled)
         self._save_config()
-        if self.screen_stack.currentWidget() is self.builder_view:
-            self._sync_equipment_tab()
-        else:
-            self._sync_equipment_tab()
+        self._sync_equipment_tab()
+
+    def _sync_theme_views(self, normalized: str) -> None:
+        if hasattr(self, "title_bar"):
+            self.title_bar.set_theme_icon(normalized)
+        refresh_themed_icons(self, normalized)
+        for view in (
+            self.tab_race,
+            self.tab_class,
+            self.tab_background,
+            getattr(self, "select_view", None),
+            getattr(self, "github_view", None),
+            getattr(self, "settings_view", None),
+        ):
+            if view is not None and hasattr(view, "set_theme"):
+                view.set_theme(normalized)
 
     def apply_theme(self, theme: str, persist: bool = True) -> None:
         normalized = "light" if str(theme).lower() == "light" else "dark"
         self.config.theme = normalized
         set_aurora_proxy_theme(QApplication.instance(), normalized)
-        self.setStyleSheet(get_stylesheet(normalized, self.config.ui_scale))
-        if hasattr(self, "title_bar"):
-            self.title_bar.set_theme_icon(normalized)
-        refresh_themed_icons(self, normalized)
-        for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
-            cat_tab.set_theme(normalized)
-        for view_name in ("select_view", "github_view", "settings_view"):
-            view = getattr(self, view_name, None)
-            if view is not None and hasattr(view, "set_theme"):
-                view.set_theme(normalized)
+        self.setUpdatesEnabled(False)
+        try:
+            apply_widget_stylesheet(self, get_stylesheet(normalized, self.config.ui_scale))
+            self._sync_theme_views(normalized)
+            refresh_spinbox_margins(self, self.config.ui_scale)
+        finally:
+            self.setUpdatesEnabled(True)
         if persist:
             save_config(self.config, self.config_path)
 
@@ -438,10 +438,9 @@ class MainWindow(
         set_global_ui_scale(QApplication.instance(), clamped)
         self.setUpdatesEnabled(False)
         try:
-            self.setStyleSheet(get_stylesheet(self.config.theme, clamped))
+            apply_widget_stylesheet(self, get_stylesheet(self.config.theme, clamped))
             if hasattr(self, "title_bar"):
                 self.title_bar.set_scale_value(clamped)
-            refresh_spinbox_margins(self, clamped)
             self._rescale_fixed_widgets(clamped)
             if hasattr(self, "select_view") and hasattr(self.select_view, "set_ui_scale"):
                 if self.screen_stack.currentWidget() is self.select_view:

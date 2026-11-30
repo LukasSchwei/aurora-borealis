@@ -50,7 +50,7 @@ SKILL_ID_MAP = {
 }
 
 
-@dataclass
+@dataclass(slots=True)
 class GrantRule:
     type: str
     id: str
@@ -58,7 +58,7 @@ class GrantRule:
     requirements: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class SelectRule:
     type: str
     name: str
@@ -71,7 +71,7 @@ class SelectRule:
     default: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class StatRule:
     name: str
     value: str
@@ -85,7 +85,7 @@ class StatRule:
     alt: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class SheetAction:
     name: str
     action: str = ""
@@ -96,7 +96,7 @@ class SheetAction:
     source_element_id: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class SpellcastingInfo:
     name: str
     ability: str
@@ -107,7 +107,7 @@ class SpellcastingInfo:
     extended: list[str] = field(default_factory=list)
 
 
-@dataclass
+@dataclass(slots=True)
 class MulticlassInfo:
     id: str = ""
     prerequisite: str = ""
@@ -117,7 +117,7 @@ class MulticlassInfo:
     stat_rules: list[StatRule] = field(default_factory=list)
 
 
-@dataclass
+@dataclass(slots=True)
 class Element:
     id: str
     name: str
@@ -138,7 +138,7 @@ class Element:
     sheet_descriptions: list[tuple[int, str]] = field(default_factory=list)
 
 
-@dataclass
+@dataclass(slots=True)
 class DuplicateEntry:
     kind: str  # "id" or "name"
     element_id: str

@@ -6,8 +6,9 @@ import functools
 from pathlib import Path
 
 from ..config import snap_ui_scale
+from ..paths import get_assets_dir
 
-_ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+_ASSETS_DIR = get_assets_dir()
 
 _DARK_TOKENS = {
     "bg": "#0e0f11",
@@ -81,9 +82,10 @@ _LIGHT_TOKENS = {
 def _build_stylesheet(t: dict[str, str], scale: float = 1.0, is_light: bool = False) -> str:
     s = max(0.8, min(1.2, float(scale)))
     suffix = "dark" if is_light else "light"
-    up_svg = (_ASSETS_DIR / f"chevron-up-{suffix}.svg").as_posix()
-    down_svg = (_ASSETS_DIR / f"chevron-down-{suffix}.svg").as_posix()
-    check_svg = (_ASSETS_DIR / f"check-{'light' if is_light else 'dark'}.svg").as_posix()
+    assets_dir = get_assets_dir()
+    up_svg = (assets_dir / f"chevron-up-{suffix}.svg").as_posix()
+    down_svg = (assets_dir / f"chevron-down-{suffix}.svg").as_posix()
+    check_svg = (assets_dir / f"check-{'light' if is_light else 'dark'}.svg").as_posix()
 
     def pt(val: float) -> str:
         return f"{val * s:.1f}pt"

@@ -12,19 +12,17 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QProxyStyle, QPushButton, QStyle, QWidget
 
-ICONS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
+from ..paths import get_assets_dir
+
+ICONS_DIR = get_assets_dir() / "icons"
 
 
 def _resolve_icon_path(name: str) -> Path:
-    cand = ICONS_DIR / f"{name}.svg"
+    cand = get_assets_dir() / "icons" / f"{name}.svg"
     if cand.is_file():
         return cand
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        mp = Path(meipass) / "aurora_borealis" / "assets" / "icons" / f"{name}.svg"
-        if mp.is_file():
-            return mp
-    return cand
+    fallback = ICONS_DIR / f"{name}.svg"
+    return fallback
 
 
 @functools.lru_cache(maxsize=64)
@@ -101,12 +99,17 @@ def apply_button_icon(
     fixed_color: Optional[str] = None,
 ) -> None:
     """Attach a themed SVG icon to a QPushButton and track metadata for live theme updates."""
+    size_i = int(size)
     btn.setProperty("_aurora_icon_name", name)
-    btn.setProperty("_aurora_icon_size", int(size))
+    btn.setProperty("_aurora_icon_size", size_i)
     btn.setProperty("_aurora_icon_color", fixed_color or "")
     color = fixed_color if fixed_color else theme_icon_color(theme, _button_role(btn))
-    btn.setIcon(svg_icon(name, color, int(size)))
-    btn.setIconSize(QSize(int(size), int(size)))
+    applied = (name, color, size_i)
+    if btn.property("_aurora_icon_applied") == applied and not btn.icon().isNull():
+        return
+    btn.setProperty("_aurora_icon_applied", applied)
+    btn.setIcon(svg_icon(name, color, size_i))
+    btn.setIconSize(QSize(size_i, size_i))
 
 
 def build_app_icon(assets_dir: Path) -> QIcon:
@@ -300,8 +303,7 @@ def install_aurora_proxy_style(app: Optional[QApplication], theme: str = "dark")
     if isinstance(cur_style, AuroraProxyStyle):
         cur_style.set_theme(normalized)
         return
-    base_name = cur_style.objectName() if cur_style is not None else ""
-    app.setStyle(AuroraProxyStyle(base_name or None, theme=normalized))
+    app.setStyle(AuroraProxyStyle("Fusion", theme=normalized))
 
 
 def set_aurora_proxy_theme(app: Optional[QApplication], theme: str) -> None:
@@ -346,5 +348,9 @@ def refresh_themed_icons(root: QWidget, theme: str = "dark") -> None:
         size = int(btn.property("_aurora_icon_size") or 16)
         fixed_color = str(btn.property("_aurora_icon_color") or "")
         color = fixed_color if fixed_color else theme_icon_color(theme, _button_role(btn))
+        applied = (str(name), color, size)
+        if btn.property("_aurora_icon_applied") == applied and not btn.icon().isNull():
+            continue
+        btn.setProperty("_aurora_icon_applied", applied)
         btn.setIcon(svg_icon(str(name), color, size))
         btn.setIconSize(QSize(size, size))

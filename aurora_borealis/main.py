@@ -17,7 +17,7 @@ from .extractor import extract_msi_assets
 from .fivetools_importer import import_5etools_directory, import_5etools_from_github
 from .github_importer import install_official_aurora_content
 from .loader import ContentRepository
-from .paths import get_config_path, get_custom_dir, get_elements_dir, get_templates_dir
+from .paths import get_assets_dir, get_config_path, get_custom_dir, get_elements_dir, get_templates_dir
 from .platform_utils import configure_windows_app_id, is_windows
 from .ui.icons import build_app_icon, install_aurora_proxy_style
 from .ui.main_window import MainWindow
@@ -25,17 +25,18 @@ from .ui.ui_helpers import install_global_wheel_filter
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MSI_PATH = PROJECT_ROOT / "Aurora Setup.msi"
-BUNDLED_TEMPLATES_DIR = Path(__file__).resolve().parent / "assets" / "templates"
+BUNDLED_TEMPLATES_DIR = get_assets_dir() / "templates"
 
 
 def ensure_bundled_templates(templates_dir: Path) -> int:
     """Copy bundled PDF templates into user templates_dir if not already present."""
     templates_dir = Path(templates_dir)
-    if not BUNDLED_TEMPLATES_DIR.is_dir():
+    bundled_dir = get_assets_dir() / "templates"
+    if not bundled_dir.is_dir():
         return 0
     templates_dir.mkdir(parents=True, exist_ok=True)
     copied = 0
-    for src in sorted(BUNDLED_TEMPLATES_DIR.glob("*.pdf")):
+    for src in sorted(bundled_dir.glob("*.pdf")):
         dst = templates_dir / src.name
         if not dst.is_file():
             shutil.copy2(src, dst)
@@ -169,12 +170,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         repo.load_directory(Path(cdir))
 
     app = QApplication.instance() or QApplication(sys.argv)
-    if is_windows():
-        app.setStyle("Fusion")
+    app.setStyle("Fusion")
     install_aurora_proxy_style(app, cfg.theme)
     install_global_wheel_filter(app)
     app.setApplicationName("Aurora Borealis")
-    assets_dir = Path(__file__).resolve().parent / "assets"
+    assets_dir = get_assets_dir()
     app_icon = build_app_icon(assets_dir)
     if not app_icon.isNull():
         app.setWindowIcon(app_icon)

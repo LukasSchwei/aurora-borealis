@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import contextlib
+from typing import Iterator, Optional
 
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QWheelEvent
@@ -26,20 +27,44 @@ from PySide6.QtWidgets import (
 from .icons import style_dialog_button_boxes
 
 
+_STYLE_EVENTS = frozenset(
+    (
+        QEvent.Type.Polish,
+        QEvent.Type.Show,
+        QEvent.Type.StyleChange,
+        QEvent.Type.EnabledChange,
+    )
+)
+_WHEEL_EVENT = QEvent.Type.Wheel
+_ENABLED_EVENT = QEvent.Type.EnabledChange
+_HANDLED_EVENTS = _STYLE_EVENTS | frozenset((_WHEEL_EVENT,))
+
+
 class _NoWheelScrollFilter(QObject):
     """Prevent hovered QComboBox / QAbstractSpinBox widgets from stealing scroll-wheel events."""
 
+    def __init__(self, parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self._suspend_depth = 0
+
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # type: ignore[override]
-        if event.type() in (QEvent.Type.Polish, QEvent.Type.Show, QEvent.Type.StyleChange, QEvent.Type.EnabledChange):
-            if isinstance(obj, QAbstractSpinBox) and event.type() != QEvent.Type.EnabledChange:
-                app = QApplication.instance()
-                scale = float(app.property("_aurora_ui_scale") or 1.0) if app is not None else 1.0
-                configure_spinbox_margins(obj, scale)
+        et = event.type()
+        if et not in _HANDLED_EVENTS:
+            return False
+
+        if et != _WHEEL_EVENT:
+            if self._suspend_depth > 0:
+                return False
+            if isinstance(obj, QAbstractSpinBox):
+                if et != _ENABLED_EVENT:
+                    app = QApplication.instance()
+                    scale = float(app.property("_aurora_ui_scale") or 1.0) if app is not None else 1.0
+                    configure_spinbox_margins(obj, scale)
             elif isinstance(obj, (QPushButton, QToolButton)):
                 configure_button_cursor(obj)
             return False
 
-        if event.type() != QEvent.Type.Wheel or not isinstance(event, QWheelEvent):
+        if not isinstance(event, QWheelEvent):
             return False
 
         target: Optional[QWidget] = obj if isinstance(obj, QWidget) else None
@@ -98,6 +123,25 @@ def install_global_wheel_filter(app: Optional[QApplication]) -> None:
     flt = _NoWheelScrollFilter(app)
     app.installEventFilter(flt)
     app.setProperty("_aurora_wheel_filter", flt)
+
+
+@contextlib.contextmanager
+def suspend_style_events(app: Optional[QApplication]) -> Iterator[None]:
+    """Temporarily pause Polish/Show/StyleChange hooks in the global filter during bulk QSS updates."""
+    flt = app.property("_aurora_wheel_filter") if app is not None else None
+    if isinstance(flt, _NoWheelScrollFilter):
+        flt._suspend_depth += 1
+    try:
+        yield
+    finally:
+        if isinstance(flt, _NoWheelScrollFilter):
+            flt._suspend_depth = max(0, flt._suspend_depth - 1)
+
+
+def apply_widget_stylesheet(widget: QWidget, stylesheet: str) -> None:
+    """Apply a Qt stylesheet while suspending style-event filter overhead."""
+    with suspend_style_events(QApplication.instance()):
+        widget.setStyleSheet(stylesheet)
 
 
 class _PopupWidthFilter(QObject):
@@ -220,17 +264,18 @@ def refit_buttons(root: QWidget) -> None:
     refresh_spinbox_margins(root, scale)
 
 
-def ensure_widgets_fit(root: QWidget) -> None:
+def ensure_widgets_fit(root: QWidget, include_buttons: bool = True) -> None:
     """Size buttons, combos, tabs, and tables to fit their labels without '...' truncation."""
     style_dialog_button_boxes(root)
-    for btn in root.findChildren(QPushButton):
-        fit_button(btn)
-    for tb in root.findChildren(QToolButton):
-        configure_button_cursor(tb)
+    if include_buttons:
+        for btn in root.findChildren(QPushButton):
+            fit_button(btn)
+        for tb in root.findChildren(QToolButton):
+            configure_button_cursor(tb)
 
-    app = QApplication.instance()
-    scale = float(app.property("_aurora_ui_scale") or 1.0) if app is not None else 1.0
-    refresh_spinbox_margins(root, scale)
+        app = QApplication.instance()
+        scale = float(app.property("_aurora_ui_scale") or 1.0) if app is not None else 1.0
+        refresh_spinbox_margins(root, scale)
 
     for cmb in root.findChildren(QComboBox):
         mv = cmb.maxVisibleItems()

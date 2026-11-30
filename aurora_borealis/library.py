@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
 from lxml import etree
+
+_MAX_SUMMARY_CACHE = 512
+_SUMMARY_CACHE: dict[Path, tuple[int, int, bool, "CharacterSummary"]] = {}
 
 
 @dataclass
@@ -70,12 +73,28 @@ def scan_characters_folder(
     for dnd_path in files:
         try:
             stat = dnd_path.stat()
+        except Exception:
+            continue
+
+        cached = _SUMMARY_CACHE.get(dnd_path)
+        if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+            xml_fav, base_summary = cached[2], cached[3]
+            is_fav = (dnd_path.name in favs) or (str(dnd_path) in favs) or xml_fav
+            summaries.append(
+                replace(base_summary, favorite=is_fav) if base_summary.favorite != is_fav else base_summary
+            )
+            continue
+
+        try:
             tree = etree.parse(str(dnd_path), parser)
             root = tree.getroot()
         except Exception:
             continue
         if root is None:
             continue
+
+        if len(_SUMMARY_CACHE) >= _MAX_SUMMARY_CACHE:
+            _SUMMARY_CACHE.clear()
 
         if dnd_path.suffix.lower() == ".dndcomp" or root.tag == "companion":
             disp = root.find("display-properties")
@@ -90,26 +109,26 @@ def scan_characters_folder(
             p_path = (disp.findtext("portrait") if disp is not None else None) or ""
             p_b64 = (disp.findtext("portrait-data") if disp is not None else None) or ""
             is_fav = dnd_path.name in favs or str(dnd_path) in favs
-            summaries.append(
-                CharacterSummary(
-                    path=dnd_path,
-                    filename=dnd_path.name,
-                    name=name.strip(),
-                    race=cr_type.strip(),
-                    class_name=f"{ctype.strip()}{f' ({owner.strip()})' if owner.strip() else ''}",
-                    background="",
-                    level=lvl,
-                    favorite=is_fav,
-                    modified_ts=stat.st_mtime,
-                    ruleset="Companion",
-                    portrait_path=p_path.strip(),
-                    portrait_base64=p_b64.strip(),
-                    hp=int(hp_s) if hp_s.isdigit() else 0,
-                    ac=int(ac_s) if ac_s.isdigit() else 10,
-                    speed=30,
-                    entry_kind="companion",
-                )
+            entry = CharacterSummary(
+                path=dnd_path,
+                filename=dnd_path.name,
+                name=name.strip(),
+                race=cr_type.strip(),
+                class_name=f"{ctype.strip()}{f' ({owner.strip()})' if owner.strip() else ''}",
+                background="",
+                level=lvl,
+                favorite=is_fav,
+                modified_ts=stat.st_mtime,
+                ruleset="Companion",
+                portrait_path=p_path.strip(),
+                portrait_base64=p_b64.strip(),
+                hp=int(hp_s) if hp_s.isdigit() else 0,
+                ac=int(ac_s) if ac_s.isdigit() else 10,
+                speed=30,
+                entry_kind="companion",
             )
+            _SUMMARY_CACHE[dnd_path] = (stat.st_mtime_ns, stat.st_size, False, entry)
+            summaries.append(entry)
             continue
 
         disp = root.find("display-properties")
@@ -193,31 +212,28 @@ def scan_characters_folder(
         if not name:
             name = dnd_path.stem
 
-        is_fav = (
-            dnd_path.name in favs
-            or str(dnd_path) in favs
-            or (disp is not None and (disp.get("favorite") or "").lower() == "true")
-        )
+        xml_fav = disp is not None and (disp.get("favorite") or "").lower() == "true"
+        is_fav = dnd_path.name in favs or str(dnd_path) in favs or xml_fav
 
-        summaries.append(
-            CharacterSummary(
-                path=dnd_path,
-                filename=dnd_path.name,
-                name=name,
-                race=race,
-                class_name=class_name,
-                background=background,
-                level=level,
-                favorite=is_fav,
-                modified_ts=stat.st_mtime,
-                ruleset=ruleset,
-                portrait_path=portrait_path,
-                portrait_base64=portrait_base64,
-                hp=hp,
-                ac=ac,
-                speed=speed,
-            )
+        entry = CharacterSummary(
+            path=dnd_path,
+            filename=dnd_path.name,
+            name=name,
+            race=race,
+            class_name=class_name,
+            background=background,
+            level=level,
+            favorite=is_fav,
+            modified_ts=stat.st_mtime,
+            ruleset=ruleset,
+            portrait_path=portrait_path,
+            portrait_base64=portrait_base64,
+            hp=hp,
+            ac=ac,
+            speed=speed,
         )
+        _SUMMARY_CACHE[dnd_path] = (stat.st_mtime_ns, stat.st_size, xml_fav, entry)
+        summaries.append(entry)
 
     summaries.sort(key=lambda s: (not s.favorite, -s.modified_ts, s.name.lower()))
     return summaries

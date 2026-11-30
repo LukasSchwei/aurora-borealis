@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="Aurora Borealis"
+      Manufacturer="Aurora Borealis"
+      Version="$(var.Version)"
+      UpgradeCode="7C9E6679-7425-40DE-944B-E07FC1F90AE7"
+      Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AuroraIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="AuroraIcon.ico" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Aurora Borealis" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Aurora Borealis" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="MainFeature" Title="Aurora Borealis" Level="1">
+      <ComponentRef Id="MainExecutableComponent" />
+      <ComponentRef Id="ApplicationShortcuts" />
+      <ComponentGroupRef Id="HarvestedAppFiles" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <Component Id="MainExecutableComponent" Directory="INSTALLFOLDER" Guid="B5D30F21-8854-4C0E-9E2E-1C4A7F30D891">
+      <File Id="AuroraBorealisExe" Source="$(var.DistDir)\AuroraBorealis.exe" KeyPath="yes" />
+      <ProgId
+          Id="AuroraBorealis.CharacterFile"
+          Description="Aurora Borealis Character / Companion File"
+          Icon="AuroraBorealisExe"
+          Advertise="no">
+        <Extension Id="dnd5e" ContentType="application/x-dnd5e">
+          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="--open &quot;%1&quot;" />
+        </Extension>
+        <Extension Id="dnd55e" ContentType="application/x-dnd55e">
+          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="--open &quot;%1&quot;" />
+        </Extension>
+        <Extension Id="dndcomp" ContentType="application/x-dndcomp">
+          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="--open &quot;%1&quot;" />
+        </Extension>
+        <Extension Id="aurorapack" ContentType="application/x-aurorapack">
+          <Verb Id="open" Command="Open" TargetFile="AuroraBorealisExe" Argument="--open &quot;%1&quot;" />
+        </Extension>
+      </ProgId>
+    </Component>
+
+    <Component Id="ApplicationShortcuts" Directory="ApplicationProgramsFolder" Guid="6F73A294-33E5-4B94-A87F-5A0D9249B2E3">
+      <Shortcut
+          Id="StartMenuShortcut"
+          Name="Aurora Borealis"
+          Description="Aurora Borealis - D&amp;D 5e / 5.5e Character &amp; Companion Builder"
+          Target="[#AuroraBorealisExe]"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="AuroraIcon.ico" />
+      <Shortcut
+          Id="DesktopShortcut"
+          Directory="DesktopFolder"
+          Name="Aurora Borealis"
+          Description="Aurora Borealis - D&amp;D 5e / 5.5e Character &amp; Companion Builder"
+          Target="[#AuroraBorealisExe]"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="AuroraIcon.ico" />
+      <RemoveFolder Id="CleanUpStartMenuFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+      <RegistryValue
+          Root="HKMU"
+          Key="Software\AuroraBorealis"
+          Name="installed"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+    </Component>
+
+    <ComponentGroup Id="HarvestedAppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.DistDir)\**">
+        <Exclude Files="$(var.DistDir)\AuroraBorealis.exe" />
+      </Files>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

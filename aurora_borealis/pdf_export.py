@@ -34,7 +34,7 @@ from .models import (
     InventoryItem,
     deity_display_name,
 )
-from .paths import get_templates_dir
+from .paths import get_assets_dir, get_templates_dir
 from .platform_utils import find_executable, is_windows, subprocess_no_window_kwargs
 from .rules_55e import get_weapon_mastery
 
@@ -2435,18 +2435,16 @@ def build_sheet_html(
     """
 
 
-_BUNDLED_TEMPLATES_DIR = Path(__file__).resolve().parent / "assets" / "templates"
+_BUNDLED_TEMPLATES_DIR = get_assets_dir() / "templates"
 
 
 def _resolve_template_pdf(filename: str, templates_dir: Optional[Path] = None) -> Optional[Path]:
     """Find a PDF sheet template in the user templates dir first, then bundled assets/templates."""
     candidates = [
         (Path(templates_dir) if templates_dir else get_templates_dir()) / filename,
+        get_assets_dir() / "templates" / filename,
         _BUNDLED_TEMPLATES_DIR / filename,
     ]
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        candidates.append(Path(meipass) / "aurora_borealis" / "assets" / "templates" / filename)
     for cand in candidates:
         if cand.is_file():
             return cand

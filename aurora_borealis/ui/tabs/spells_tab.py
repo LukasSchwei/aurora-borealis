@@ -490,9 +490,40 @@ class SpellsTabMixin:
         prop_filter = self.cmb_spell_prop.currentData() or "" if hasattr(self, "cmb_spell_prop") else ""
         prof_filter = self.cmb_spell_proficiency.currentData() or "all" if hasattr(self, "cmb_spell_proficiency") else "all"
         caster_filter = self.cmb_spell_caster.currentData() if hasattr(self, "cmb_spell_caster") else "__all__"
+        computed_now = getattr(self, "computed", None)
+        sc = computed_now.spellcasting if computed_now is not None else None
+        caster_sig: object = None
+        if sc and sc.casters:
+            caster_sig = (
+                tuple((c.source_class_id, c.spell_list, c.max_spell_level, tuple(c.extended_spell_lists)) for c in sc.casters),
+                tuple(sc.granted_spell_ids),
+                tuple(sc.always_prepared_spell_ids),
+            )
+        elif computed_now is not None and prof_filter == "class_list":
+            caster_sig = tuple(sorted(e.id for e in computed_now.granted_elements))
+
+        query_key = (
+            query,
+            lvl_filter,
+            class_filter,
+            school_filter,
+            prop_filter,
+            prof_filter,
+            caster_filter,
+            self._spell_sort_col,
+            int(self._spell_sort_order.value),
+            len(self.repo.by_id),
+            caster_sig,
+        )
+        if (
+            getattr(self, "_spell_catalog_sig", None) is not None
+            and getattr(self, "_spell_query_key", None) == query_key
+        ):
+            return
+        self._spell_query_key = query_key
+
         spells = self.repo.search(query, ["Spell"])
 
-        sc = getattr(self, "computed", None).spellcasting if getattr(self, "computed", None) is not None else None
         target_c: Optional[ClassSpellcasting] = None
         if sc and sc.casters and caster_filter and caster_filter.startswith("caster::"):
             target_cid = caster_filter.split("::", 1)[1]
@@ -508,7 +539,6 @@ class SpellsTabMixin:
             elif target_c is not None:
                 spells = [el for el in spells if is_spell_eligible_for_caster(el, target_c)]
 
-        computed_now = getattr(self, "computed", None)
         if prof_filter and prof_filter != "all" and computed_now is not None:
             if prof_filter == "castable":
                 spells = [el for el in spells if is_spell_castable_for_character(el, computed_now, target_c)]

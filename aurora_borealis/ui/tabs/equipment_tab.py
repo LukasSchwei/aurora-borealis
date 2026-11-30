@@ -578,13 +578,34 @@ class EquipmentTabMixin:
         sub_cat = self.cmb_equip_category.currentText() if hasattr(self, "cmb_equip_category") else "All Categories"
         rarity_filter = self.cmb_equip_rarity.currentText() if hasattr(self, "cmb_equip_rarity") else "All Rarities"
         prof_filter = self.cmb_equip_proficiency.currentData() if hasattr(self, "cmb_equip_proficiency") else "all"
+        computed_now = getattr(self, "computed", None)
+        prof_key: object = None
+        if prof_filter and prof_filter != "all" and computed_now is not None:
+            prof_key = tuple(sorted(e.id for e in computed_now.granted_elements))
+        query_key = (
+            query,
+            cat,
+            sub_cat,
+            rarity_filter,
+            prof_filter,
+            self._equip_sort_col,
+            int(self._equip_sort_order.value),
+            len(self.repo.by_id),
+            prof_key,
+        )
+        if (
+            getattr(self, "_equip_catalog_sig", None) is not None
+            and getattr(self, "_equip_query_key", None) == query_key
+        ):
+            return
+        self._equip_query_key = query_key
+
         types = ["Weapon", "Armor", "Item", "Magic Item"] if cat == "All" else [cat]
         results = self.repo.search(query, types)
         if sub_cat != "All Categories":
             results = [e for e in results if self._matches_equip_category(e, sub_cat)]
         if rarity_filter != "All Rarities":
             results = [e for e in results if _item_rarity_info(e)[2].lower() == rarity_filter.lower()]
-        computed_now = getattr(self, "computed", None)
         if prof_filter and prof_filter != "all" and computed_now is not None:
             if prof_filter == "proficient":
                 results = [e for e in results if is_equipment_proficient(e, computed_now, self.repo) is True]

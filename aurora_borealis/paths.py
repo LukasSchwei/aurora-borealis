@@ -5,10 +5,33 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Callable, Optional
 
 from .platform_utils import get_windows_documents_dir, get_windows_downloads_dir, is_windows
+
+
+def get_assets_dir() -> Path:
+    """Return the bundled assets directory, supporting both source checkouts and PyInstaller bundles."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        mp_root = Path(meipass)
+        for cand in (mp_root / "aurora_borealis" / "assets", mp_root / "assets"):
+            if cand.is_dir():
+                return cand
+    return Path(__file__).resolve().parent / "assets"
+
+
+def get_cache_dir() -> Path:
+    """Return the user-writable cache directory for derived index/thumbnail caches."""
+    override = os.environ.get("AURORA_BOREALIS_CACHE_DIR")
+    if override:
+        return Path(override)
+    if is_windows():
+        return get_app_data_dir() / "cache"
+    xdg_cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    return xdg_cache / "aurora-borealis"
 
 
 def _detect_os_known_dir(

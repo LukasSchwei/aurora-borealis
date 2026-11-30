@@ -23,6 +23,7 @@ from aurora_borealis.ui.main_window import MainWindow, _item_rarity_info, _make_
 
 DATA_DIR = get_elements_dir()
 TEMPLATES_DIR = get_templates_dir()
+HAS_LOCAL_ELEMENTS = DATA_DIR.is_dir() and len(list(DATA_DIR.glob("*.xml"))) >= 70
 
 
 class AuroraBorealisTests(unittest.TestCase):
@@ -36,6 +37,7 @@ class AuroraBorealisTests(unittest.TestCase):
         cls.engine = RulesEngine(cls.repo)
         cls.app = QApplication.instance() or QApplication([])
 
+    @unittest.skipUnless(HAS_LOCAL_ELEMENTS, "Requires local extracted Aurora XML elements")
     def test_01_elements_and_templates_present(self) -> None:
         xml_files = list(DATA_DIR.glob("*.xml"))
         self.assertGreaterEqual(len(xml_files), 70)
@@ -46,6 +48,7 @@ class AuroraBorealisTests(unittest.TestCase):
         self.assertTrue((TEMPLATES_DIR / "dnd5e_sheet.pdf").is_file())
         self.assertTrue((TEMPLATES_DIR / "dnd55e_sheet.pdf").is_file())
 
+    @unittest.skipUnless(HAS_LOCAL_ELEMENTS, "Requires local extracted Aurora XML elements")
     def test_02_rules_engine_dragonborn_wizard(self) -> None:
         state = CharacterState(
             name="Balthazar",
@@ -194,6 +197,7 @@ class AuroraBorealisTests(unittest.TestCase):
             self.assertTrue(pdf_55e.is_file())
             self.assertTrue(pdf_55e.read_bytes().startswith(b"%PDF-"))
 
+    @unittest.skipUnless(HAS_LOCAL_ELEMENTS, "Requires local extracted Aurora XML elements")
     def test_05_gui_smoke_empty_defaults_and_10_tabs(self) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         with tempfile.TemporaryDirectory() as tmp:
