@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ from aurora_borealis.library import scan_characters_folder
 from aurora_borealis.loader import ContentRepository, _directory_cache_path
 from aurora_borealis.models import CharacterState
 from aurora_borealis.paths import get_assets_dir, get_cache_dir
+from aurora_borealis.pdf_export import fill_pdf_form_qpdf
 from aurora_borealis.persistence import save_dnd5e
 from aurora_borealis.engine import RulesEngine
 from aurora_borealis.ui.icons import AuroraProxyStyle, install_aurora_proxy_style
@@ -188,3 +190,23 @@ class PerformanceAndCiTests(unittest.TestCase):
         ]
         for p in legacy_scripts:
             self.assertTrue(p.is_file(), f"Existing installer script missing: {p}")
+
+    def test_fill_pdf_form_qpdf_falls_back_to_pypdf_on_old_qpdf(self) -> None:
+        tpl = get_assets_dir() / "templates" / "dnd5e_sheet.pdf"
+        self.assertTrue(tpl.is_file())
+        with tempfile.TemporaryDirectory() as td:
+            out_pdf = Path(td) / "out.pdf"
+            fake_proc = subprocess.CompletedProcess(
+                args=["qpdf"],
+                returncode=2,
+                stdout="",
+                stderr="qpdf: unrecognized argument --json-stream-data=inline",
+            )
+            with mock.patch("aurora_borealis.pdf_export.find_executable", return_value="qpdf"), mock.patch(
+                "aurora_borealis.pdf_export.subprocess.run", return_value=fake_proc
+            ), mock.patch("aurora_borealis.pdf_export._fill_pdf_form_pypdf") as mock_pypdf:
+                fill_pdf_form_qpdf(tpl, {"CharacterName": "Lyra"}, set(), out_pdf)
+                mock_pypdf.assert_called_once()
+                self.assertEqual(mock_pypdf.call_args.args[0], tpl)
+                self.assertEqual(mock_pypdf.call_args.args[1], {"CharacterName": "Lyra"})
+                self.assertEqual(mock_pypdf.call_args.args[3], out_pdf)

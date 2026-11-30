@@ -1014,6 +1014,17 @@ def fill_pdf_form_qpdf(
         **subprocess_no_window_kwargs(),
     )
     if probe.returncode not in (0, 3):
+        err_l = (probe.stderr or "").lower()
+        if "unrecognized" in err_l or "unknown" in err_l or "invalid" in err_l:
+            _fill_pdf_form_pypdf(
+                template_pdf,
+                text_fields,
+                checkbox_fields,
+                output_path,
+                field_da_overrides=da_map,
+                field_ff_overrides=ff_map,
+            )
+            return
         raise RuntimeError(f"qpdf --json failed: {probe.stderr.strip()}")
 
     data = json.loads(probe.stdout)
@@ -1099,6 +1110,17 @@ def fill_pdf_form_qpdf(
             **subprocess_no_window_kwargs(),
         )
         if res.returncode not in (0, 3) or not output_path.is_file():
+            err_l = (res.stderr or "").lower()
+            if "unrecognized" in err_l or "unknown" in err_l or "invalid" in err_l:
+                _fill_pdf_form_pypdf(
+                    template_pdf,
+                    text_fields,
+                    checkbox_fields,
+                    output_path,
+                    field_da_overrides=da_map,
+                    field_ff_overrides=ff_map,
+                )
+                return
             raise RuntimeError(f"qpdf --json-input failed: {res.stderr.strip()}")
 
 
