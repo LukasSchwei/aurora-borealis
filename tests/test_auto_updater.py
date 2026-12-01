@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 import urllib.request
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -65,6 +66,8 @@ class AutoUpdaterCoreTests(unittest.TestCase):
                 detect_install_mode("linux", {"APPIMAGE": "/opt/Aurora.AppImage"}, repo_root=root),
                 "appimage",
             )
+            self.assertEqual(detect_install_mode("linux", {}, repo_root=root), "linux_shell")
+            self.assertEqual(detect_install_mode("darwin", {}, repo_root=root), "manual")
             (root / ".git").mkdir()
             self.assertEqual(detect_install_mode("linux", {}, repo_root=root), "git")
             self.assertEqual(detect_install_mode("win32", {}, repo_root=root), "git")
@@ -97,6 +100,10 @@ class AutoUpdaterCoreTests(unittest.TestCase):
         self.assertEqual(git_asset, {})
         self.assertEqual(git_sha, "https://example.invalid/SHA256SUMS.txt")
 
+        shell_asset, shell_sha = select_platform_asset(assets, "linux", "linux_shell")
+        self.assertEqual(shell_asset, {})
+        self.assertEqual(shell_sha, "https://example.invalid/SHA256SUMS.txt")
+
     def test_03_parse_sha256sums_and_check_for_update(self) -> None:
         digest = "a" * 64
         parsed = parse_sha256sums(
@@ -110,6 +117,7 @@ class AutoUpdaterCoreTests(unittest.TestCase):
             "html_url": "https://github.com/LukasSchwei/aurora-borealis/releases/tag/v0.7.0",
             "body": "## Changes\n- Faster load",
             "published_at": "2026-12-01T00:00:00Z",
+            "zipball_url": "https://example.invalid/archive.zip",
             "assets": [
                 {
                     "name": "Aurora-Borealis-0.7.0-x86_64.AppImage",
@@ -132,6 +140,7 @@ class AutoUpdaterCoreTests(unittest.TestCase):
         self.assertTrue(info.is_update_available)
         self.assertEqual(info.latest_version, "0.7.0")
         self.assertEqual(info.asset_name, "Aurora-Borealis-0.7.0-x86_64.AppImage")
+        self.assertEqual(info.archive_url, "https://example.invalid/archive.zip")
         self.assertIn("Faster load", info.release_notes)
 
         draft_info = check_for_update(
@@ -187,6 +196,29 @@ class AutoUpdaterCoreTests(unittest.TestCase):
                     )
             self.assertEqual(list(dest.iterdir()), [])
 
+        archive_info = UpdateInfo(
+            current_version="0.6.0",
+            latest_version="0.7.0",
+            tag_name="v0.7.0",
+            release_url="https://example.invalid/release",
+            release_notes="",
+            published_at="",
+            archive_url="https://example.invalid/archive.zip",
+            sha256_url="https://example.invalid/SHA256SUMS.txt",
+            install_mode="manual",
+            is_update_available=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            archive_bytes = b"PK\x03\x04dummyzip"
+            with patch.object(
+                urllib.request, "urlopen", return_value=_FakeHTTPResponse(archive_bytes)
+            ):
+                out_zip = download_update_asset(archive_info, dest_dir=dest)
+            self.assertTrue(out_zip.exists())
+            self.assertEqual(out_zip.name, "Aurora-Borealis-0.7.0.zip")
+            self.assertEqual(out_zip.read_bytes(), archive_bytes)
+
     def test_05_apply_downloaded_and_git_pull(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -218,6 +250,81 @@ class AutoUpdaterCoreTests(unittest.TestCase):
                 should_quit, _msg = apply_downloaded_update(msi_path, "windows_msi")
             self.assertTrue(should_quit)
             self.assertEqual(popen_calls[0][0], ["msiexec", "/i", str(msi_path)])
+
+            dl_dir = root / "downloads"
+            manual_src_dir = root / "tmp_stage"
+            manual_src_dir.mkdir()
+            manual_appimage = manual_src_dir / "Aurora-Borealis-1.0.0-x86_64.AppImage"
+            manual_appimage.write_bytes(b"appimage-manual")
+            popen_calls.clear()
+            with patch.object(subprocess, "Popen", side_effect=fake_popen):
+                should_quit, msg = apply_downloaded_update(
+                    manual_appimage,
+                    "manual",
+                    downloads_dir=dl_dir,
+                    platform_name="linux",
+                )
+            self.assertTrue(should_quit)
+            saved_appimage = dl_dir / "Aurora-Borealis-1.0.0-x86_64.AppImage"
+            self.assertTrue(saved_appimage.exists())
+            self.assertIn("launched it", msg)
+            self.assertEqual(popen_calls[0][0], [str(saved_appimage)])
+
+            zip_path = manual_src_dir / "Aurora-Borealis-1.0.0.zip"
+            zip_path.write_bytes(b"zipdata")
+            should_quit, msg = apply_downloaded_update(
+                zip_path,
+                "manual",
+                downloads_dir=dl_dir,
+                platform_name="linux",
+            )
+            self.assertFalse(should_quit)
+            self.assertTrue((dl_dir / "Aurora-Borealis-1.0.0.zip").exists())
+            self.assertIn("Downloaded update", msg)
+
+            # Linux shell-script update extracts release archive, runs install-linux.sh, and relaunches
+            shell_target = root / "installed_app"
+            shell_target.mkdir()
+            (shell_target / "aurora-borealis").write_text("#!/bin/sh\n", encoding="utf-8")
+            shell_zip = root / "release_src.zip"
+            with zipfile.ZipFile(shell_zip, "w") as zf:
+                zf.writestr(
+                    "Aurora-Borealis-1.0.0/installer/install-linux.sh",
+                    "#!/usr/bin/env bash\necho ok\n",
+                )
+
+            run_calls: list[list[str]] = []
+
+            def fake_run(cmd, **_kwargs):
+                run_calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+            popen_calls.clear()
+            with (
+                patch.object(subprocess, "run", side_effect=fake_run),
+                patch.object(subprocess, "Popen", side_effect=fake_popen),
+            ):
+                should_quit, msg = apply_downloaded_update(
+                    shell_zip,
+                    "linux_shell",
+                    install_dir=shell_target,
+                )
+            self.assertTrue(should_quit)
+            self.assertIn("install-linux.sh", msg)
+            self.assertEqual(run_calls[0][0], "bash")
+            self.assertTrue(run_calls[0][1].endswith("installer/install-linux.sh"))
+            self.assertIn("--prefix", run_calls[0])
+            self.assertIn(str(shell_target), run_calls[0])
+            self.assertIn("--no-system-deps", run_calls[0])
+            self.assertIn("--yes", run_calls[0])
+            self.assertEqual(popen_calls[0][0], [str(shell_target / "aurora-borealis")])
+
+            # Zip Slip traversal attempt is rejected
+            bad_zip = root / "evil.zip"
+            with zipfile.ZipFile(bad_zip, "w") as zf:
+                zf.writestr("../escape.txt", "nope")
+            with self.assertRaises(ValueError):
+                apply_downloaded_update(bad_zip, "linux_shell", install_dir=shell_target)
 
         with tempfile.TemporaryDirectory() as tmp:
             git_dir = Path(tmp)
@@ -287,9 +394,58 @@ class AutoUpdaterConfigAndUITests(unittest.TestCase):
         )
         dlg = UpdateDialog(info)
         self.assertIsNotNone(dlg.btn_install)
-        self.assertEqual(dlg.btn_install.text(), "Download & Install")
+        self.assertEqual(dlg.btn_install.text(), "Download and Install")
         dlg._on_skip()
         self.assertTrue(dlg.skip_version)
+
+        manual_asset_dlg = UpdateDialog(
+            UpdateInfo(
+                current_version="0.6.0",
+                latest_version="1.0.0",
+                tag_name="v1.0.0",
+                release_url="https://example.invalid/release",
+                release_notes="",
+                published_at="",
+                asset_name="Aurora-Borealis-1.0.0-x86_64.AppImage",
+                asset_url="https://example.invalid/Aurora.AppImage",
+                install_mode="manual",
+                is_update_available=True,
+            )
+        )
+        self.assertIsNotNone(manual_asset_dlg.btn_install)
+        self.assertEqual(manual_asset_dlg.btn_install.text(), "Download and Install")
+
+        manual_archive_dlg = UpdateDialog(
+            UpdateInfo(
+                current_version="0.6.0",
+                latest_version="1.0.0",
+                tag_name="v1.0.0",
+                release_url="https://example.invalid/release",
+                release_notes="",
+                published_at="",
+                archive_url="https://example.invalid/archive.zip",
+                install_mode="manual",
+                is_update_available=True,
+            )
+        )
+        self.assertIsNotNone(manual_archive_dlg.btn_install)
+        self.assertEqual(manual_archive_dlg.btn_install.text(), "Download Update")
+
+        shell_dlg = UpdateDialog(
+            UpdateInfo(
+                current_version="0.6.0",
+                latest_version="1.0.0",
+                tag_name="v1.0.0",
+                release_url="https://example.invalid/release",
+                release_notes="",
+                published_at="",
+                archive_url="https://example.invalid/archive.zip",
+                install_mode="linux_shell",
+                is_update_available=True,
+            )
+        )
+        self.assertIsNotNone(shell_dlg.btn_install)
+        self.assertEqual(shell_dlg.btn_install.text(), "Download and Install")
 
         git_dlg = UpdateDialog(
             UpdateInfo(

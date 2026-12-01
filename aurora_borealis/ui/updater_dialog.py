@@ -56,10 +56,11 @@ class UpdateCheckWorker(QThread):
 
 
 class UpdateDownloadWorker(QThread):
-    """Background worker that downloads and SHA-256 verifies a release asset."""
+    """Background worker that downloads, verifies, and applies an update."""
 
     progress = Signal(int, int)
-    finished_ok = Signal(str)
+    status_changed = Signal(str)
+    finished_ok = Signal(bool, str)
     failed = Signal(str)
 
     def __init__(self, info: UpdateInfo, parent=None) -> None:
@@ -72,7 +73,17 @@ class UpdateDownloadWorker(QThread):
                 self.info,
                 progress_cb=lambda done, total: self.progress.emit(done, total),
             )
-            self.finished_ok.emit(str(path))
+            self.progress.emit(0, 0)
+            self.status_changed.emit(
+                "Installing update via install-linux.sh…"
+                if self.info.install_mode == "linux_shell"
+                else "Applying update…"
+            )
+            should_quit, msg = apply_downloaded_update(
+                path,
+                install_mode=self.info.install_mode,
+            )
+            self.finished_ok.emit(bool(should_quit), str(msg))
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -147,20 +158,28 @@ class UpdateDialog(QDialog):
         self.btn_later.clicked.connect(self.reject)
         btn_row.addWidget(self.btn_later)
 
-        can_auto_download = bool(
-            self.info.asset_url and self.info.install_mode in ("appimage", "windows_msi")
-        )
-        can_git_pull = self.info.install_mode == "git"
-        if can_auto_download:
-            self.btn_install = QPushButton("Download & Install")
+        if self.info.asset_url or (
+            self.info.install_mode == "linux_shell" and self.info.archive_url
+        ):
+            self.btn_install = QPushButton("Download and Install")
             self.btn_install.setObjectName("PrimaryBtn")
             self.btn_install.clicked.connect(self._on_download_install)
             btn_row.addWidget(self.btn_install)
-        elif can_git_pull:
+        elif self.info.install_mode == "git":
             self.btn_install = QPushButton("Update via Git Pull")
             self.btn_install.setObjectName("PrimaryBtn")
             self.btn_install.clicked.connect(self._on_git_pull)
             btn_row.addWidget(self.btn_install)
+        elif self.info.archive_url:
+            self.btn_install = QPushButton("Download Update")
+            self.btn_install.setObjectName("PrimaryBtn")
+            self.btn_install.clicked.connect(self._on_download_install)
+            btn_row.addWidget(self.btn_install)
+            self.lbl_status.setText(
+                "Installer binary is not attached to this release yet. "
+                "You can download the release archive now or open the release page."
+            )
+            self.lbl_status.setVisible(True)
         else:
             self.btn_install = None
 
@@ -198,14 +217,20 @@ class UpdateDialog(QDialog):
     def _on_download_install(self) -> None:
         if self._download_worker is not None and self._download_worker.isRunning():
             return
-        self._set_busy(True, f"Downloading {self.info.asset_name}…")
+        target_label = self.info.asset_name or f"Aurora-Borealis-{self.info.latest_version}.zip"
+        self._set_busy(True, f"Downloading {target_label}…")
         self.progress.setValue(0)
         self.progress.setVisible(True)
         self._download_worker = UpdateDownloadWorker(self.info, parent=self)
         self._download_worker.progress.connect(self._on_download_progress)
+        self._download_worker.status_changed.connect(self._on_download_status)
         self._download_worker.finished_ok.connect(self._on_download_finished)
         self._download_worker.failed.connect(self._on_download_failed)
         self._download_worker.start()
+
+    def _on_download_status(self, message: str) -> None:
+        self.lbl_status.setText(message)
+        self.lbl_status.setVisible(True)
 
     def _on_download_progress(self, downloaded: int, total: int) -> None:
         if total > 0:
@@ -214,18 +239,7 @@ class UpdateDialog(QDialog):
         else:
             self.progress.setRange(0, 0)
 
-    def _on_download_finished(self, local_path: str) -> None:
-        from pathlib import Path
-
-        try:
-            should_quit, msg = apply_downloaded_update(
-                Path(local_path),
-                install_mode=self.info.install_mode,
-            )
-        except Exception as exc:
-            self._on_download_failed(f"Failed to install update: {exc}")
-            return
-
+    def _on_download_finished(self, should_quit: bool, msg: str) -> None:
         QMessageBox.information(self, "Update Ready", msg)
         self.accept()
         if should_quit:

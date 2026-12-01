@@ -6,11 +6,13 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.error
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -36,6 +38,7 @@ class UpdateInfo:
     asset_url: str = ""
     asset_size: int = 0
     sha256_url: str = ""
+    archive_url: str = ""
     install_mode: str = "manual"
     is_update_available: bool = False
 
@@ -73,7 +76,7 @@ def detect_install_mode(
 ) -> str:
     """Determine how updates should be applied on the current machine.
 
-    Returns one of: ``'appimage'``, ``'windows_msi'``, ``'git'``, ``'manual'``.
+    Returns one of: ``'appimage'``, ``'windows_msi'``, ``'git'``, ``'linux_shell'``, ``'manual'``.
     """
     plat = platform_name or sys.platform
     environ = env if env is not None else os.environ
@@ -84,6 +87,8 @@ def detect_install_mode(
     root = repo_root or Path(__file__).resolve().parent.parent
     if (root / ".git").exists():
         return "git"
+    if plat.startswith("linux"):
+        return "linux_shell"
     if plat.startswith("win"):
         return "windows_msi"
     return "manual"
@@ -115,7 +120,7 @@ def select_platform_asset(
         else:
             valid_assets.append(asset)
 
-    if mode == "git":
+    if mode in ("git", "linux_shell"):
         return ({}, sha256_url)
 
     preferred_exts: tuple[str, ...]
@@ -224,6 +229,7 @@ def check_for_update(
         asset_url=str(asset.get("browser_download_url") or ""),
         asset_size=int(asset.get("size") or 0),
         sha256_url=sha256_url,
+        archive_url=str(payload.get("zipball_url") or payload.get("tarball_url") or ""),
         install_mode=mode,
         is_update_available=is_newer_version(latest_version, current_version),
     )
@@ -236,21 +242,23 @@ def download_update_asset(
     timeout: float = 60.0,
     text_fetcher: Optional[Callable[[str, float], str]] = None,
 ) -> Path:
-    """Download the release asset for *info* and verify its SHA-256 digest when available.
+    """Download the release asset (or archive fallback) and verify SHA-256 when available.
 
-    Raises ``ValueError`` if *info* has no downloadable asset or if checksum
+    Raises ``ValueError`` if *info* has no downloadable URL or if checksum
     verification fails (and deletes the corrupt temporary file).
     """
-    if not info.asset_url or not info.asset_name:
-        raise ValueError("No downloadable asset URL available for this release.")
+    download_url = info.asset_url or info.archive_url
+    download_name = info.asset_name or f"Aurora-Borealis-{info.latest_version or 'update'}.zip"
+    if not download_url:
+        raise ValueError("No downloadable asset or archive URL available for this release.")
 
     target_dir = Path(dest_dir) if dest_dir else Path(tempfile.mkdtemp(prefix="aurora_update_"))
     target_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = Path(info.asset_name).name
+    safe_name = Path(download_name).name
     dest_path = target_dir / safe_name
 
     expected_sha256 = ""
-    if info.sha256_url:
+    if info.asset_url and info.sha256_url:
         sums_text = (text_fetcher or _fetch_text)(info.sha256_url, min(timeout, 15.0))
         checksums = parse_sha256sums(sums_text)
         expected_sha256 = checksums.get(safe_name, "")
@@ -259,13 +267,13 @@ def download_update_asset(
 
     hasher = hashlib.sha256()
     req = urllib.request.Request(
-        info.asset_url,
+        download_url,
         headers={"User-Agent": f"{__app_name__}/{__version__}"},
     )
     tmp_path = target_dir / f".{safe_name}.part"
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            total = int(resp.headers.get("Content-Length") or info.asset_size or 0)
+            total = int(resp.headers.get("Content-Length") or (info.asset_size if info.asset_url else 0) or 0)
             downloaded = 0
             with open(tmp_path, "wb") as handle:
                 while True:
@@ -292,19 +300,52 @@ def download_update_asset(
     return dest_path
 
 
+def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
+    """Extract *zip_path* into *dest_dir* while blocking path-traversal entries."""
+    dest_root = dest_dir.resolve()
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for member in zf.infolist():
+            target = (dest_root / member.filename).resolve()
+            if target != dest_root and dest_root not in target.parents:
+                raise ValueError(f"Unsafe path in update archive: {member.filename}")
+        zf.extractall(dest_root)
+
+
+def _resolve_linux_install_dir(
+    install_dir: Optional[Path] = None,
+    repo_root: Optional[Path] = None,
+    env: Optional[dict[str, str]] = None,
+) -> Path:
+    """Resolve the active Linux installation folder for shell-script updates."""
+    if install_dir is not None:
+        return Path(install_dir)
+    root = repo_root or Path(__file__).resolve().parent.parent
+    if (root / "installer" / "install-linux.sh").is_file() or (root / "aurora-borealis").is_file():
+        return root
+    environ = env if env is not None else os.environ
+    data_home = Path(str(environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")))
+    return data_home / "aurora-borealis" / "app"
+
+
 def apply_downloaded_update(
     downloaded_path: Path,
     install_mode: str,
     env: Optional[dict[str, str]] = None,
+    downloads_dir: Optional[Path] = None,
+    platform_name: Optional[str] = None,
+    install_dir: Optional[Path] = None,
 ) -> tuple[bool, str]:
-    """Apply or launch the downloaded update package.
+    """Apply, launch, or save the downloaded update package.
 
     Returns ``(should_quit_app, status_message)``.
     """
     path = Path(downloaded_path)
     environ = env if env is not None else os.environ
+    plat = platform_name or sys.platform
+    lname = path.name.lower()
+    is_archive = lname.endswith((".zip", ".tar.gz"))
 
-    if install_mode == "appimage":
+    if install_mode == "appimage" and not is_archive:
         current_appimage = str(environ.get("APPIMAGE") or "").strip()
         if not current_appimage:
             raise RuntimeError("APPIMAGE environment variable is not set.")
@@ -317,11 +358,75 @@ def apply_downloaded_update(
         subprocess.Popen([str(target)], start_new_session=True)
         return (True, f"Updated AppImage at {target}. Restarting…")
 
-    if install_mode == "windows_msi":
+    if install_mode == "windows_msi" and not is_archive:
         subprocess.Popen(["msiexec", "/i", str(path)], close_fds=True)
         return (True, "Launched Windows installer. Closing Aurora Borealis…")
 
-    raise ValueError(f"Unsupported automatic install mode: {install_mode}")
+    if install_mode == "linux_shell":
+        extract_dir = Path(tempfile.mkdtemp(prefix="aurora_shell_update_"))
+        try:
+            _safe_extract_zip(path, extract_dir)
+            script_path = extract_dir / "installer" / "install-linux.sh"
+            if not script_path.is_file():
+                script_path = next(extract_dir.glob("*/installer/install-linux.sh"), Path())
+            if not script_path or not script_path.is_file():
+                raise RuntimeError("installer/install-linux.sh not found in release archive.")
+
+            target_dir = _resolve_linux_install_dir(install_dir=install_dir, env=environ)
+            proc = subprocess.run(
+                [
+                    "bash",
+                    str(script_path),
+                    "--prefix",
+                    str(target_dir),
+                    "--no-system-deps",
+                    "--yes",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+                raise RuntimeError(f"install-linux.sh failed: {detail[-400:]}")
+        finally:
+            shutil.rmtree(extract_dir, ignore_errors=True)
+
+        launcher = target_dir / "aurora-borealis"
+        if launcher.exists():
+            subprocess.Popen([str(launcher)], start_new_session=True)
+            return (
+                True,
+                f"Updated Aurora Borealis at {target_dir} via install-linux.sh. Restarting…",
+            )
+        return (
+            False,
+            f"Updated Aurora Borealis at {target_dir} via install-linux.sh. Please restart the application.",
+        )
+
+    dl_dir = Path(downloads_dir) if downloads_dir is not None else (Path.home() / "Downloads")
+    try:
+        dl_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        dl_dir = path.parent
+    final_path = dl_dir / path.name
+    if final_path.resolve() != path.resolve():
+        staged = dl_dir / f".{path.name}.new"
+        staged.write_bytes(path.read_bytes())
+        os.replace(staged, final_path)
+
+    if lname.endswith(".appimage") and plat.startswith("linux"):
+        final_path.chmod(0o755)
+        subprocess.Popen([str(final_path)], start_new_session=True)
+        return (True, f"Saved {final_path.name} to {final_path.parent} and launched it.")
+    if lname.endswith(".msi") and plat.startswith("win"):
+        subprocess.Popen(["msiexec", "/i", str(final_path)], close_fds=True)
+        return (True, f"Launched Windows installer ({final_path.name}). Closing Aurora Borealis…")
+    if lname.endswith(".exe") and plat.startswith("win"):
+        subprocess.Popen([str(final_path)], close_fds=True)
+        return (True, f"Launched installer ({final_path.name}). Closing Aurora Borealis…")
+
+    return (False, f"Downloaded update to {final_path}")
 
 
 def apply_git_pull_update(repo_root: Optional[Path] = None) -> tuple[bool, str]:
