@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -486,6 +487,50 @@ class AutoUpdaterConfigAndUITests(unittest.TestCase):
         host._on_settings_auto_update_changed(False)
         self.assertFalse(host.config.auto_check_updates)
         self.assertEqual(host.saved, 1)
+
+    def test_08_appimage_sandbox_update_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(detect_install_mode("linux", {"APPDIR": "/tmp/.mount_Aurora"}, repo_root=root), "appimage")
+            self.assertEqual(
+                detect_install_mode("linux", {"AURORA_BOREALIS_APPIMAGE_MODE": "1"}, repo_root=root),
+                "appimage",
+            )
+
+            ro_dir = root / "ro_appdir"
+            ro_dir.mkdir()
+            ro_appimage = ro_dir / "Aurora-Borealis.AppImage"
+            ro_appimage.write_bytes(b"old-ro")
+            sandbox_dir = root / "sandbox"
+            sandbox_dir.mkdir()
+            dl_file = root / "Aurora-Borealis-2.0.0-x86_64.AppImage"
+            dl_file.write_bytes(b"new-appimage-bytes")
+
+            popen_calls: list[list[str]] = []
+
+            def fake_popen(cmd, **_kwargs):
+                popen_calls.append(cmd)
+                return SimpleNamespace()
+
+            os.chmod(ro_dir, 0o555)
+            try:
+                with patch.object(subprocess, "Popen", side_effect=fake_popen):
+                    should_quit, msg = apply_downloaded_update(
+                        dl_file,
+                        "appimage",
+                        env={
+                            "APPIMAGE": str(ro_appimage),
+                            "AURORA_BOREALIS_SANDBOX_DIR": str(sandbox_dir),
+                        },
+                    )
+                self.assertTrue(should_quit)
+                expected_target = sandbox_dir / "updates" / dl_file.name
+                self.assertTrue(expected_target.is_file())
+                self.assertEqual(expected_target.read_bytes(), b"new-appimage-bytes")
+                self.assertIn("sandbox", msg.lower())
+                self.assertEqual(popen_calls[0], [str(expected_target)])
+            finally:
+                os.chmod(ro_dir, 0o755)
 
 
 if __name__ == "__main__":

@@ -59,6 +59,7 @@ from ...engine import (
     spell_school,
 )
 from ...models import ABILITIES, ABILITY_ABBR, SKILLS, ClassSpellcasting, Element
+from ...paths import get_assets_dir
 from ...pdf_export import _compute_weapon_attack_and_damage, _ordered_weapons
 from ...rules_55e import WEAPON_MASTERY_DESCRIPTIONS, get_weapon_mastery
 from ..icons import apply_button_icon
@@ -200,43 +201,102 @@ def detect_primary_die_sides(expr: str) -> int:
     return sides if sides in (4, 6, 8, 10, 12, 20, 100) else 20
 
 
-_DIE_SVG_TEMPLATES: dict[int, str] = {
+def die_icon_name(expr_or_sides: object) -> str:
+    """Return the icon asset name ('d4'..'d100') for a die side count or dice expression."""
+    if isinstance(expr_or_sides, int):
+        sides = expr_or_sides if expr_or_sides in (4, 6, 8, 10, 12, 20, 100) else 20
+    else:
+        sides = detect_primary_die_sides(str(expr_or_sides or ""))
+    return f"d{sides}"
+
+
+def _active_ui_theme(widget: Optional[QWidget] = None) -> str:
+    if widget is not None:
+        win = widget.window()
+        cfg = getattr(win, "config", None)
+        if cfg is not None:
+            return "light" if str(getattr(cfg, "theme", "dark")).lower() == "light" else "dark"
+    app = QApplication.instance()
+    if app is not None:
+        return "light" if str(app.property("_aurora_theme") or "dark").lower() == "light" else "dark"
+    return "dark"
+
+
+def _apply_roll_button_die(
+    btn: QPushButton,
+    formula: str,
+    theme: str = "dark",
+    size: int = 15,
+) -> None:
+    apply_button_icon(btn, die_icon_name(formula) if formula else "d20", theme=theme, size=size)
+    fit_button(btn)
+
+
+_FALLBACK_DIE_SVG_TEMPLATES: dict[int, str] = {
     4: (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-        '<polygon points="32,6 58,52 6,52" fill="currentColor" fill-opacity="0.16" '
-        'stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/>'
-        '<line x1="32" y1="6" x2="32" y2="52" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.6"/>'
+        '<polygon points="32,5 57,49 32,56 7,49" fill="currentColor" fill-opacity="0.16" '
+        'stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>'
+        '<polygon points="32,13 49,46 15,46" fill="currentColor" fill-opacity="0.08" '
+        'stroke="currentColor" stroke-opacity="0.58" stroke-width="1.65" stroke-linejoin="round"/>'
+        '<line x1="7" y1="49" x2="57" y2="49" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="32" y1="5" x2="32" y2="13" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="57" y1="49" x2="49" y2="46" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="7" y1="49" x2="15" y2="46" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
         '</svg>'
     ),
     6: (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-        '<rect x="10" y="10" width="44" height="44" rx="9" fill="currentColor" fill-opacity="0.16" '
-        'stroke="currentColor" stroke-width="3.2"/>'
-        '<rect x="16" y="16" width="32" height="32" rx="5" fill="none" '
-        'stroke="currentColor" stroke-opacity="0.3" stroke-width="1.5"/>'
+        '<polygon points="14,8 50,8 56,14 56,50 50,56 14,56 8,50 8,14" fill="currentColor" fill-opacity="0.16" '
+        'stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>'
+        '<polygon points="17,17 47,17 47,47 17,47" fill="currentColor" fill-opacity="0.08" '
+        'stroke="currentColor" stroke-opacity="0.58" stroke-width="1.65" stroke-linejoin="round"/>'
+        '<line x1="14" y1="8" x2="17" y2="17" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="50" y1="8" x2="47" y2="17" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="56" y1="14" x2="47" y2="17" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="56" y1="50" x2="47" y2="47" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="50" y1="56" x2="47" y2="47" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="14" y1="56" x2="17" y2="47" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="8" y1="50" x2="17" y2="47" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="8" y1="14" x2="17" y2="17" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
         '</svg>'
     ),
     8: (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-        '<polygon points="32,5 57,32 32,59 7,32" fill="currentColor" fill-opacity="0.16" '
-        'stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/>'
-        '<line x1="7" y1="32" x2="57" y2="32" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.6"/>'
-        '<line x1="32" y1="5" x2="32" y2="59" stroke="currentColor" stroke-opacity="0.28" stroke-width="1.6"/>'
+        '<polygon points="32,4 57,32 32,60 7,32" fill="currentColor" fill-opacity="0.16" '
+        'stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>'
+        '<polygon points="32,4 50,41 14,41" fill="currentColor" fill-opacity="0.08" '
+        'stroke="currentColor" stroke-opacity="0.58" stroke-width="1.65" stroke-linejoin="round"/>'
+        '<line x1="57" y1="32" x2="50" y2="41" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="7" y1="32" x2="14" y2="41" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="50" y1="41" x2="32" y2="60" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="14" y1="41" x2="32" y2="60" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
         '</svg>'
     ),
     10: (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-        '<polygon points="32,5 56,28 32,59 8,28" fill="currentColor" fill-opacity="0.16" '
-        'stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/>'
-        '<polyline points="8,28 32,38 56,28" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.6"/>'
+        '<polygon points="32,4 57,26 57,36 32,60 7,36 7,26" fill="currentColor" fill-opacity="0.16" '
+        'stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>'
+        '<polygon points="32,4 46,31 32,46 18,31" fill="currentColor" fill-opacity="0.08" '
+        'stroke="currentColor" stroke-opacity="0.58" stroke-width="1.65" stroke-linejoin="round"/>'
+        '<line x1="46" y1="31" x2="57" y2="26" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="46" y1="31" x2="57" y2="36" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="18" y1="31" x2="7" y2="26" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="18" y1="31" x2="7" y2="36" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="32" y1="46" x2="32" y2="60" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
         '</svg>'
     ),
     12: (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-        '<polygon points="32,6 48,11 58,24 58,40 48,53 32,58 16,53 6,40 6,24 16,11" '
-        'fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>'
-        '<polygon points="32,16 47,27 41,45 23,45 17,27" fill="none" '
-        'stroke="currentColor" stroke-opacity="0.35" stroke-width="1.6"/>'
+        '<polygon points="32,5 47.9,10.2 57.7,23.7 57.7,40.3 47.9,53.8 32,59 16.1,53.8 6.3,40.3 6.3,23.7 16.1,10.2" '
+        'fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="2.9" stroke-linejoin="round"/>'
+        '<polygon points="32,16.8 46.5,27.3 40.9,44.3 23.1,44.3 17.5,27.3" fill="currentColor" fill-opacity="0.08" '
+        'stroke="currentColor" stroke-opacity="0.58" stroke-width="1.65" stroke-linejoin="round"/>'
+        '<line x1="32" y1="5" x2="32" y2="16.8" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="57.7" y1="23.7" x2="46.5" y2="27.3" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="47.9" y1="53.8" x2="40.9" y2="44.3" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="16.1" y1="53.8" x2="23.1" y2="44.3" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="6.3" y1="23.7" x2="17.5" y2="27.3" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>'
         '</svg>'
     ),
     20: (
@@ -258,8 +318,65 @@ _DIE_SVG_TEMPLATES: dict[int, str] = {
         '<line x1="8.6" y1="18.5" x2="17.5" y2="40.3" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.35" stroke-linecap="round"/>'
         '</svg>'
     ),
+    100: (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<polygon points="32.0,5.0 42.3,7.1 51.1,12.9 56.9,21.7 59.0,32.0 56.9,42.3 51.1,51.1 '
+        '42.3,56.9 32.0,59.0 21.7,56.9 12.9,51.1 7.1,42.3 5.0,32.0 7.1,21.7 12.9,12.9 21.7,7.1" '
+        'fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"/>'
+        '<polygon points="32.0,12.5 45.8,18.2 51.5,32.0 45.8,45.8 32.0,51.5 18.2,45.8 12.5,32.0 18.2,18.2" '
+        'fill="none" stroke="currentColor" stroke-opacity="0.48" stroke-width="1.25" stroke-linejoin="round"/>'
+        '<polygon points="36.0,22.3 41.7,28.0 41.7,36.0 36.0,41.7 28.0,41.7 22.3,36.0 22.3,28.0 28.0,22.3" '
+        'fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.58" stroke-width="1.45" stroke-linejoin="round"/>'
+        '<line x1="32.0" y1="12.5" x2="32.0" y2="5.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="32.0" y1="12.5" x2="36.0" y2="22.3" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="32.0" y1="12.5" x2="28.0" y2="22.3" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="45.8" y1="18.2" x2="51.1" y2="12.9" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="45.8" y1="18.2" x2="41.7" y2="28.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="45.8" y1="18.2" x2="36.0" y2="22.3" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="51.5" y1="32.0" x2="59.0" y2="32.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="51.5" y1="32.0" x2="41.7" y2="36.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="51.5" y1="32.0" x2="41.7" y2="28.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="45.8" y1="45.8" x2="51.1" y2="51.1" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="45.8" y1="45.8" x2="36.0" y2="41.7" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="45.8" y1="45.8" x2="41.7" y2="36.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="32.0" y1="51.5" x2="32.0" y2="59.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="32.0" y1="51.5" x2="28.0" y2="41.7" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="32.0" y1="51.5" x2="36.0" y2="41.7" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="18.2" y1="45.8" x2="12.9" y2="51.1" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="18.2" y1="45.8" x2="22.3" y2="36.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="18.2" y1="45.8" x2="28.0" y2="41.7" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="12.5" y1="32.0" x2="5.0" y2="32.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="12.5" y1="32.0" x2="22.3" y2="28.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="12.5" y1="32.0" x2="22.3" y2="36.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="18.2" y1="18.2" x2="12.9" y2="12.9" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="18.2" y1="18.2" x2="28.0" y2="22.3" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '<line x1="18.2" y1="18.2" x2="22.3" y2="28.0" stroke="currentColor" stroke-opacity="0.42" stroke-width="1.2" stroke-linecap="round"/>'
+        '</svg>'
+    ),
 }
-_DIE_SVG_TEMPLATES[100] = _DIE_SVG_TEMPLATES[10]
+
+
+def _load_die_svg_template(sides: int) -> str:
+    """Load the polyhedral die SVG from bundled assets/icons, falling back to inline templates."""
+    path = get_assets_dir() / "icons" / f"d{sides}.svg"
+    if path.is_file():
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError:
+            pass
+    return _FALLBACK_DIE_SVG_TEMPLATES.get(sides, _FALLBACK_DIE_SVG_TEMPLATES[20])
+
+
+_DIE_SVG_TEMPLATES: dict[int, str] = {
+    sides: _load_die_svg_template(sides)
+    for sides in (4, 6, 8, 10, 12, 20, 100)
+}
+
+_DIE_TEXT_OFFSETS: dict[int, tuple[float, float]] = {
+    4: (0.0, 3.5),
+    8: (0.0, -2.0),
+    10: (0.0, -2.0),
+}
 
 
 class _AnimatedDiceWidget(QWidget):
@@ -369,7 +486,12 @@ class _AnimatedDiceWidget(QWidget):
         f.setPointSizeF(9.0 if len(txt) >= 3 else 11.0)
         painter.setFont(f)
         painter.setPen(QColor(self._color_hex))
-        painter.drawText(QRectF(0.0, hop, float(self.width()), float(self.height())), Qt.AlignmentFlag.AlignCenter, txt)
+        dx, dy = _DIE_TEXT_OFFSETS.get(self._sides, (0.0, 0.0))
+        painter.drawText(
+            QRectF(dx, hop + dy, float(self.width()), float(self.height())),
+            Qt.AlignmentFlag.AlignCenter,
+            txt,
+        )
         painter.end()
 
 
@@ -510,7 +632,9 @@ class _RollPopupToast(QFrame):
         win = self.window()
         cfg = getattr(win, "config", None)
         is_light = bool(cfg and str(getattr(cfg, "theme", "dark")).lower() == "light")
+        theme = "light" if is_light else "dark"
         accent = "#0f766e" if is_light else "#34d399"
+        apply_button_icon(self.btn_reroll, die_icon_name(sides), theme=theme, size=14)
         self.dice_anim.start_roll(
             sides, die_value, nat_state=nat_state, accent_color=accent, is_light=is_light
         )
@@ -566,9 +690,11 @@ class DiceRollerDialog(QDialog):
             self._mode_btns[mk] = b
         vl.addLayout(mode_row)
 
+        theme = _active_ui_theme(parent)
         quick_row = QHBoxLayout()
         for ds in (4, 6, 8, 10, 12, 20, 100):
             db = QPushButton(f"d{ds}")
+            apply_button_icon(db, f"d{ds}", theme=theme, size=18)
             db.clicked.connect(lambda _=False, s=ds: self._do_roll(f"d{s}", f"1d{s}"))
             quick_row.addWidget(db)
         vl.addLayout(quick_row)
@@ -579,7 +705,7 @@ class DiceRollerDialog(QDialog):
         self.txt_expr.returnPressed.connect(self._roll_custom)
         btn_go = QPushButton("Roll")
         btn_go.setObjectName("PrimaryBtn")
-        apply_button_icon(btn_go, "dice", size=14)
+        apply_button_icon(btn_go, "d20", theme=theme, size=15)
         btn_go.clicked.connect(self._roll_custom)
         cust_row.addWidget(self.txt_expr, 1)
         cust_row.addWidget(btn_go)
@@ -2136,6 +2262,7 @@ class PlayingTabMixin:
             self.btn_play_cast_selected.setEnabled(False)
             self.btn_play_cast_ritual.setEnabled(False)
             self.btn_play_roll_spell_dmg.setEnabled(False)
+            _apply_roll_button_die(self.btn_play_roll_spell_dmg, "", _active_ui_theme(self.btn_play_roll_spell_dmg))
             self.btn_play_add_selected.setEnabled(False)
             self.txt_play_spell_note.blockSignals(True)
             self.txt_play_spell_note.clear()
@@ -2206,6 +2333,7 @@ class PlayingTabMixin:
         self.btn_play_roll_spell_dmg.setEnabled(bool(formula))
         self.btn_play_roll_spell_dmg.setText(f"Roll {formula}" if formula else "Roll Dice")
         self.btn_play_roll_spell_dmg.setProperty("_formula", formula)
+        _apply_roll_button_die(self.btn_play_roll_spell_dmg, formula, _active_ui_theme(self.btn_play_roll_spell_dmg))
         fit_button(self.btn_play_roll_spell_dmg)
 
         sc = self.computed.spellcasting
@@ -2512,6 +2640,7 @@ class PlayingTabMixin:
         self.btn_play_action_roll_dice.setText(f"Roll {formula}" if formula else "Roll Dice")
         self.btn_play_action_roll_dice.setProperty("_formula", formula)
         self.btn_play_action_roll_dice.setProperty("_label", f"{data['name']} Damage")
+        _apply_roll_button_die(self.btn_play_action_roll_dice, formula, _active_ui_theme(self.btn_play_action_roll_dice))
         fit_button(self.btn_play_action_roll_dice)
         self.btn_play_action_use.setEnabled(False)
         fit_button(self.btn_play_action_use)
@@ -2549,6 +2678,7 @@ class PlayingTabMixin:
         self.btn_play_action_roll_dice.setText(f"Roll {formula}" if formula else "Roll Dice")
         self.btn_play_action_roll_dice.setProperty("_formula", formula)
         self.btn_play_action_roll_dice.setProperty("_label", data.get("name", "Action"))
+        _apply_roll_button_die(self.btn_play_action_roll_dice, formula, _active_ui_theme(self.btn_play_action_roll_dice))
         fit_button(self.btn_play_action_roll_dice)
         self.btn_play_action_use.setEnabled(bool(self._play_selected_action_track_key))
         fit_button(self.btn_play_action_use)
@@ -2664,6 +2794,7 @@ class PlayingTabMixin:
                 "<p style='color:#9aa0a6;'>Select any weapon, armor, potion, or magic item on the left to read its full properties, rarity, attunement, charges, and description.</p>"
             )
             self.btn_play_item_roll.setEnabled(False)
+            _apply_roll_button_die(self.btn_play_item_roll, "", _active_ui_theme(self.btn_play_item_roll))
             self.btn_play_item_toggle_eq.setEnabled(False)
             self.btn_play_item_use_charge.setEnabled(False)
             fit_button(self.btn_play_item_roll)
@@ -2752,6 +2883,7 @@ class PlayingTabMixin:
         self.btn_play_item_roll.setText(f"Roll {formula}" if formula else "Roll Dice")
         self.btn_play_item_roll.setProperty("_formula", formula)
         self.btn_play_item_roll.setProperty("_label", inv.name)
+        _apply_roll_button_die(self.btn_play_item_roll, formula, _active_ui_theme(self.btn_play_item_roll))
         fit_button(self.btn_play_item_roll)
 
         self.btn_play_item_toggle_eq.setEnabled(True)

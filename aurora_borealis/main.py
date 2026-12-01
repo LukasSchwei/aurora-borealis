@@ -15,7 +15,14 @@ from .extractor import extract_msi_assets
 from .fivetools_importer import import_5etools_from_github
 from .github_importer import install_official_aurora_content
 from .loader import ContentRepository
-from .paths import get_assets_dir, get_config_path, get_custom_dir, get_elements_dir, get_templates_dir
+from .paths import (
+    ensure_appimage_sandbox_dirs,
+    get_assets_dir,
+    get_config_path,
+    get_custom_dir,
+    get_elements_dir,
+    get_templates_dir,
+)
 from .platform_utils import configure_windows_app_id
 from .ui.icons import build_app_icon, install_aurora_proxy_style
 from .ui.main_window import MainWindow
@@ -32,13 +39,19 @@ def ensure_bundled_templates(templates_dir: Path) -> int:
     bundled_dir = get_assets_dir() / "templates"
     if not bundled_dir.is_dir():
         return 0
-    templates_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        templates_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return 0
     copied = 0
     for src in sorted(bundled_dir.glob("*.pdf")):
         dst = templates_dir / src.name
         if not dst.is_file():
-            shutil.copy2(src, dst)
-            copied += 1
+            try:
+                shutil.copy2(src, dst)
+                copied += 1
+            except OSError:
+                continue
     return copied
 
 
@@ -100,6 +113,7 @@ def _resolve_open_target(argv: Optional[list[str]] = None) -> Optional[Path]:
 
 def main(argv: Optional[list[str]] = None) -> int:
     configure_windows_app_id()
+    ensure_appimage_sandbox_dirs()
     open_target = _resolve_open_target(argv)
 
     elements_dir = get_elements_dir()

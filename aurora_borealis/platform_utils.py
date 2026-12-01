@@ -24,12 +24,28 @@ def subprocess_no_window_kwargs() -> dict[str, int]:
 
 
 def find_executable(name: str) -> Optional[str]:
-    """Locate an external CLI executable across PATH and common Windows install directories."""
+    """Locate an external CLI executable across PATH, AppImage/PyInstaller bundles, and Windows install dirs."""
     found = shutil.which(name)
     if found:
         return found
 
     if not is_windows():
+        bundled_candidates: list[Path] = []
+        appdir = os.environ.get("APPDIR", "").strip()
+        if appdir:
+            bundled_candidates.append(Path(appdir) / "usr" / "bin" / name)
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            mp_path = Path(meipass)
+            bundled_candidates.extend(
+                [
+                    mp_path / "bin" / name,
+                    mp_path.parent / "bin" / name,
+                ]
+            )
+        for cand in bundled_candidates:
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return str(cand)
         return None
 
     project_root = Path(__file__).resolve().parent.parent

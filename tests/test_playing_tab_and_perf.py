@@ -17,11 +17,13 @@ from aurora_borealis.loader import ContentRepository, _snapshot_cache_path
 from aurora_borealis.models import CharacterState, ClassLevel, InventoryItem
 from aurora_borealis.paths import get_assets_dir
 from aurora_borealis.persistence import load_dnd5e, save_dnd5e
-from aurora_borealis.ui.icons import build_app_icon, install_aurora_proxy_style
+from aurora_borealis.ui.icons import build_app_icon, install_aurora_proxy_style, svg_icon, svg_pixmap
 from aurora_borealis.ui.main_window import MainWindow
 from aurora_borealis.ui.tabs.playing_tab import (
     _DIE_SVG_TEMPLATES,
+    DiceRollerDialog,
     detect_primary_die_sides,
+    die_icon_name,
     extract_first_dice_formula,
     roll_dice_expression,
 )
@@ -249,6 +251,43 @@ class PlayingTabAndPerfTests(unittest.TestCase):
         self.assertEqual(_DIE_SVG_TEMPLATES[20].count("<polygon "), 2)
         self.assertEqual(_DIE_SVG_TEMPLATES[20].count("<line "), 9)
 
+        # Actual polyhedral SVG files exist and render cleanly for d4, d6, d8, d10, d12, d20, d100 & dice
+        self.assertEqual(die_icon_name("2d6+3"), "d6")
+        self.assertEqual(die_icon_name(12), "d12")
+        self.assertEqual(die_icon_name("1d100"), "d100")
+        rendered_templates: set[str] = set()
+        for sides in (4, 6, 8, 10, 12, 20, 100):
+            icon_name = f"d{sides}"
+            self.assertTrue((get_assets_dir() / "icons" / f"{icon_name}.svg").is_file())
+            self.assertIn("<polygon ", _DIE_SVG_TEMPLATES[sides])
+            rendered_templates.add(_DIE_SVG_TEMPLATES[sides])
+            pix = svg_pixmap(icon_name, "#34d399", 24)
+            self.assertFalse(pix.isNull(), f"svg_pixmap null for {icon_name}")
+            ic = svg_icon(icon_name, "#34d399", 20)
+            self.assertFalse(ic.isNull(), f"svg_icon null for {icon_name}")
+        self.assertEqual(len(rendered_templates), 7)
+        self.assertEqual(_DIE_SVG_TEMPLATES[100].count("<polygon "), 3)
+        self.assertEqual(_DIE_SVG_TEMPLATES[100].count("<line "), 24)
+        self.assertFalse(svg_icon("dice", "#eef0f3", 18).isNull())
+
+        dlg = DiceRollerDialog(
+            get_mode=lambda: "normal",
+            set_mode=lambda _m: None,
+            on_roll=lambda _l, _e: None,
+        )
+        try:
+            from PySide6.QtWidgets import QPushButton
+
+            quick_icons = {
+                b.text(): (b.property("_aurora_icon_name"), b.icon().isNull())
+                for b in dlg.findChildren(QPushButton)
+                if b.text().startswith("d")
+            }
+            for sides in (4, 6, 8, 10, 12, 20, 100):
+                self.assertEqual(quick_icons[f"d{sides}"], (f"d{sides}", False))
+        finally:
+            dlg.close()
+
         # Nat 20 & Nat 1 display raw unmodified d20 score (20 / 1) while preserving raw total
         class _FixedRng:
             def __init__(self, val: int) -> None:
@@ -426,13 +465,17 @@ class PlayingTabAndPerfTests(unittest.TestCase):
                 self.assertEqual(win.state.feature_uses.get("ID_CF_ARCANE_BURST"), 1)
                 win.btn_play_action_roll_dice.click()
                 self.assertEqual(win.play_roll_popup.dice_anim._sides, 8)
+                self.assertEqual(win.btn_play_action_roll_dice.property("_aurora_icon_name"), "d8")
+                self.assertEqual(win.play_roll_popup.btn_reroll.property("_aurora_icon_name"), "d8")
 
                 win._on_play_weapon_selected(0, 0)
                 self.assertIn("Dagger", win.lbl_play_action_title.text())
                 self.assertTrue(win.btn_play_action_roll_dice.isEnabled())
+                self.assertEqual(win.btn_play_action_roll_dice.property("_aurora_icon_name"), "d4")
                 win.btn_play_action_roll_dice.click()
                 self.assertFalse(win.play_roll_popup.isHidden())
                 self.assertEqual(win.play_roll_popup.dice_anim._sides, 4)
+                self.assertEqual(win.play_roll_popup.btn_reroll.property("_aurora_icon_name"), "d4")
 
                 # Inventory & Magic Item description panel
                 self.assertEqual(win.play_inventory_splitter.orientation(), Qt.Orientation.Horizontal)
@@ -442,8 +485,10 @@ class PlayingTabAndPerfTests(unittest.TestCase):
                 self.assertIn("Very Rare", win.lbl_play_item_sub.text())
                 self.assertIn("8d6", win.play_item_desc.toHtml())
                 self.assertTrue(win.btn_play_item_roll.isEnabled())
+                self.assertEqual(win.btn_play_item_roll.property("_aurora_icon_name"), "d6")
                 win.btn_play_item_roll.click()
                 self.assertEqual(win.play_roll_popup.dice_anim._sides, 6)
+                self.assertEqual(win.play_roll_popup.btn_reroll.property("_aurora_icon_name"), "d6")
                 self.assertTrue(win.btn_play_item_use_charge.isEnabled())
                 win.btn_play_item_use_charge.click()
                 self.assertEqual(win.state.inventory[1].charges, 4)
@@ -509,6 +554,7 @@ class PlayingTabAndPerfTests(unittest.TestCase):
                 # Per-spell note & custom tracker
                 win._play_selected_spell_id = "ID_SPL_FIREBALL"
                 win._refresh_play_spell_drawer()
+                self.assertEqual(win.btn_play_roll_spell_dmg.property("_aurora_icon_name"), "d6")
                 win.txt_play_spell_note.setText("DC 15 DEX save")
                 self.assertEqual(win.state.spellbook_notes.get("ID_SPL_FIREBALL"), "DC 15 DEX save")
 

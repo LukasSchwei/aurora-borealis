@@ -13,6 +13,10 @@ datas = [
     (str(ASSETS_DIR), "aurora_borealis/assets"),
 ]
 datas += collect_data_files("pypdf", include_py_files=False)
+try:
+    datas += collect_data_files("certifi", include_py_files=False)
+except Exception:
+    pass
 
 hiddenimports = (
     collect_submodules("lxml")

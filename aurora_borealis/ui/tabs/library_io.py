@@ -16,7 +16,7 @@ from ...config import save_config
 from ...extractor import extract_msi_assets
 from ...library import delete_character, duplicate_character, scan_characters_folder
 from ...models import CharacterState, ComputedCharacter
-from ...paths import get_os_downloads_dir
+from ...paths import get_default_characters_dir, get_os_downloads_dir
 from ...pdf_export import export_character_pdf, validate_character_for_pdf
 from ...persistence import default_character_extension, load_dnd5e, save_dnd5e
 from ..dialogs import DuplicateReportDialog, NewCharacterDialog
@@ -74,7 +74,20 @@ class LibraryIOMixin(UpdaterMixin):
 
     def refresh_library(self) -> None:
         folder = self._characters_dir()
-        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            fallback = get_default_characters_dir()
+            if fallback != folder:
+                folder = fallback
+                self.config.characters_dir = str(folder)
+                try:
+                    self._save_config()
+                except OSError:
+                    pass
+                folder.mkdir(parents=True, exist_ok=True)
+            else:
+                raise
         self.companion_view.set_characters_dir(folder)
         summaries = scan_characters_folder(folder, set(self.config.favorites))
         self.select_view.set_header_info(

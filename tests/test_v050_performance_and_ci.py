@@ -16,10 +16,21 @@ from PySide6.QtWidgets import QApplication, QSpinBox
 
 from aurora_borealis.library import scan_characters_folder
 from aurora_borealis.loader import ContentRepository, _directory_cache_path
+from aurora_borealis.main import ensure_bundled_templates
 from aurora_borealis.models import CharacterState
-from aurora_borealis.paths import get_assets_dir, get_cache_dir
+from aurora_borealis.paths import (
+    ensure_appimage_sandbox_dirs,
+    get_app_data_dir,
+    get_appimage_sandbox_dir,
+    get_assets_dir,
+    get_cache_dir,
+    get_config_path,
+    get_default_characters_dir,
+    is_appimage,
+)
 from aurora_borealis.pdf_export import fill_pdf_form_qpdf
 from aurora_borealis.persistence import save_dnd5e
+from aurora_borealis.platform_utils import find_executable
 from aurora_borealis.engine import RulesEngine
 from aurora_borealis.ui.icons import AuroraProxyStyle, install_aurora_proxy_style
 from aurora_borealis.ui.ui_helpers import install_global_wheel_filter, suspend_style_events
@@ -221,3 +232,89 @@ class PerformanceAndCiTests(unittest.TestCase):
                 self.assertEqual(mock_pypdf.call_args.args[0], tpl)
                 self.assertEqual(mock_pypdf.call_args.args[1], {"CharacterName": "Lyra"})
                 self.assertEqual(mock_pypdf.call_args.args[3], out_pdf)
+
+    def test_appimage_sandbox_path_resolution_and_readonly_resilience(self) -> None:
+        self.assertFalse(is_appimage({}))
+        self.assertTrue(is_appimage({"APPIMAGE": "/opt/Aurora.AppImage"}))
+        self.assertTrue(is_appimage({"APPDIR": "/tmp/.mount_Aurora"}))
+        self.assertTrue(is_appimage({"AURORA_BOREALIS_APPIMAGE_MODE": "1"}))
+        self.assertIsNone(get_appimage_sandbox_dir({}))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ro_parent = root / "ro_parent"
+            ro_parent.mkdir()
+            ro_app_dir = root / "ro_app"
+            ro_app_dir.mkdir()
+            runtime_dir = root / "runtime"
+            runtime_dir.mkdir()
+
+            fake_appimage = ro_app_dir / "Aurora.AppImage"
+            fake_appimage.write_bytes(b"appimage")
+
+            os.chmod(ro_parent, 0o555)
+            os.chmod(ro_app_dir, 0o555)
+            try:
+                env = {
+                    "APPIMAGE": str(fake_appimage),
+                    "APPDIR": str(root / "mount"),
+                    "AURORA_BOREALIS_APPIMAGE_MODE": "1",
+                    "XDG_DATA_HOME": str(ro_parent / "xdg_data"),
+                    "XDG_RUNTIME_DIR": str(runtime_dir),
+                }
+                sandbox = get_appimage_sandbox_dir(env)
+                self.assertIsNotNone(sandbox)
+                self.assertTrue(str(sandbox).startswith(str(runtime_dir)))
+
+                with mock.patch.dict(os.environ, env, clear=True):
+                    ensured = ensure_appimage_sandbox_dirs()
+                    self.assertEqual(ensured, sandbox)
+                    self.assertTrue((sandbox / "data" / "elements").is_dir())
+                    self.assertTrue((sandbox / "data" / "custom").is_dir())
+                    self.assertTrue((sandbox / "data" / "templates").is_dir())
+                    self.assertTrue((sandbox / "config").is_dir())
+                    self.assertTrue((sandbox / "cache").is_dir())
+                    self.assertTrue((sandbox / "characters").is_dir())
+                    self.assertTrue((sandbox / "updates").is_dir())
+                    self.assertEqual(get_app_data_dir(), sandbox / "data")
+                    self.assertEqual(get_config_path(), sandbox / "config" / "config.json")
+                    self.assertEqual(get_cache_dir(), sandbox / "cache")
+                    self.assertEqual(get_default_characters_dir(), sandbox / "characters")
+
+                # Read-only templates dir does not crash ensure_bundled_templates
+                ro_tpl = ro_parent / "templates"
+                self.assertEqual(ensure_bundled_templates(ro_tpl), 0)
+            finally:
+                os.chmod(ro_parent, 0o755)
+                os.chmod(ro_app_dir, 0o755)
+
+            # Portable .home folder next to the AppImage is preferred when present & writable
+            portable_home = Path(f"{fake_appimage}.home")
+            portable_home.mkdir()
+            self.assertEqual(
+                get_appimage_sandbox_dir(
+                    {"APPIMAGE": str(fake_appimage), "XDG_DATA_HOME": str(root / "xdg")}
+                ),
+                portable_home,
+            )
+
+            # Bundled tool lookup checks $APPDIR/usr/bin when PATH lookup misses
+            appdir_bin = root / "mount" / "usr" / "bin"
+            appdir_bin.mkdir(parents=True)
+            fake_qpdf = appdir_bin / "qpdf"
+            fake_qpdf.write_text("#!/bin/sh\n", encoding="utf-8")
+            fake_qpdf.chmod(0o755)
+            with mock.patch("aurora_borealis.platform_utils.shutil.which", return_value=None), mock.patch.dict(
+                os.environ, {"APPDIR": str(root / "mount")}, clear=False
+            ):
+                self.assertEqual(find_executable("qpdf"), str(fake_qpdf))
+
+    def test_appimage_build_script_syntax_and_sandbox_hooks(self) -> None:
+        script_path = ROOT_DIR / "packaging" / "linux" / "build_appimage.sh"
+        text = script_path.read_text(encoding="utf-8")
+        self.assertIn("AURORA_BOREALIS_SANDBOX_DIR", text)
+        self.assertIn("AURORA_BOREALIS_CHARACTERS_DIR", text)
+        self.assertIn("bundle_tool_binary", text)
+        self.assertIn("cacert.pem", text)
+        proc = subprocess.run(["bash", "-n", str(script_path)], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)

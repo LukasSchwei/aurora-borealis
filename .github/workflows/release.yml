@@ -79,6 +79,7 @@ jobs:
             curl \
             file \
             desktop-file-utils \
+            p7zip-full \
             qpdf
 
       - name: Install package and PyInstaller
@@ -108,11 +109,18 @@ jobs:
           "${APPIMG}" --appimage-extract
           test -x "squashfs-root/usr/bin/AuroraBorealis/AuroraBorealis"
           test -f "squashfs-root/usr/bin/AuroraBorealis/_internal/aurora_borealis/assets/aurora-borealis.svg"
+          test -x "squashfs-root/usr/bin/qpdf"
+          test -f "squashfs-root/usr/share/ssl/cacert.pem"
+          grep -q "AURORA_BOREALIS_SANDBOX_DIR" "squashfs-root/AppRun"
           rm -rf squashfs-root
+          RO_HOME="$(mktemp -d)"
+          chmod 555 "${RO_HOME}"
           set +e
-          timeout 4s "${APPIMG}" --appimage-extract-and-run
+          HOME="${RO_HOME}" XDG_DATA_HOME="${RO_HOME}/no_data" XDG_CONFIG_HOME="${RO_HOME}/no_cfg" XDG_CACHE_HOME="${RO_HOME}/no_cache" \
+            timeout 4s "${APPIMG}" --appimage-extract-and-run
           rc=$?
           set -e
+          chmod 755 "${RO_HOME}" && rm -rf "${RO_HOME}"
           test "$rc" -eq 124 -o "$rc" -eq 0
 
       - name: Upload AppImage artifact

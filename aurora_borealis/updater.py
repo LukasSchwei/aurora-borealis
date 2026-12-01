@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import __app_name__, __version__
+from .paths import get_appimage_sandbox_dir
 
 DEFAULT_GITHUB_REPO = "LukasSchwei/aurora-borealis"
 RELEASES_LATEST_URL = "https://api.github.com/repos/{repo}/releases/latest"
@@ -80,7 +81,13 @@ def detect_install_mode(
     """
     plat = platform_name or sys.platform
     environ = env if env is not None else os.environ
-    if plat.startswith("linux") and str(environ.get("APPIMAGE") or "").strip():
+    if plat.startswith("linux") and (
+        str(environ.get("AURORA_BOREALIS_APPIMAGE_MODE") or "").strip() == "1"
+        or str(environ.get("APPIMAGE") or "").strip()
+        or str(environ.get("APPDIR") or "").strip()
+    ):
+        return "appimage"
+    if plat.startswith("linux") and getattr(sys, "frozen", False) and env is None:
         return "appimage"
     if plat.startswith("win") and getattr(sys, "frozen", False):
         return "windows_msi"
@@ -347,16 +354,37 @@ def apply_downloaded_update(
 
     if install_mode == "appimage" and not is_archive:
         current_appimage = str(environ.get("APPIMAGE") or "").strip()
-        if not current_appimage:
-            raise RuntimeError("APPIMAGE environment variable is not set.")
-        target = Path(current_appimage)
         path.chmod(0o755)
-        staged = target.with_name(f".{target.name}.new")
-        staged.write_bytes(path.read_bytes())
-        staged.chmod(0o755)
-        os.replace(staged, target)
-        subprocess.Popen([str(target)], start_new_session=True)
-        return (True, f"Updated AppImage at {target}. Restarting…")
+        if current_appimage:
+            target = Path(current_appimage)
+            try:
+                staged = target.with_name(f".{target.name}.new")
+                staged.write_bytes(path.read_bytes())
+                staged.chmod(0o755)
+                os.replace(staged, target)
+                subprocess.Popen([str(target)], start_new_session=True)
+                return (True, f"Updated AppImage at {target}. Restarting…")
+            except OSError:
+                pass
+
+        sandbox = get_appimage_sandbox_dir(environ)
+        if sandbox is not None:
+            updates_dir = sandbox / "updates"
+        elif downloads_dir is not None:
+            updates_dir = Path(downloads_dir)
+        else:
+            updates_dir = path.parent
+        updates_dir.mkdir(parents=True, exist_ok=True)
+        sandbox_target = updates_dir / path.name
+        if sandbox_target.resolve() != path.resolve():
+            staged = updates_dir / f".{path.name}.new"
+            staged.write_bytes(path.read_bytes())
+            staged.chmod(0o755)
+            os.replace(staged, sandbox_target)
+        else:
+            sandbox_target.chmod(0o755)
+        subprocess.Popen([str(sandbox_target)], start_new_session=True)
+        return (True, f"Installed updated AppImage into sandbox at {sandbox_target}. Restarting…")
 
     if install_mode == "windows_msi" and not is_archive:
         subprocess.Popen(["msiexec", "/i", str(path)], close_fds=True)

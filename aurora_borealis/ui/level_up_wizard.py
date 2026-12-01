@@ -57,7 +57,7 @@ from ..level_up import (
 from ..loader import ContentRepository
 from ..models import ABILITIES, ABILITY_ABBR, ActiveSelection, CharacterState, ClassSpellcasting, ComputedCharacter, Element
 from .icons import apply_button_icon, refresh_themed_icons
-from .ui_helpers import configure_dropdown_combo, ensure_widgets_fit, install_global_wheel_filter
+from .ui_helpers import configure_dropdown_combo, ensure_widgets_fit, fit_button, install_global_wheel_filter
 
 
 class LevelUpWizardDialog(QDialog):
@@ -226,7 +226,7 @@ class LevelUpWizardDialog(QDialog):
         self.spn_hp_roll.setFixedWidth(96)
         self.spn_hp_roll.valueChanged.connect(self._on_hp_choice_changed)
         self.btn_roll_die = QPushButton("Roll 1d8")
-        apply_button_icon(self.btn_roll_die, "dice", size=15)
+        apply_button_icon(self.btn_roll_die, "d8", size=16)
         self.btn_roll_die.clicked.connect(self._roll_hp_die)
         roll_row.addWidget(self.spn_hp_roll)
         roll_row.addWidget(self.btn_roll_die)
@@ -551,6 +551,11 @@ class LevelUpWizardDialog(QDialog):
         try:
             self.spn_hp_roll.setRange(1, hd_num)
             self.btn_roll_die.setText(f"Roll 1d{hd_num}")
+            app = QApplication.instance()
+            theme = str(app.property("_aurora_theme") or "dark") if app is not None else "dark"
+            icon_name = f"d{hd_num}" if hd_num in (4, 6, 8, 10, 12, 20, 100) else "d8"
+            apply_button_icon(self.btn_roll_die, icon_name, theme=theme, size=16)
+            fit_button(self.btn_roll_die)
             is_rolled = self.rad_hp_roll.isChecked()
             self.spn_hp_roll.setEnabled(is_rolled)
             self.btn_roll_die.setEnabled(is_rolled)
