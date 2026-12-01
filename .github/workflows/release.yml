@@ -148,6 +148,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install . pyinstaller
           dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2
 
       - name: Determine release version
         id: meta

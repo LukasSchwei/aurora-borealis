@@ -162,16 +162,27 @@ class PerformanceAndCiTests(unittest.TestCase):
         for p in required_packaging:
             self.assertTrue(p.is_file(), f"Missing packaging/CI file: {p}")
 
-        # Validate WiX authoring XML structure
+        # Validate WiX authoring XML structure and interactive installer UI
+        wxs_text = (ROOT_DIR / "packaging" / "windows" / "aurora_borealis.wxs").read_text(encoding="utf-8")
         wxs_tree = etree.parse(str(ROOT_DIR / "packaging" / "windows" / "aurora_borealis.wxs"))
         wxs_root = wxs_tree.getroot()
         self.assertTrue(wxs_root.tag.endswith("Wix"))
+        self.assertIn("http://wixtoolset.org/schemas/v4/wxs/ui", wxs_root.nsmap.values())
+        self.assertIn('Id="WixUI_InstallDir"', wxs_text)
+        self.assertIn('InstallDirectory="INSTALLFOLDER"', wxs_text)
+        self.assertIn('Id="LaunchApplication"', wxs_text)
+        self.assertIn('FileRef="AuroraBorealisExe"', wxs_text)
+        self.assertIn('WIXUI_EXITDIALOGOPTIONALCHECKBOX', wxs_text)
+
+        build_msi_ps1 = (ROOT_DIR / "packaging" / "windows" / "build_msi.ps1").read_text(encoding="utf-8")
+        self.assertIn("-ext WixToolset.UI.wixext", build_msi_ps1)
 
         # Check AppImage script executable bit & release workflow triggers
         self.assertTrue(os.access(ROOT_DIR / "packaging" / "linux" / "build_appimage.sh", os.X_OK))
         rel_yml = (ROOT_DIR / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("build-linux-appimage", rel_yml)
         self.assertIn("build-windows-msi", rel_yml)
+        self.assertIn("WixToolset.UI.wixext", rel_yml)
         self.assertIn("publish-release-assets", rel_yml)
         self.assertIn("gh release upload", rel_yml)
 

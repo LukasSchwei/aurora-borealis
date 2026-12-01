@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QComboBox,
@@ -14,11 +14,156 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QSizePolicy,
+    QStackedWidget,
+    QWidget,
 )
 
 from ...config import UI_ZOOM_STAGES, get_zoom_stage_index
+from ...platform_utils import is_windows
 from ..icons import apply_button_icon, refresh_themed_icons, svg_icon, svg_pixmap
 from ..ui_helpers import configure_dropdown_combo
+
+
+def _cursor_for_edges(edges: Qt.Edge) -> Qt.CursorShape:
+    if edges in (
+        Qt.Edge.LeftEdge | Qt.Edge.TopEdge,
+        Qt.Edge.RightEdge | Qt.Edge.BottomEdge,
+    ):
+        return Qt.CursorShape.SizeFDiagCursor
+    if edges in (
+        Qt.Edge.RightEdge | Qt.Edge.TopEdge,
+        Qt.Edge.LeftEdge | Qt.Edge.BottomEdge,
+    ):
+        return Qt.CursorShape.SizeBDiagCursor
+    if edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge):
+        return Qt.CursorShape.SizeHorCursor
+    return Qt.CursorShape.SizeVerCursor
+
+
+class _ResizeGrip(QWidget):
+    """Invisible edge/corner overlay grip enabling frameless window resizing."""
+
+    def __init__(self, parent_win: QMainWindow, edges: Qt.Edge) -> None:
+        super().__init__(parent_win)
+        self._win = parent_win
+        self._edges = edges
+        self._resizing = False
+        self._press_global = QPoint()
+        self._start_geo = QRect()
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAutoFillBackground(False)
+        self.setCursor(_cursor_for_edges(edges))
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton and not self._win.isMaximized():
+            if not is_windows():
+                wh = self._win.windowHandle()
+                if wh is not None and wh.startSystemResize(self._edges):
+                    event.accept()
+                    return
+            self._resizing = True
+            self._press_global = event.globalPosition().toPoint()
+            self._start_geo = QRect(self._win.geometry())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
+        if self._resizing and (event.buttons() & Qt.MouseButton.LeftButton):
+            delta = event.globalPosition().toPoint() - self._press_global
+            min_w = max(self._win.minimumWidth(), self._win.minimumSizeHint().width(), 1)
+            min_h = max(self._win.minimumHeight(), self._win.minimumSizeHint().height(), 1)
+            max_w = self._win.maximumWidth()
+            max_h = self._win.maximumHeight()
+
+            geo = QRect(self._start_geo)
+            if self._edges & Qt.Edge.LeftEdge:
+                new_left = min(
+                    geo.right() - min_w + 1,
+                    max(geo.right() - max_w + 1, geo.left() + delta.x()),
+                )
+                geo.setLeft(new_left)
+            if self._edges & Qt.Edge.RightEdge:
+                geo.setWidth(max(min_w, min(max_w, self._start_geo.width() + delta.x())))
+            if self._edges & Qt.Edge.TopEdge:
+                new_top = min(
+                    geo.bottom() - min_h + 1,
+                    max(geo.bottom() - max_h + 1, geo.top() + delta.y()),
+                )
+                geo.setTop(new_top)
+            if self._edges & Qt.Edge.BottomEdge:
+                geo.setHeight(max(min_h, min(max_h, self._start_geo.height() + delta.y())))
+
+            self._win.setGeometry(geo)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+        if self._resizing:
+            self._resizing = False
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
+class _ResizableStackedWidget(QStackedWidget):
+    """QStackedWidget that lets the window shrink below inactive/wide page hints."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def minimumSizeHint(self) -> QSize:  # type: ignore[override]
+        return QSize(0, 0)
+
+
+_RESIZE_EDGE_ORDER: tuple[Qt.Edge, ...] = (
+    Qt.Edge.LeftEdge,
+    Qt.Edge.RightEdge,
+    Qt.Edge.TopEdge,
+    Qt.Edge.BottomEdge,
+    Qt.Edge.LeftEdge | Qt.Edge.TopEdge,
+    Qt.Edge.RightEdge | Qt.Edge.TopEdge,
+    Qt.Edge.LeftEdge | Qt.Edge.BottomEdge,
+    Qt.Edge.RightEdge | Qt.Edge.BottomEdge,
+)
+
+
+def create_resize_grips(win: QMainWindow) -> dict[Qt.Edge, _ResizeGrip]:
+    """Create the 8 edge/corner resize grips for a frameless QMainWindow."""
+    return {edge: _ResizeGrip(win, edge) for edge in _RESIZE_EDGE_ORDER}
+
+
+def position_resize_grips(win: QMainWindow, grips: dict[Qt.Edge, _ResizeGrip]) -> None:
+    """Position and stack the 8 frameless resize grips along the window border."""
+    if not grips:
+        return
+    if win.isMaximized() or win.isFullScreen():
+        for grip in grips.values():
+            grip.hide()
+        return
+    w, h = win.width(), win.height()
+    edge = 6
+    top_edge = 5
+    corner = 10
+    top_right_corner = 6
+    rects = {
+        Qt.Edge.LeftEdge: (0, corner, edge, max(0, h - 2 * corner)),
+        Qt.Edge.RightEdge: (max(0, w - edge), top_right_corner, edge, max(0, h - top_right_corner - corner)),
+        Qt.Edge.TopEdge: (corner, 0, max(0, w - corner - top_right_corner), top_edge),
+        Qt.Edge.BottomEdge: (corner, max(0, h - edge), max(0, w - 2 * corner), edge),
+        Qt.Edge.LeftEdge | Qt.Edge.TopEdge: (0, 0, corner, corner),
+        Qt.Edge.RightEdge | Qt.Edge.TopEdge: (max(0, w - top_right_corner), 0, top_right_corner, top_right_corner),
+        Qt.Edge.LeftEdge | Qt.Edge.BottomEdge: (0, max(0, h - corner), corner, corner),
+        Qt.Edge.RightEdge | Qt.Edge.BottomEdge: (max(0, w - corner), max(0, h - corner), corner, corner),
+    }
+    for key in _RESIZE_EDGE_ORDER:
+        grip = grips.get(key)
+        if grip is not None:
+            grip.setGeometry(*rects[key])
+            grip.show()
+            grip.raise_()
 
 
 def _make_kde_win_icon(kind: str, color_hex: str, size: int = 16) -> QIcon:

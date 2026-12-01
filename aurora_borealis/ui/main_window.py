@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox, QFrame,
@@ -64,10 +64,16 @@ from .widgets.item_icons import (
     _make_magic_sparkles_pixmap, _safe_filename, _spell_level_icon,
     _spell_school_icon, _spell_tags_icon,
 )
-from .widgets.title_bar import _WindowTitleBar
+from .widgets.title_bar import (
+    _ResizableStackedWidget,
+    _ResizeGrip,
+    _WindowTitleBar,
+    create_resize_grips,
+    position_resize_grips,
+)
 
 __all__ = [
-    "MainWindow", "_CatalogSelectorTab", "_WindowTitleBar",
+    "MainWindow", "_CatalogSelectorTab", "_ResizeGrip", "_WindowTitleBar",
     "_equip_rarity_icon", "_equip_type_icon", "_fmt_mod", "_item_rarity_info",
     "_make_magic_sparkles_pixmap", "_safe_filename", "_spell_level_icon",
     "_spell_school_icon", "_spell_tags_icon",
@@ -120,7 +126,6 @@ class MainWindow(
         self._choices_sig: Optional[tuple] = None
         self._spell_catalog_sig: Optional[tuple] = None
         self._equip_catalog_sig: Optional[tuple] = None
-        self._last_resize_edge: Qt.Edge = Qt.Edge(0)
         self._select_view_scale_dirty: bool = False
         self._applied_scale: Optional[float] = None
         self._tab_scroll_positions: dict[int, dict[int, int]] = {}
@@ -150,6 +155,7 @@ class MainWindow(
         if not app_icon.isNull():
             self.setWindowIcon(app_icon)
         install_global_wheel_filter(QApplication.instance())
+        self.setMinimumSize(760, 520)
         self.resize(1520, 940)
 
         self.config.theme = "light" if str(self.config.theme).lower() == "light" else "dark"
@@ -218,9 +224,10 @@ class MainWindow(
         shell_layout.addWidget(self.title_bar)
         shell_layout.addWidget(build_hub_tab_bar(self))
 
-        self.screen_stack = QStackedWidget()
+        self.screen_stack = _ResizableStackedWidget()
         shell_layout.addWidget(self.screen_stack, 1)
         self.setCentralWidget(shell)
+        self._resize_grips: dict[Qt.Edge, _ResizeGrip] = create_resize_grips(self)
 
         # Screen 0: Library
         self.select_view = CharacterSelectView()
@@ -288,6 +295,7 @@ class MainWindow(
         self._sync_hub_tabs()
         ensure_widgets_fit(self, include_buttons=False)
         self._update_status_summary()
+        self._position_resize_grips()
 
     def _sync_hub_tabs(self) -> None:
         if not hasattr(self, "hub_tab_bar"):
@@ -370,49 +378,6 @@ class MainWindow(
         val = self.title_bar.cmb_scale_stage.itemData(idx)
         if val is not None:
             self.apply_scale(float(val), persist=True)
-
-    def _edge_at(self, pos) -> Qt.Edge:
-        margin = 6
-        edges = Qt.Edge(0)
-        if pos.x() <= margin:
-            edges |= Qt.Edge.LeftEdge
-        elif pos.x() >= self.width() - margin:
-            edges |= Qt.Edge.RightEdge
-        if pos.y() <= margin:
-            edges |= Qt.Edge.TopEdge
-        elif pos.y() >= self.height() - margin:
-            edges |= Qt.Edge.BottomEdge
-        return edges
-
-    def mousePressEvent(self, event) -> None:  # type: ignore[override]
-        if event.button() == Qt.MouseButton.LeftButton and not self.isMaximized():
-            edges = self._edge_at(event.position().toPoint())
-            if edges:
-                wh = self.windowHandle()
-                if wh is not None and wh.startSystemResize(edges):
-                    event.accept()
-                    return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
-        if not self.isMaximized():
-            edges = self._edge_at(event.position().toPoint())
-            if edges != self._last_resize_edge:
-                self._last_resize_edge = edges
-                if edges in (Qt.Edge.LeftEdge | Qt.Edge.TopEdge, Qt.Edge.RightEdge | Qt.Edge.BottomEdge):
-                    self.setCursor(Qt.CursorShape.SizeFDiagCursor)
-                elif edges in (Qt.Edge.RightEdge | Qt.Edge.TopEdge, Qt.Edge.LeftEdge | Qt.Edge.BottomEdge):
-                    self.setCursor(Qt.CursorShape.SizeBDiagCursor)
-                elif edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge):
-                    self.setCursor(Qt.CursorShape.SizeHorCursor)
-                elif edges & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge):
-                    self.setCursor(Qt.CursorShape.SizeVerCursor)
-                else:
-                    self.unsetCursor()
-        elif self._last_resize_edge:
-            self._last_resize_edge = Qt.Edge(0)
-            self.unsetCursor()
-        super().mouseMoveEvent(event)
 
     def apply_scale(self, scale: float, persist: bool = True) -> None:
         clamped = snap_ui_scale(scale)
@@ -598,8 +563,23 @@ class MainWindow(
         self.screen_stack.setCurrentWidget(self.builder_view)
         self.title_bar.set_breadcrumb(self.state.name or "New Adventurer")
 
+    def _position_resize_grips(self) -> None:
+        position_resize_grips(self, getattr(self, "_resize_grips", {}))
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._position_resize_grips()
+
+    def changeEvent(self, event) -> None:  # type: ignore[override]
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._position_resize_grips()
+            if hasattr(self, "title_bar"):
+                self.title_bar._refresh_kde_icons()
+
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
+        self._position_resize_grips()
         if is_windows() and self._win_hicons == (0, 0):
             try:
                 self._win_hicons = apply_windows_taskbar_icon(int(self.winId()), self._ico_path)
@@ -661,7 +641,7 @@ class MainWindow(
         tab_layout.setContentsMargins(14, 6, 14, 6)
         tab_layout.setSpacing(4)
 
-        self.builder_tabs_stack = QStackedWidget()
+        self.builder_tabs_stack = _ResizableStackedWidget()
         self.nav_buttons: list[QPushButton] = []
 
         self.tab_race = _CatalogSelectorTab(

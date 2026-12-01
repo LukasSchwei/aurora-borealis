@@ -43,8 +43,18 @@ $WxsPath = Join-Path $ScriptDir "aurora_borealis.wxs"
 $IconPath = Join-Path $RootDir "aurora_borealis\assets\aurora-borealis.ico"
 $OutMsi = Join-Path $RootDir "dist\Aurora-Borealis-$Version-windows-x64.msi"
 
+$ExtList = (& wix extension list -g 2>$null | Out-String)
+if ($ExtList -notmatch "WixToolset\.UI\.wixext") {
+    Write-Host "Adding WiX UI extension (WixToolset.UI.wixext/5.0.2)..."
+    wix extension add -g WixToolset.UI.wixext/5.0.2
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to add WixToolset.UI.wixext/5.0.2"
+    }
+}
+
 Write-Host "[3/3] Building MSI installer $OutMsi via WiX..."
 wix build -arch x64 `
+    -ext WixToolset.UI.wixext `
     -d "Version=$Version" `
     -d "DistDir=$DistDir" `
     -d "IconPath=$IconPath" `
