@@ -223,7 +223,7 @@ class AuroraBorealisTests(unittest.TestCase):
             self.assertIs(win.screen_stack.currentWidget(), win.github_view)
             win.show_builder()
             self.assertIs(win.screen_stack.currentWidget(), win.builder_view)
-            self.assertEqual(win.builder_tabs_stack.count(), 10)
+            self.assertEqual(win.builder_tabs_stack.count(), 11)
 
             win.spn_level.setValue(4)
             self.assertEqual(win.state.level, 4)

@@ -245,6 +245,20 @@ class CharacterState:
     containers: list[dict] = field(default_factory=list)
     build_plan: list[dict] = field(default_factory=list)
 
+    # Live play & spell tracking state
+    current_hp: Optional[int] = None
+    temp_hp: int = 0
+    death_save_successes: int = 0
+    death_save_failures: int = 0
+    conditions: list[str] = field(default_factory=list)
+    concentration_spell_id: str = ""
+    expended_spell_slots: dict[int, int] = field(default_factory=dict)
+    expended_pact_slots: int = 0
+    hit_dice_used: dict[str, int] = field(default_factory=dict)
+    feature_uses: dict[str, int] = field(default_factory=dict)
+    custom_trackers: list[dict] = field(default_factory=list)
+    spellbook_notes: dict[str, str] = field(default_factory=dict)
+
     def __post_init__(self) -> None:
         if self.classes:
             self.sync_from_classes()

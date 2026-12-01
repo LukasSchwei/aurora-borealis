@@ -266,7 +266,6 @@ class EquipmentTabMixin:
         splitter.addWidget(right_eq)
         splitter.setSizes([490, 490])
         layout.addWidget(splitter, 1)
-        self._refresh_equip_catalog()
         return tab
 
     def _max_attuned_items(self) -> int:
@@ -346,8 +345,37 @@ class EquipmentTabMixin:
             if not cont_filter or (inv.container or "On Person").strip().lower() == cont_filter
         ]
 
+        inv_sig = (
+            cont_filter,
+            round(float(self.config.ui_scale), 2),
+            bool(self.config.enforce_attunement),
+            tuple(
+                (
+                    orig_idx,
+                    inv.element_id,
+                    inv.name,
+                    inv.quantity,
+                    inv.equipped,
+                    inv.attuned,
+                    inv.weight,
+                    inv.category,
+                    inv.container,
+                    inv.charges,
+                    inv.max_charges,
+                    inv.ignore_weight,
+                    inv.notes,
+                )
+                for orig_idx, inv in visible_items
+            ),
+        )
+        if inv_sig == getattr(self, "_inv_table_sig", None):
+            self._refresh_equip_catalog()
+            return
+        self._inv_table_sig = inv_sig
+
         inv_sb = self.tbl_inventory.verticalScrollBar()
         prev_inv_scroll = inv_sb.value() if inv_sb is not None else 0
+        self.tbl_inventory.setUpdatesEnabled(False)
         self.tbl_inventory.setRowCount(len(visible_items))
         inv_row_h = max(42, round(42 * self.config.ui_scale))
         col2_w = max(96, round(96 * self.config.ui_scale))
@@ -447,6 +475,7 @@ class EquipmentTabMixin:
         self.tbl_inventory.setColumnWidth(2, col2_w)
         for r in range(len(visible_items)):
             self.tbl_inventory.setRowHeight(r, inv_row_h)
+        self.tbl_inventory.setUpdatesEnabled(True)
         if inv_sb is not None:
             inv_sb.setValue(min(prev_inv_scroll, inv_sb.maximum()))
         self._refresh_equip_catalog()

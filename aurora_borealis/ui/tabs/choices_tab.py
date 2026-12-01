@@ -66,6 +66,7 @@ class ChoicesTabMixin:
         self.txt_feat_search.textChanged.connect(self._refresh_feat_browser)
         rl.addWidget(self.txt_feat_search)
         self.lst_feats_browser = QListWidget()
+        self.lst_feats_browser.setUniformItemSizes(True)
         self.lst_feats_browser.currentItemChanged.connect(self._on_feat_browser_selected)
         rl.addWidget(self.lst_feats_browser, 1)
         self.choice_desc_browser = QTextBrowser()
@@ -77,7 +78,6 @@ class ChoicesTabMixin:
         splitter.addWidget(right)
         splitter.setSizes([540, 480])
         layout.addWidget(splitter)
-        self._refresh_feat_browser()
         return tab
 
     def _clear_layout(self, layout: QVBoxLayout) -> None:

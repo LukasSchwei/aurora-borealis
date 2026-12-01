@@ -93,6 +93,11 @@ def _build_stylesheet(t: dict[str, str], scale: float = 1.0, is_light: bool = Fa
     def px(val: float) -> str:
         return f"{max(1, round(val * s))}px"
 
+    crit_border = "#d97706" if is_light else "#eab308"
+    crit_fg = "#b45309" if is_light else "#facc15"
+    fumble_border = "#dc2626" if is_light else "#ef4444"
+    fumble_fg = "#dc2626" if is_light else "#f87171"
+
     return f"""
 QMainWindow, QWidget, QDialog {{
     background-color: {t["surface"]};
@@ -861,6 +866,141 @@ QSplitter::handle {{
     background-color: {t["border_subtle"]};
     width: 1px;
     height: 1px;
+}}
+
+/* D&D Beyond-Style Playing Tab */
+QFrame#PlayVitalsCard, QFrame#PlayAbilityCard {{
+    background-color: {t["card"]};
+    border: 1px solid {t["border"]};
+    border-radius: {px(12)};
+}}
+QFrame#ConcentrationBanner {{
+    background-color: {t["accent_soft"]};
+    border: 1.5px solid {t["accent_border"]};
+    border-radius: {px(10)};
+}}
+QPushButton#PlayRollBtn {{
+    background-color: {t["card_elev"]};
+    color: {t["accent"]};
+    border: 1px solid {t["accent_border"]};
+    border-radius: {px(10)};
+    padding: {px(3)} {px(8)};
+    font-weight: 700;
+    min-height: {px(24)};
+}}
+QPushButton#PlayRollBtn:hover {{
+    background-color: {t["accent_soft"]};
+    border-color: {t["accent"]};
+}}
+QPushButton#PlaySkillRollBtn {{
+    background-color: {t["card_elev"]};
+    color: {t["accent"]};
+    border: 1px solid {t["accent_border"]};
+    border-radius: {px(7)};
+    padding: {px(1)} {px(5)};
+    font-size: {pt(9.5)};
+    font-weight: 700;
+    min-height: {px(18)};
+    max-height: {px(21)};
+}}
+QPushButton#PlaySkillRollBtn:hover {{
+    background-color: {t["accent_soft"]};
+    border-color: {t["accent"]};
+}}
+QPushButton#SpellSlotPip {{
+    background-color: {t["input"]};
+    border: 1.5px solid {t["border"]};
+    border-radius: {px(4)};
+    min-width: {px(18)};
+    max-width: {px(18)};
+    min-height: {px(18)};
+    max-height: {px(18)};
+    padding: 0px;
+    font-size: {pt(8.0)};
+    font-weight: 700;
+    color: {t["text_dim"]};
+}}
+QPushButton#SpellSlotPip[available="true"] {{
+    background-color: {t["accent"]};
+    border-color: {t["accent"]};
+    color: {t["pill_active_fg"]};
+}}
+QPushButton#SpellSlotPip[available="true"]:hover {{
+    background-color: {t["pill_active_hover"]};
+}}
+QPushButton#SpellSlotPip[available="false"]:hover {{
+    border-color: {t["accent"]};
+}}
+QFrame#SpellSlotGroup {{
+    background-color: {t["card_elev"]};
+    border: 1px solid {t["border_subtle"]};
+    border-radius: {px(7)};
+}}
+QFrame#RollPopupCard {{
+    background-color: {t["card"]};
+    border: 2px solid {t["accent"]};
+    border-radius: {px(14)};
+}}
+QFrame#RollPopupCard[nat="crit"] {{
+    border-color: {crit_border};
+}}
+QFrame#RollPopupCard[nat="fumble"] {{
+    border-color: {fumble_border};
+}}
+QLabel#RollPopupTotal {{
+    font-size: {pt(21.0)};
+    font-weight: 800;
+    color: {t["accent"]};
+    background: transparent;
+}}
+QLabel#RollPopupTotal[nat="crit"] {{
+    color: {crit_fg};
+}}
+QLabel#RollPopupTotal[nat="fumble"] {{
+    color: {fumble_fg};
+}}
+QLabel#RollPopupExpr {{
+    color: {t["accent"]};
+    font-weight: 600;
+    background: transparent;
+}}
+QLabel#RollPopupExpr[nat="crit"] {{
+    color: {crit_fg};
+}}
+QLabel#RollPopupExpr[nat="fumble"] {{
+    color: {fumble_fg};
+}}
+QPushButton#CastSpellBtn {{
+    background-color: {t["accent_soft"]};
+    color: {t["accent"]};
+    border: 1px solid {t["accent_border"]};
+    border-radius: {px(10)};
+    padding: {px(3)} {px(10)};
+    font-weight: 700;
+    min-height: {px(24)};
+}}
+QPushButton#CastSpellBtn:hover {{
+    background-color: {t["accent"]};
+    color: {t["pill_active_fg"]};
+}}
+QPushButton#CastSpellBtn:disabled {{
+    color: {t["text_dim"]};
+    border-color: {t["border_subtle"]};
+    background-color: {t["surface"]};
+}}
+QPushButton#ConditionChip {{
+    background-color: {t["card_elev"]};
+    color: {t["warn_fg"]};
+    border: 1px solid {t["warn_border"]};
+    border-radius: {px(11)};
+    padding: {px(2)} {px(9)};
+    font-size: {pt(9.0)};
+    font-weight: 600;
+}}
+QPushButton#ConditionChip:hover {{
+    background-color: {t["danger_bg"]};
+    border-color: {t["danger_border"]};
+    color: {t["danger_fg"]};
 }}
 """
 

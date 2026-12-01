@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import functools
+import gc
 import hashlib
 import os
 import pickle
 import re
 import tempfile
+import threading
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
@@ -25,8 +28,9 @@ from .models import (
 )
 from .paths import get_cache_dir
 
-_CACHE_SCHEMA_VERSION = 1
+_CACHE_SCHEMA_VERSION = 2
 _MIN_FILES_FOR_DEFAULT_CACHE = 20
+_PARALLEL_PARSE_THRESHOLD = 16
 
 _EXPR_TOKEN_RE = re.compile(r"\s*(\|\||\||&&|&|\(|\)|,|!|[^|&(),!]+)")
 
@@ -122,6 +126,46 @@ def _directory_cache_path(directory: Path, cache_dir: Optional[Path] = None) -> 
     base = Path(cache_dir) if cache_dir is not None else (get_cache_dir() / "xml_index")
     digest = hashlib.sha256(str(directory.resolve()).encode("utf-8", errors="replace")).hexdigest()[:24]
     return base / f"{digest}.pkl"
+
+
+def _snapshot_cache_path(directories: list[Path], cache_dir: Optional[Path] = None) -> Path:
+    base = Path(cache_dir) if cache_dir is not None else (get_cache_dir() / "xml_index")
+    joined = "\n".join(str(Path(d).resolve()) for d in directories)
+    digest = hashlib.sha256(joined.encode("utf-8", errors="replace")).hexdigest()[:24]
+    return base / f"snap_{digest}.pkl"
+
+
+def _pickle_load_fast(path: Path) -> Any:
+    gc_was_enabled = gc.isenabled()
+    if gc_was_enabled:
+        gc.disable()
+    try:
+        with path.open("rb") as fh:
+            return pickle.load(fh)
+    finally:
+        if gc_was_enabled:
+            gc.enable()
+
+
+def _atomic_pickle_dump(path: Path, payload: Any) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f"{path.stem}.",
+            suffix=".tmp",
+            dir=str(path.parent),
+        )
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                pickle.dump(payload, fh, protocol=pickle.HIGHEST_PROTOCOL)
+            os.replace(tmp_name, path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+    except OSError:
+        pass
 
 
 @functools.lru_cache(maxsize=1024)
@@ -251,10 +295,9 @@ class ContentRepository:
             self.by_type[etype] = elems
         self._match_cache.clear()
 
-    def _index_element_metadata(self, el: Element) -> None:
-        self._search_blobs[el.id] = (
-            f"{el.name}\n{el.id}\n{el.source}\n{' '.join(el.supports)}".lower()
-        )
+    @staticmethod
+    def _compute_element_metadata(el: Element) -> tuple[str, frozenset[str]]:
+        blob = f"{el.name}\n{el.id}\n{el.source}\n{' '.join(el.supports)}".lower()
         tokens = {
             el.id.lower(),
             el.name.lower(),
@@ -271,7 +314,19 @@ class ContentRepository:
                 tokens.add(school)
             if el.setters.get("isRitual", "").strip().lower() == "true":
                 tokens.add("ritual")
-        self._support_tokens[el.id] = frozenset(tokens)
+        return blob, frozenset(tokens)
+
+    def _index_element_metadata(
+        self,
+        el: Element,
+        precomputed: Optional[tuple[str, frozenset[str]]] = None,
+    ) -> None:
+        if precomputed is not None:
+            self._search_blobs[el.id], self._support_tokens[el.id] = precomputed
+            return
+        blob, tokens = self._compute_element_metadata(el)
+        self._search_blobs[el.id] = blob
+        self._support_tokens[el.id] = tokens
 
     def load_directory(
         self,
@@ -279,6 +334,7 @@ class ContentRepository:
         *,
         use_cache: bool = True,
         cache_dir: Optional[Path] = None,
+        _defer_finalize: bool = False,
     ) -> int:
         directory = Path(directory)
         if not directory.is_dir():
@@ -296,14 +352,14 @@ class ContentRepository:
                     str,
                     list[Element],
                     list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]],
+                    dict[str, tuple[str, frozenset[str]]],
                 ]
             ]
         ] = None
         cache_path = _directory_cache_path(directory, cache_dir) if use_cache else None
         if cache_path is not None and cache_path.is_file():
             try:
-                with cache_path.open("rb") as fh:
-                    payload = pickle.load(fh)
+                payload = _pickle_load_fast(cache_path)
                 if (
                     isinstance(payload, dict)
                     and payload.get("version") == _CACHE_SCHEMA_VERSION
@@ -316,69 +372,199 @@ class ContentRepository:
 
         count = 0
         if records is not None:
-            for file_str, elements, appends in records:
-                loaded = self._register_parsed_file(Path(file_str), elements, appends)
+            for file_str, elements, appends, meta_map in records:
+                loaded = self._register_parsed_file(
+                    Path(file_str),
+                    elements,
+                    appends,
+                    precomputed_meta=meta_map,
+                )
                 if loaded > 0:
                     self.file_count += 1
                     count += loaded
         else:
-            parser = etree.XMLParser(recover=True, remove_comments=True)
-            parsed_records: list[
+            should_write = (
+                cache_path is not None
+                and (cache_dir is not None or len(fingerprint) >= _MIN_FILES_FOR_DEFAULT_CACHE)
+            )
+            parsed_pairs: list[
                 tuple[
                     str,
                     list[Element],
                     list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]],
                 ]
+            ]
+            if len(fingerprint) >= _PARALLEL_PARSE_THRESHOLD:
+                tls = threading.local()
+
+                def _parse_worker(file_str_arg: str) -> tuple[
+                    str,
+                    list[Element],
+                    list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]],
+                ]:
+                    p = getattr(tls, "parser", None)
+                    if p is None:
+                        p = etree.XMLParser(recover=True, remove_comments=True)
+                        tls.parser = p
+                    elems, apps = self._parse_file_records(Path(file_str_arg), p)
+                    return file_str_arg, elems, apps
+
+                max_workers = min(8, max(2, os.cpu_count() or 4))
+                with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    parsed_pairs = list(
+                        pool.map(_parse_worker, (fs for fs, _mt, _sz in fingerprint))
+                    )
+            else:
+                parser = etree.XMLParser(recover=True, remove_comments=True)
+                parsed_pairs = []
+                for file_str, _mtime_ns, _size in fingerprint:
+                    elems, apps = self._parse_file_records(Path(file_str), parser)
+                    parsed_pairs.append((file_str, elems, apps))
+
+            parsed_records: list[
+                tuple[
+                    str,
+                    list[Element],
+                    list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]],
+                    dict[str, tuple[str, frozenset[str]]],
+                ]
             ] = []
-            for file_str, _mtime_ns, _size in fingerprint:
+            for file_str, elements, appends in parsed_pairs:
                 xml_path = Path(file_str)
-                elements, appends = self._parse_file_records(xml_path, parser)
-                parsed_records.append((file_str, elements, appends))
-                loaded = self._register_parsed_file(xml_path, elements, appends)
+                meta_map = (
+                    {el.id: self._compute_element_metadata(el) for el in elements}
+                    if should_write
+                    else {}
+                )
+                if should_write:
+                    parsed_records.append((file_str, elements, appends, meta_map))
+                loaded = self._register_parsed_file(
+                    xml_path,
+                    elements,
+                    appends,
+                    precomputed_meta=meta_map if should_write else None,
+                )
                 if loaded > 0:
                     self.file_count += 1
                     count += loaded
 
-            should_write = (
-                cache_path is not None
-                and (cache_dir is not None or len(fingerprint) >= _MIN_FILES_FOR_DEFAULT_CACHE)
-            )
             if should_write and cache_path is not None:
-                try:
-                    cache_path.parent.mkdir(parents=True, exist_ok=True)
-                    fd, tmp_name = tempfile.mkstemp(
-                        prefix=f"{cache_path.stem}.",
-                        suffix=".tmp",
-                        dir=str(cache_path.parent),
-                    )
-                    try:
-                        with os.fdopen(fd, "wb") as fh:
-                            pickle.dump(
-                                {
-                                    "version": _CACHE_SCHEMA_VERSION,
-                                    "fingerprint": fingerprint,
-                                    "records": parsed_records,
-                                },
-                                fh,
-                                protocol=pickle.HIGHEST_PROTOCOL,
-                            )
-                        os.replace(tmp_name, cache_path)
-                    except Exception:
-                        try:
-                            os.unlink(tmp_name)
-                        except OSError:
-                            pass
-                except OSError:
-                    pass
+                _atomic_pickle_dump(
+                    cache_path,
+                    {
+                        "version": _CACHE_SCHEMA_VERSION,
+                        "fingerprint": fingerprint,
+                        "records": parsed_records,
+                    },
+                )
 
-        self._apply_pending_appends()
-        self._sync_type_lists_and_caches()
+        if not _defer_finalize:
+            self._apply_pending_appends()
+            self._sync_type_lists_and_caches()
         return count
 
-    def load_directories(self, directories: Iterable[Path]) -> int:
+    def load_directories(
+        self,
+        directories: Iterable[Path],
+        *,
+        use_cache: bool = True,
+        cache_dir: Optional[Path] = None,
+    ) -> int:
+        valid_dirs: list[Path] = []
+        seen_resolved: set[Path] = set()
+        for raw_d in directories:
+            d = Path(raw_d)
+            if not d.is_dir():
+                continue
+            try:
+                res = d.resolve()
+            except OSError:
+                res = d
+            if res in seen_resolved:
+                continue
+            seen_resolved.add(res)
+            valid_dirs.append(d)
+
+        if not valid_dirs:
+            return 0
+
+        is_clean = not self.by_id and not self.loaded_dirs and not self._pending_appends
+        if use_cache and is_clean:
+            combined_fp = [
+                (str(d.resolve()), _scan_xml_files(d))
+                for d in valid_dirs
+            ]
+            total_files = sum(len(fp) for _, fp in combined_fp)
+            if total_files == 0:
+                return 0
+            snap_path = _snapshot_cache_path(valid_dirs, cache_dir)
+            if snap_path.is_file():
+                try:
+                    payload = _pickle_load_fast(snap_path)
+                    if (
+                        isinstance(payload, dict)
+                        and payload.get("version") == _CACHE_SCHEMA_VERSION
+                        and payload.get("fingerprint") == combined_fp
+                    ):
+                        self.by_id = payload["by_id"]
+                        self.by_type = defaultdict(list, payload["by_type"])
+                        self.loaded_dirs = [Path(p) for p in payload["loaded_dirs"]]
+                        self.file_count = int(payload["file_count"])
+                        self.duplicates = payload["duplicates"]
+                        self.source_files = {k: Path(v) for k, v in payload["source_files"].items()}
+                        self._by_type_name = payload["by_type_name"]
+                        self._type_by_id = defaultdict(dict, payload["type_by_id"])
+                        self._search_blobs = payload["search_blobs"]
+                        self._support_tokens = payload["support_tokens"]
+                        self._pending_appends = payload["pending_appends"]
+                        self._match_cache.clear()
+                        return int(payload.get("loaded_count", len(self.by_id)))
+                except Exception:
+                    self.clear()
+
+            total = 0
+            for d in valid_dirs:
+                total += self.load_directory(
+                    d,
+                    use_cache=True,
+                    cache_dir=cache_dir,
+                    _defer_finalize=True,
+                )
+            self._apply_pending_appends()
+            self._sync_type_lists_and_caches()
+
+            if cache_dir is not None or total_files >= _MIN_FILES_FOR_DEFAULT_CACHE:
+                _atomic_pickle_dump(
+                    snap_path,
+                    {
+                        "version": _CACHE_SCHEMA_VERSION,
+                        "fingerprint": combined_fp,
+                        "loaded_count": total,
+                        "by_id": self.by_id,
+                        "by_type": dict(self.by_type),
+                        "loaded_dirs": [str(p) for p in self.loaded_dirs],
+                        "file_count": self.file_count,
+                        "duplicates": self.duplicates,
+                        "source_files": {k: str(v) for k, v in self.source_files.items()},
+                        "by_type_name": self._by_type_name,
+                        "type_by_id": {k: dict(v) for k, v in self._type_by_id.items()},
+                        "search_blobs": self._search_blobs,
+                        "support_tokens": self._support_tokens,
+                        "pending_appends": self._pending_appends,
+                    },
+                )
+            return total
+
         total = 0
-        for d in directories:
-            total += self.load_directory(d)
+        for d in valid_dirs:
+            total += self.load_directory(
+                d,
+                use_cache=use_cache,
+                cache_dir=cache_dir,
+                _defer_finalize=True,
+            )
+        self._apply_pending_appends()
+        self._sync_type_lists_and_caches()
         return total
 
     def _parse_file_records(
@@ -420,6 +606,7 @@ class ContentRepository:
         path: Path,
         elements: list[Element],
         appends: list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]],
+        precomputed_meta: Optional[dict[str, tuple[str, frozenset[str]]]] = None,
     ) -> int:
         added = 0
         if appends:
@@ -427,6 +614,7 @@ class ContentRepository:
             added += len(appends)
 
         for el in elements:
+            meta = precomputed_meta.get(el.id) if precomputed_meta else None
             if el.id in self.by_id:
                 old = self.by_id[el.id]
                 new_prio = _source_priority(el.source)
@@ -446,7 +634,7 @@ class ContentRepository:
                     self._type_by_id[old.type].pop(old.id, None)
                     self.by_id[el.id] = el
                     self.source_files[el.id] = path
-                    self._index_element_metadata(el)
+                    self._index_element_metadata(el, meta)
                     self._register_in_type_list(el, path)
                 else:
                     self.duplicates.append(
@@ -465,7 +653,7 @@ class ContentRepository:
 
             self.by_id[el.id] = el
             self.source_files[el.id] = path
-            self._index_element_metadata(el)
+            self._index_element_metadata(el, meta)
             self._register_in_type_list(el, path)
             added += 1
         return added

@@ -48,13 +48,13 @@ def ensure_elements_extracted(
     msi_path: Path,
 ) -> int:
     ensure_bundled_templates(templates_dir)
-    xml_files = list(elements_dir.glob("*.xml")) if elements_dir.is_dir() else []
-    if xml_files and (templates_dir / "dnd5e_sheet.pdf").is_file():
-        return len(xml_files)
+    if elements_dir.is_dir() and (templates_dir / "dnd5e_sheet.pdf").is_file():
+        if any(elements_dir.glob("*.xml")):
+            return 1
     if msi_path.is_file():
         xml_count, _pdf_count = extract_msi_assets(msi_path, elements_dir, templates_dir)
         return xml_count
-    return len(xml_files)
+    return sum(1 for _ in elements_dir.glob("*.xml")) if elements_dir.is_dir() else 0
 
 
 def sync_official_content_packs() -> int:
@@ -111,11 +111,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     ensure_elements_extracted(elements_dir, templates_dir, DEFAULT_MSI_PATH)
 
     repo = ContentRepository()
-    repo.load_directory(elements_dir)
+    load_dirs: list[Path] = [elements_dir]
     if custom_dir.is_dir():
-        repo.load_directory(custom_dir)
+        load_dirs.append(custom_dir)
     for cdir in cfg.custom_dirs:
-        repo.load_directory(Path(cdir))
+        load_dirs.append(Path(cdir))
+    repo.load_directories(load_dirs)
 
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")

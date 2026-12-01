@@ -40,15 +40,18 @@ class _CatalogItemDelegate(QStyledItemDelegate):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._is_light = False
+        app = QApplication.instance()
+        self._scale = float(app.property("_aurora_ui_scale") or 1.0) if app is not None else 1.0
 
     def set_theme(self, theme: str) -> None:
         self._is_light = str(theme).lower() == "light"
 
+    def set_scale(self, scale: float) -> None:
+        self._scale = max(0.8, min(1.2, float(scale)))
+
     def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
         base = super().sizeHint(option, index)
-        app = QApplication.instance()
-        scale = float(app.property("_aurora_ui_scale") or 1.0) if app is not None else 1.0
-        return QSize(base.width(), max(base.height(), round(34 * scale)))
+        return QSize(base.width(), max(base.height(), round(34 * self._scale)))
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
         painter.save()
@@ -218,6 +221,7 @@ class _CatalogSelectorTab(QWidget):
         self.lst_items = QListWidget()
         self._item_delegate = _CatalogItemDelegate(self.lst_items)
         self.lst_items.setItemDelegate(self._item_delegate)
+        self.lst_items.setUniformItemSizes(True)
         self.lst_items.setMouseTracking(True)
         self.lst_items.currentItemChanged.connect(self._on_preview)
         self.lst_items.itemDoubleClicked.connect(lambda _: self._select_preview())

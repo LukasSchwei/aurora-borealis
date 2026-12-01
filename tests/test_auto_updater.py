@@ -1,0 +1,336 @@
+"""Tests for the cross-platform GitHub Releases auto-update system."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PySide6.QtWidgets import QApplication
+
+from aurora_borealis.config import AppConfig, load_config, save_config
+from aurora_borealis.ui.settings_view import SettingsView
+from aurora_borealis.ui.updater_dialog import UpdateDialog, UpdaterMixin
+from aurora_borealis.updater import (
+    UpdateInfo,
+    apply_downloaded_update,
+    apply_git_pull_update,
+    check_for_update,
+    detect_install_mode,
+    download_update_asset,
+    is_newer_version,
+    parse_sha256sums,
+    parse_version,
+    select_platform_asset,
+)
+
+_APP = QApplication.instance() or QApplication(sys.argv)
+
+
+class _FakeHTTPResponse:
+    def __init__(self, data: bytes, headers: dict[str, str] | None = None) -> None:
+        self._stream = io.BytesIO(data)
+        self.headers = headers or {"Content-Length": str(len(data))}
+
+    def read(self, n: int = -1) -> bytes:
+        return self._stream.read(n)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class AutoUpdaterCoreTests(unittest.TestCase):
+    def test_01_version_parsing_and_comparison(self) -> None:
+        self.assertGreater(parse_version("0.7.0"), parse_version("0.6.0"))
+        self.assertGreater(parse_version("v1.0.0"), parse_version("0.9.9"))
+        self.assertGreater(parse_version("0.7.0"), parse_version("0.7.0-rc1"))
+        self.assertTrue(is_newer_version("v0.6.1", "0.6.0"))
+        self.assertFalse(is_newer_version("0.6.0", "0.6.0"))
+        self.assertFalse(is_newer_version("0.5.9", "0.6.0"))
+
+    def test_02_detect_install_mode_and_asset_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(
+                detect_install_mode("linux", {"APPIMAGE": "/opt/Aurora.AppImage"}, repo_root=root),
+                "appimage",
+            )
+            (root / ".git").mkdir()
+            self.assertEqual(detect_install_mode("linux", {}, repo_root=root), "git")
+            self.assertEqual(detect_install_mode("win32", {}, repo_root=root), "git")
+
+        assets = [
+            {
+                "name": "Aurora-Borealis-0.7.0-x86_64.AppImage",
+                "browser_download_url": "https://example.invalid/Aurora.AppImage",
+                "size": 1234,
+            },
+            {
+                "name": "Aurora-Borealis-0.7.0-win64.msi",
+                "browser_download_url": "https://example.invalid/Aurora.msi",
+                "size": 5678,
+            },
+            {
+                "name": "SHA256SUMS.txt",
+                "browser_download_url": "https://example.invalid/SHA256SUMS.txt",
+                "size": 128,
+            },
+        ]
+        linux_asset, sha_url = select_platform_asset(assets, "linux", "appimage")
+        self.assertEqual(linux_asset["name"], "Aurora-Borealis-0.7.0-x86_64.AppImage")
+        self.assertEqual(sha_url, "https://example.invalid/SHA256SUMS.txt")
+
+        win_asset, _ = select_platform_asset(assets, "win32", "windows_msi")
+        self.assertEqual(win_asset["name"], "Aurora-Borealis-0.7.0-win64.msi")
+
+        git_asset, git_sha = select_platform_asset(assets, "linux", "git")
+        self.assertEqual(git_asset, {})
+        self.assertEqual(git_sha, "https://example.invalid/SHA256SUMS.txt")
+
+    def test_03_parse_sha256sums_and_check_for_update(self) -> None:
+        digest = "a" * 64
+        parsed = parse_sha256sums(
+            f"# comment\n{digest} *dist/Aurora-Borealis-0.7.0.AppImage\n"
+            f"badlineonly\n12345 short.msi\n"
+        )
+        self.assertEqual(parsed, {"Aurora-Borealis-0.7.0.AppImage": digest})
+
+        payload = {
+            "tag_name": "v0.7.0",
+            "html_url": "https://github.com/LukasSchwei/aurora-borealis/releases/tag/v0.7.0",
+            "body": "## Changes\n- Faster load",
+            "published_at": "2026-12-01T00:00:00Z",
+            "assets": [
+                {
+                    "name": "Aurora-Borealis-0.7.0-x86_64.AppImage",
+                    "browser_download_url": "https://example.invalid/Aurora.AppImage",
+                    "size": 42,
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://example.invalid/SHA256SUMS.txt",
+                    "size": 90,
+                },
+            ],
+        }
+        info = check_for_update(
+            current_version="0.6.0",
+            platform_name="linux",
+            install_mode="appimage",
+            fetcher=lambda _url, _t: payload,
+        )
+        self.assertTrue(info.is_update_available)
+        self.assertEqual(info.latest_version, "0.7.0")
+        self.assertEqual(info.asset_name, "Aurora-Borealis-0.7.0-x86_64.AppImage")
+        self.assertIn("Faster load", info.release_notes)
+
+        draft_info = check_for_update(
+            current_version="0.6.0",
+            fetcher=lambda _url, _t: {**payload, "draft": True},
+        )
+        self.assertFalse(draft_info.is_update_available)
+
+    def test_04_download_sha256_verification_and_mismatch_cleanup(self) -> None:
+        binary = b"#!/bin/sh\necho updated\n"
+        good_sha = hashlib.sha256(binary).hexdigest()
+        info = UpdateInfo(
+            current_version="0.6.0",
+            latest_version="0.7.0",
+            tag_name="v0.7.0",
+            release_url="https://example.invalid/release",
+            release_notes="",
+            published_at="",
+            asset_name="Aurora.AppImage",
+            asset_url="https://example.invalid/Aurora.AppImage",
+            asset_size=len(binary),
+            sha256_url="https://example.invalid/SHA256SUMS.txt",
+            install_mode="appimage",
+            is_update_available=True,
+        )
+
+        progress_calls: list[tuple[int, int]] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            with patch.object(
+                urllib.request, "urlopen", return_value=_FakeHTTPResponse(binary)
+            ):
+                out_path = download_update_asset(
+                    info,
+                    dest_dir=dest,
+                    progress_cb=lambda d, t: progress_calls.append((d, t)),
+                    text_fetcher=lambda _u, _t: f"{good_sha}  Aurora.AppImage\n",
+                )
+            self.assertTrue(out_path.exists())
+            self.assertEqual(out_path.read_bytes(), binary)
+            self.assertTrue(progress_calls and progress_calls[-1][0] == len(binary))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            with patch.object(
+                urllib.request, "urlopen", return_value=_FakeHTTPResponse(binary)
+            ):
+                with self.assertRaises(ValueError):
+                    download_update_asset(
+                        info,
+                        dest_dir=dest,
+                        text_fetcher=lambda _u, _t: f"{'0' * 64}  Aurora.AppImage\n",
+                    )
+            self.assertEqual(list(dest.iterdir()), [])
+
+    def test_05_apply_downloaded_and_git_pull(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            new_appimage = root / "downloaded.AppImage"
+            new_appimage.write_bytes(b"new-appimage")
+            target_appimage = root / "Aurora-Borealis.AppImage"
+            target_appimage.write_bytes(b"old-appimage")
+
+            popen_calls: list[tuple[list[str], dict]] = []
+
+            def fake_popen(cmd, **kwargs):
+                popen_calls.append((cmd, kwargs))
+                return SimpleNamespace()
+
+            with patch.object(subprocess, "Popen", side_effect=fake_popen):
+                should_quit, _msg = apply_downloaded_update(
+                    new_appimage,
+                    "appimage",
+                    env={"APPIMAGE": str(target_appimage)},
+                )
+            self.assertTrue(should_quit)
+            self.assertEqual(target_appimage.read_bytes(), b"new-appimage")
+            self.assertEqual(popen_calls[0][0], [str(target_appimage)])
+
+            msi_path = root / "Aurora.msi"
+            msi_path.write_bytes(b"msi")
+            popen_calls.clear()
+            with patch.object(subprocess, "Popen", side_effect=fake_popen):
+                should_quit, _msg = apply_downloaded_update(msi_path, "windows_msi")
+            self.assertTrue(should_quit)
+            self.assertEqual(popen_calls[0][0], ["msiexec", "/i", str(msi_path)])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            git_dir = Path(tmp)
+            (git_dir / ".git").mkdir()
+            with patch.object(
+                subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, stdout=" M modified.py\n", stderr=""),
+            ):
+                ok, msg = apply_git_pull_update(git_dir)
+            self.assertFalse(ok)
+            self.assertIn("uncommitted changes", msg)
+
+            responses = [
+                subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+                subprocess.CompletedProcess([], 0, stdout="Fast-forward", stderr=""),
+            ]
+            with patch.object(subprocess, "run", side_effect=responses):
+                ok, msg = apply_git_pull_update(git_dir)
+            self.assertTrue(ok)
+            self.assertIn("Fast-forward", msg)
+
+
+class AutoUpdaterConfigAndUITests(unittest.TestCase):
+    def test_06_config_persistence_and_settings_view(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg = AppConfig(auto_check_updates=False, skipped_update_version="0.7.0")
+            save_config(cfg, cfg_path)
+            loaded = load_config(cfg_path)
+            self.assertFalse(loaded.auto_check_updates)
+            self.assertEqual(loaded.skipped_update_version, "0.7.0")
+
+        view = SettingsView()
+        emitted: list[bool] = []
+        manual_clicks: list[bool] = []
+        view.auto_check_updates_changed.connect(emitted.append)
+        view.check_updates_now_requested.connect(lambda: manual_clicks.append(True))
+
+        view.sync_from_config(AppConfig(auto_check_updates=False))
+        self.assertFalse(view.chk_auto_updates.isChecked())
+        self.assertEqual(emitted, [])
+
+        view.chk_auto_updates.setChecked(True)
+        self.assertEqual(emitted, [True])
+        view.btn_check_updates.click()
+        self.assertEqual(manual_clicks, [True])
+        view.set_update_status("Up to date.")
+        self.assertEqual(view.lbl_update_status.text(), "Up to date.")
+        self.assertGreaterEqual(
+            view.btn_check_updates.minimumWidth(),
+            view.btn_check_updates.sizeHint().width(),
+        )
+
+    def test_07_update_dialog_modes_and_skipped_version_logic(self) -> None:
+        info = UpdateInfo(
+            current_version="0.6.0",
+            latest_version="0.7.0",
+            tag_name="v0.7.0",
+            release_url="https://example.invalid/release",
+            release_notes="Bugfixes and improvements",
+            published_at="",
+            asset_name="Aurora.AppImage",
+            asset_url="https://example.invalid/Aurora.AppImage",
+            install_mode="appimage",
+            is_update_available=True,
+        )
+        dlg = UpdateDialog(info)
+        self.assertIsNotNone(dlg.btn_install)
+        self.assertEqual(dlg.btn_install.text(), "Download & Install")
+        dlg._on_skip()
+        self.assertTrue(dlg.skip_version)
+
+        git_dlg = UpdateDialog(
+            UpdateInfo(
+                current_version="0.6.0",
+                latest_version="0.7.0",
+                tag_name="v0.7.0",
+                release_url="",
+                release_notes="",
+                published_at="",
+                install_mode="git",
+                is_update_available=True,
+            )
+        )
+        self.assertEqual(git_dlg.btn_install.text(), "Update via Git Pull")
+
+        class _DummyHost(UpdaterMixin):
+            def __init__(self) -> None:
+                self.config = AppConfig(skipped_update_version="0.7.0")
+                self.saved = 0
+                self.settings_view = SettingsView()
+                self._update_check_manual = False
+
+            def _save_config(self) -> None:
+                self.saved += 1
+
+        host = _DummyHost()
+        # Skipped version does not open dialog on automatic startup check
+        with patch("aurora_borealis.ui.updater_dialog.UpdateDialog") as mock_dlg:
+            host._on_update_check_finished(info)
+            mock_dlg.assert_not_called()
+        self.assertIn("skipped", host.settings_view.lbl_update_status.text().lower())
+
+        # Offline startup error stays silent (no status text / warning dialog)
+        host._on_update_check_failed("Network unreachable")
+        self.assertEqual(host.settings_view.lbl_update_status.text(), "")
+
+        # Auto-update toggle updates config and saves
+        host._on_settings_auto_update_changed(False)
+        self.assertFalse(host.config.auto_check_updates)
+        self.assertEqual(host.saved, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

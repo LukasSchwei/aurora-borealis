@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import __version__
 from ..config import UI_ZOOM_STAGES, AppConfig, get_zoom_stage_index
 from .dialogs import RULE_OVERRIDE_SPECS
 from .icons import apply_button_icon, refresh_themed_icons
@@ -32,12 +33,15 @@ class SettingsView(QWidget):
     refresh_library_requested = Signal()
     default_overrides_changed = Signal(dict)
     enforce_attunement_changed = Signal(bool)
+    short_rest_hit_dice_changed = Signal(bool)
     theme_changed = Signal(str)
     scale_changed = Signal(float)
     import_custom_folder_requested = Signal()
     remove_custom_folder_requested = Signal(str)
     show_duplicates_requested = Signal()
     reload_content_requested = Signal()
+    auto_check_updates_changed = Signal(bool)
+    check_updates_now_requested = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -155,6 +159,21 @@ class SettingsView(QWidget):
         ov_l.addWidget(self.chk_enforce_attunement)
         ov_l.addWidget(att_hint)
 
+        self.chk_short_rest_hit_dice = QCheckBox(
+            "Use Hit Dice on Short Rest (instead of Half Max HP)"
+        )
+        self.chk_short_rest_hit_dice.setStyleSheet("font-weight:bold;")
+        self.chk_short_rest_hit_dice.stateChanged.connect(self._on_short_rest_hit_dice_toggled)
+        sr_hint = QLabel(
+            "By default, a Short Rest heals half Max HP and a Long Rest heals Full HP. "
+            "Enable this to roll and spend Hit Dice during Short Rests."
+        )
+        sr_hint.setObjectName("MutedText")
+        sr_hint.setWordWrap(True)
+        sr_hint.setContentsMargins(22, 0, 0, 6)
+        ov_l.addWidget(self.chk_short_rest_hit_dice)
+        ov_l.addWidget(sr_hint)
+
         for key, label, desc in RULE_OVERRIDE_SPECS:
             chk = QCheckBox(label)
             chk.setStyleSheet("font-weight:bold;")
@@ -199,7 +218,40 @@ class SettingsView(QWidget):
         ap_l.addLayout(ap_row)
         col.addWidget(app_card)
 
-        # 4. Custom Content & Maintenance
+        # 4. Application Updates
+        upd_card = QFrame()
+        upd_card.setObjectName("SidebarCard")
+        up_l = QVBoxLayout(upd_card)
+        up_l.setContentsMargins(16, 14, 16, 14)
+        up_l.setSpacing(8)
+        up_l.addWidget(QLabel(f"<b>Application Updates</b> (v{__version__})"))
+
+        self.chk_auto_updates = QCheckBox("Automatically check for updates on startup")
+        self.chk_auto_updates.setStyleSheet("font-weight:bold;")
+        self.chk_auto_updates.stateChanged.connect(self._on_auto_updates_toggled)
+        up_hint = QLabel(
+            "Checks GitHub Releases in the background when Aurora Borealis starts."
+        )
+        up_hint.setObjectName("MutedText")
+        up_hint.setWordWrap(True)
+        up_hint.setContentsMargins(22, 0, 0, 4)
+        up_l.addWidget(self.chk_auto_updates)
+        up_l.addWidget(up_hint)
+
+        upd_row = QHBoxLayout()
+        upd_row.setSpacing(10)
+        self.btn_check_updates = QPushButton("Check for Updates Now")
+        apply_button_icon(self.btn_check_updates, "refresh", theme=self._theme, size=14)
+        self.btn_check_updates.clicked.connect(self.check_updates_now_requested.emit)
+        self.lbl_update_status = QLabel("")
+        self.lbl_update_status.setObjectName("MutedText")
+        self.lbl_update_status.setWordWrap(True)
+        upd_row.addWidget(self.btn_check_updates)
+        upd_row.addWidget(self.lbl_update_status, 1)
+        up_l.addLayout(upd_row)
+        col.addWidget(upd_card)
+
+        # 5. Custom Content & Maintenance
         cust_card = QFrame()
         cust_card.setObjectName("SidebarCard")
         cu_l = QVBoxLayout(cust_card)
@@ -257,6 +309,12 @@ class SettingsView(QWidget):
             self._current_folder = str(config.characters_dir or "")
             self.lbl_folder.setText(self._current_folder)
             self.chk_enforce_attunement.setChecked(bool(config.enforce_attunement))
+            self.chk_short_rest_hit_dice.setChecked(
+                bool(getattr(config, "short_rest_use_hit_dice", False))
+            )
+            self.chk_auto_updates.setChecked(
+                bool(getattr(config, "auto_check_updates", True))
+            )
             defaults = getattr(config, "default_rule_overrides", {}) or {}
             for key, chk in self._override_checks.items():
                 chk.setChecked(bool(defaults.get(key, False)))
@@ -286,6 +344,19 @@ class SettingsView(QWidget):
         if self._syncing:
             return
         self.enforce_attunement_changed.emit(bool(state))
+
+    def _on_short_rest_hit_dice_toggled(self, state: int) -> None:
+        if self._syncing:
+            return
+        self.short_rest_hit_dice_changed.emit(bool(state))
+
+    def _on_auto_updates_toggled(self, state: int) -> None:
+        if self._syncing:
+            return
+        self.auto_check_updates_changed.emit(bool(state))
+
+    def set_update_status(self, message: str) -> None:
+        self.lbl_update_status.setText(str(message or ""))
 
     def _on_default_overrides_changed(self) -> None:
         if self._syncing:

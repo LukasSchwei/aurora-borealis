@@ -1,0 +1,356 @@
+"""Cross-platform application auto-update helpers using GitHub Releases."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+from . import __app_name__, __version__
+
+DEFAULT_GITHUB_REPO = "LukasSchwei/aurora-borealis"
+RELEASES_LATEST_URL = "https://api.github.com/repos/{repo}/releases/latest"
+DEFAULT_TIMEOUT_SEC = 10.0
+
+_SEMVER_RE = re.compile(r"^\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+.]?(.*))?\s*$")
+
+
+@dataclass(frozen=True)
+class UpdateInfo:
+    current_version: str
+    latest_version: str
+    tag_name: str
+    release_url: str
+    release_notes: str
+    published_at: str
+    asset_name: str = ""
+    asset_url: str = ""
+    asset_size: int = 0
+    sha256_url: str = ""
+    install_mode: str = "manual"
+    is_update_available: bool = False
+
+
+def parse_version(version_str: str) -> tuple[int, int, int, int, str]:
+    """Parse a semantic version string into a comparable tuple.
+
+    Stable releases sort higher than pre-release versions with the same
+    major/minor/patch numbers (``is_stable = 1`` vs ``0``).
+    """
+    text = (version_str or "").strip()
+    match = _SEMVER_RE.match(text)
+    if not match:
+        return (0, 0, 0, 0, text.lower())
+    major = int(match.group(1) or 0)
+    minor = int(match.group(2) or 0)
+    patch = int(match.group(3) or 0)
+    suffix = (match.group(4) or "").strip()
+    # Build metadata (+...) does not make a release pre-release; only hyphen/alpha suffixes do
+    if suffix.startswith("+"):
+        suffix = ""
+    is_stable = 1 if not suffix else 0
+    return (major, minor, patch, is_stable, suffix.lower())
+
+
+def is_newer_version(latest: str, current: str) -> bool:
+    """Return True if *latest* represents a strictly newer version than *current*."""
+    return parse_version(latest) > parse_version(current)
+
+
+def detect_install_mode(
+    platform_name: Optional[str] = None,
+    env: Optional[dict[str, str]] = None,
+    repo_root: Optional[Path] = None,
+) -> str:
+    """Determine how updates should be applied on the current machine.
+
+    Returns one of: ``'appimage'``, ``'windows_msi'``, ``'git'``, ``'manual'``.
+    """
+    plat = platform_name or sys.platform
+    environ = env if env is not None else os.environ
+    if plat.startswith("linux") and str(environ.get("APPIMAGE") or "").strip():
+        return "appimage"
+    if plat.startswith("win") and getattr(sys, "frozen", False):
+        return "windows_msi"
+    root = repo_root or Path(__file__).resolve().parent.parent
+    if (root / ".git").exists():
+        return "git"
+    if plat.startswith("win"):
+        return "windows_msi"
+    return "manual"
+
+
+def select_platform_asset(
+    assets: list[dict],
+    platform_name: Optional[str] = None,
+    install_mode: Optional[str] = None,
+) -> tuple[dict, str]:
+    """Choose the best downloadable asset and the ``SHA256SUMS.txt`` URL.
+
+    Returns ``(selected_asset_dict, sha256_url)``; ``selected_asset_dict`` is
+    empty if no matching binary asset exists for this platform/install mode.
+    """
+    plat = platform_name or sys.platform
+    mode = install_mode or detect_install_mode(platform_name=plat)
+    sha256_url = ""
+    valid_assets: list[dict] = []
+    for asset in assets or []:
+        if not isinstance(asset, dict):
+            continue
+        name = str(asset.get("name") or "")
+        url = str(asset.get("browser_download_url") or "")
+        if not name or not url:
+            continue
+        if name.lower() == "sha256sums.txt":
+            sha256_url = url
+        else:
+            valid_assets.append(asset)
+
+    if mode == "git":
+        return ({}, sha256_url)
+
+    preferred_exts: tuple[str, ...]
+    if mode == "appimage" or plat.startswith("linux"):
+        preferred_exts = (".appimage",)
+    elif mode == "windows_msi" or plat.startswith("win"):
+        preferred_exts = (".msi", ".exe")
+    else:
+        preferred_exts = ()
+
+    for ext in preferred_exts:
+        for asset in valid_assets:
+            if str(asset.get("name") or "").lower().endswith(ext):
+                return (asset, sha256_url)
+    return ({}, sha256_url)
+
+
+def parse_sha256sums(content: str) -> dict[str, str]:
+    """Parse ``sha256sum`` output lines into ``{filename: lowercase_hex_digest}``."""
+    checksums: dict[str, str] = {}
+    for line in (content or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, raw_name = parts
+        digest = digest.strip().lower()
+        if len(digest) != 64 or not all(c in "0123456789abcdef" for c in digest):
+            continue
+        filename = raw_name.strip().lstrip("*").strip()
+        if "/" in filename or "\\" in filename:
+            filename = filename.replace("\\", "/").rsplit("/", 1)[-1]
+        if filename:
+            checksums[filename] = digest
+    return checksums
+
+
+def _fetch_json(url: str, timeout: float = DEFAULT_TIMEOUT_SEC) -> dict:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"{__app_name__}/{__version__}",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read().decode("utf-8", errors="replace")
+    parsed = json.loads(data)
+    if not isinstance(parsed, dict):
+        raise ValueError("Unexpected response format from GitHub Releases API.")
+    return parsed
+
+
+def _fetch_text(url: str, timeout: float = DEFAULT_TIMEOUT_SEC) -> str:
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": f"{__app_name__}/{__version__}"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
+def check_for_update(
+    current_version: str = __version__,
+    repo: str = DEFAULT_GITHUB_REPO,
+    timeout: float = DEFAULT_TIMEOUT_SEC,
+    platform_name: Optional[str] = None,
+    install_mode: Optional[str] = None,
+    fetcher: Optional[Callable[[str, float], dict]] = None,
+) -> UpdateInfo:
+    """Query GitHub Releases ``/latest`` and return an :class:`UpdateInfo`."""
+    url = RELEASES_LATEST_URL.format(repo=repo.strip("/"))
+    payload = (fetcher or _fetch_json)(url, timeout)
+    if payload.get("draft") or payload.get("prerelease"):
+        tag_name = str(payload.get("tag_name") or current_version)
+        return UpdateInfo(
+            current_version=current_version,
+            latest_version=current_version,
+            tag_name=tag_name,
+            release_url=str(payload.get("html_url") or ""),
+            release_notes="",
+            published_at=str(payload.get("published_at") or ""),
+            install_mode=install_mode or detect_install_mode(platform_name=platform_name),
+            is_update_available=False,
+        )
+
+    tag_name = str(payload.get("tag_name") or "").strip()
+    latest_version = tag_name.lstrip("vV").strip() or current_version
+    mode = install_mode or detect_install_mode(platform_name=platform_name)
+    assets = payload.get("assets") or []
+    asset, sha256_url = select_platform_asset(
+        assets if isinstance(assets, list) else [],
+        platform_name=platform_name,
+        install_mode=mode,
+    )
+    return UpdateInfo(
+        current_version=current_version,
+        latest_version=latest_version,
+        tag_name=tag_name or f"v{latest_version}",
+        release_url=str(payload.get("html_url") or f"https://github.com/{repo}/releases/latest"),
+        release_notes=str(payload.get("body") or "").strip(),
+        published_at=str(payload.get("published_at") or ""),
+        asset_name=str(asset.get("name") or ""),
+        asset_url=str(asset.get("browser_download_url") or ""),
+        asset_size=int(asset.get("size") or 0),
+        sha256_url=sha256_url,
+        install_mode=mode,
+        is_update_available=is_newer_version(latest_version, current_version),
+    )
+
+
+def download_update_asset(
+    info: UpdateInfo,
+    dest_dir: Optional[Path] = None,
+    progress_cb: Optional[Callable[[int, int], None]] = None,
+    timeout: float = 60.0,
+    text_fetcher: Optional[Callable[[str, float], str]] = None,
+) -> Path:
+    """Download the release asset for *info* and verify its SHA-256 digest when available.
+
+    Raises ``ValueError`` if *info* has no downloadable asset or if checksum
+    verification fails (and deletes the corrupt temporary file).
+    """
+    if not info.asset_url or not info.asset_name:
+        raise ValueError("No downloadable asset URL available for this release.")
+
+    target_dir = Path(dest_dir) if dest_dir else Path(tempfile.mkdtemp(prefix="aurora_update_"))
+    target_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = Path(info.asset_name).name
+    dest_path = target_dir / safe_name
+
+    expected_sha256 = ""
+    if info.sha256_url:
+        sums_text = (text_fetcher or _fetch_text)(info.sha256_url, min(timeout, 15.0))
+        checksums = parse_sha256sums(sums_text)
+        expected_sha256 = checksums.get(safe_name, "")
+        if checksums and not expected_sha256:
+            raise ValueError(f"Checksum entry for '{safe_name}' missing in SHA256SUMS.txt.")
+
+    hasher = hashlib.sha256()
+    req = urllib.request.Request(
+        info.asset_url,
+        headers={"User-Agent": f"{__app_name__}/{__version__}"},
+    )
+    tmp_path = target_dir / f".{safe_name}.part"
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            total = int(resp.headers.get("Content-Length") or info.asset_size or 0)
+            downloaded = 0
+            with open(tmp_path, "wb") as handle:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+                    hasher.update(chunk)
+                    downloaded += len(chunk)
+                    if progress_cb is not None:
+                        progress_cb(downloaded, total)
+        actual_sha256 = hasher.hexdigest().lower()
+        if expected_sha256 and actual_sha256 != expected_sha256:
+            raise ValueError(
+                f"SHA-256 checksum mismatch for {safe_name}: "
+                f"expected {expected_sha256}, got {actual_sha256}."
+            )
+        os.replace(tmp_path, dest_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        dest_path.unlink(missing_ok=True)
+        raise
+
+    return dest_path
+
+
+def apply_downloaded_update(
+    downloaded_path: Path,
+    install_mode: str,
+    env: Optional[dict[str, str]] = None,
+) -> tuple[bool, str]:
+    """Apply or launch the downloaded update package.
+
+    Returns ``(should_quit_app, status_message)``.
+    """
+    path = Path(downloaded_path)
+    environ = env if env is not None else os.environ
+
+    if install_mode == "appimage":
+        current_appimage = str(environ.get("APPIMAGE") or "").strip()
+        if not current_appimage:
+            raise RuntimeError("APPIMAGE environment variable is not set.")
+        target = Path(current_appimage)
+        path.chmod(0o755)
+        staged = target.with_name(f".{target.name}.new")
+        staged.write_bytes(path.read_bytes())
+        staged.chmod(0o755)
+        os.replace(staged, target)
+        subprocess.Popen([str(target)], start_new_session=True)
+        return (True, f"Updated AppImage at {target}. Restarting…")
+
+    if install_mode == "windows_msi":
+        subprocess.Popen(["msiexec", "/i", str(path)], close_fds=True)
+        return (True, "Launched Windows installer. Closing Aurora Borealis…")
+
+    raise ValueError(f"Unsupported automatic install mode: {install_mode}")
+
+
+def apply_git_pull_update(repo_root: Optional[Path] = None) -> tuple[bool, str]:
+    """Fast-forward a clean git working tree via ``git pull --ff-only``."""
+    root = repo_root or Path(__file__).resolve().parent.parent
+    if not (root / ".git").exists():
+        return (False, "Not a git repository.")
+
+    status = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if status.returncode != 0:
+        return (False, (status.stderr or status.stdout or "git status failed").strip())
+    if status.stdout.strip():
+        return (
+            False,
+            "Local git working tree has uncommitted changes; please pull manually.",
+        )
+
+    pull = subprocess.run(
+        ["git", "-C", str(root), "pull", "--ff-only"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if pull.returncode != 0:
+        return (False, (pull.stderr or pull.stdout or "git pull failed").strip())
+    output = (pull.stdout or "").strip() or "Updated via git pull --ff-only."
+    return (True, f"{output}\nPlease restart Aurora Borealis to load the updated version.")

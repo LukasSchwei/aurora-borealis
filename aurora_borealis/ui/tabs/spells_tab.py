@@ -199,7 +199,6 @@ class SpellsTabMixin:
         splitter.addWidget(right_box)
         splitter.setSizes([420, 560])
         layout.addWidget(splitter, 1)
-        self._refresh_spell_catalog()
         return tab
 
     def _spell_counts(self) -> tuple[int, int, list[str]]:

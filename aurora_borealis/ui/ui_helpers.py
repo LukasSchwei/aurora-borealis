@@ -46,18 +46,19 @@ class _NoWheelScrollFilter(QObject):
     def __init__(self, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         self._suspend_depth = 0
+        self._app = parent if isinstance(parent, QApplication) else QApplication.instance()
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # type: ignore[override]
         et = event.type()
+        if self._suspend_depth > 0 and et != _WHEEL_EVENT:
+            return False
         if et not in _HANDLED_EVENTS:
             return False
 
         if et != _WHEEL_EVENT:
-            if self._suspend_depth > 0:
-                return False
             if isinstance(obj, QAbstractSpinBox):
                 if et != _ENABLED_EVENT:
-                    app = QApplication.instance()
+                    app = self._app or QApplication.instance()
                     scale = float(app.property("_aurora_ui_scale") or 1.0) if app is not None else 1.0
                     configure_spinbox_margins(obj, scale)
             elif isinstance(obj, (QPushButton, QToolButton)):

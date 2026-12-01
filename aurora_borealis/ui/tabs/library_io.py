@@ -24,10 +24,11 @@ from ..homebrew_editor import HomebrewEditorDialog
 from ..icons import apply_button_icon
 from ..planner_dialog import BuildPlannerDialog
 from ..ui_helpers import fit_button
+from ..updater_dialog import UpdaterMixin
 from ..widgets.item_icons import _safe_filename
 
 
-class LibraryIOMixin:
+class LibraryIOMixin(UpdaterMixin):
     def _on_character_marked_dirty(self) -> None:
         if hasattr(self, "_save_flash_timer") and self._save_flash_timer.isActive():
             self._save_flash_timer.stop()
@@ -293,6 +294,8 @@ class LibraryIOMixin:
         self._choices_sig = None
         self._feat_browser_sig = None
         self._tab_scroll_positions.clear()
+        if hasattr(self, "_reset_playing_transient_state"):
+            self._reset_playing_transient_state()
         for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
             cat_tab.reset_view()
         self._dirty = True
@@ -317,6 +320,8 @@ class LibraryIOMixin:
         self._choices_sig = None
         self._feat_browser_sig = None
         self._tab_scroll_positions.clear()
+        if hasattr(self, "_reset_playing_transient_state"):
+            self._reset_playing_transient_state()
         for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
             cat_tab.reset_view()
         self._dirty = True
@@ -421,6 +426,8 @@ class LibraryIOMixin:
             self._equip_catalog_sig = None
             self._spell_catalog_sig = None
             self._tab_scroll_positions.clear()
+            if hasattr(self, "_reset_playing_transient_state"):
+                self._reset_playing_transient_state()
             for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
                 cat_tab.reset_view()
             self._dirty = False
@@ -533,11 +540,12 @@ class LibraryIOMixin:
 
     def reload_repository(self) -> None:
         self.repo.clear()
-        self.repo.load_directory(self.data_dir)
+        load_dirs: list[Path] = [self.data_dir]
         if self.custom_dir.is_dir():
-            self.repo.load_directory(self.custom_dir)
+            load_dirs.append(self.custom_dir)
         for cdir in self.config.custom_dirs:
-            self.repo.load_directory(Path(cdir))
+            load_dirs.append(Path(cdir))
+        self.repo.load_directories(load_dirs)
 
         self._choices_sig = None
         self._spell_catalog_sig = None

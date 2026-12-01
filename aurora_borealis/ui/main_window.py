@@ -8,25 +8,10 @@ from typing import Optional
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QAbstractScrollArea,
-    QAbstractSpinBox,
-    QApplication,
-    QComboBox,
-    QFrame,
-    QGroupBox,
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QMessageBox,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QSpinBox,
-    QSplitter,
-    QStackedWidget,
-    QTextBrowser,
-    QVBoxLayout,
-    QWidget,
+    QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox, QFrame,
+    QGroupBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
+    QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from ..config import (
@@ -63,52 +48,35 @@ from .tabs.equipment_tab import EquipmentTabMixin
 from .tabs.library_io import LibraryIOMixin
 from .tabs.notes_tab import NotesTabMixin
 from .tabs.overview_tab import OverviewTabMixin
+from .tabs.playing_tab import PlayingTabMixin
 from .tabs.sidebar import SidebarMixin
 from .tabs.skills_features_tab import SkillsFeaturesTabMixin
 from .tabs.spells_tab import SpellsTabMixin
 from .ui_helpers import (
-    apply_widget_stylesheet,
-    configure_dropdown_combo,
-    ensure_widgets_fit,
-    fit_button,
-    install_global_wheel_filter,
-    refit_buttons,
-    refresh_spinbox_margins,
-    set_global_ui_scale,
+    apply_widget_stylesheet, configure_dropdown_combo, ensure_widgets_fit,
+    fit_button, install_global_wheel_filter, refit_buttons,
+    refresh_spinbox_margins, set_global_ui_scale, suspend_style_events,
 )
 from .widgets.catalog_selector import _CatalogSelectorTab
 from .widgets.hub_bar import build_builder_top_bar, build_hub_tab_bar
 from .widgets.item_icons import (
-    _equip_rarity_icon,
-    _equip_type_icon,
-    _fmt_mod,
-    _item_rarity_info,
-    _make_magic_sparkles_pixmap,
-    _safe_filename,
-    _spell_level_icon,
-    _spell_school_icon,
-    _spell_tags_icon,
+    _equip_rarity_icon, _equip_type_icon, _fmt_mod, _item_rarity_info,
+    _make_magic_sparkles_pixmap, _safe_filename, _spell_level_icon,
+    _spell_school_icon, _spell_tags_icon,
 )
 from .widgets.title_bar import _WindowTitleBar
 
 __all__ = [
-    "MainWindow",
-    "_CatalogSelectorTab",
-    "_WindowTitleBar",
-    "_equip_rarity_icon",
-    "_equip_type_icon",
-    "_fmt_mod",
-    "_item_rarity_info",
-    "_make_magic_sparkles_pixmap",
-    "_safe_filename",
-    "_spell_level_icon",
-    "_spell_school_icon",
-    "_spell_tags_icon",
+    "MainWindow", "_CatalogSelectorTab", "_WindowTitleBar",
+    "_equip_rarity_icon", "_equip_type_icon", "_fmt_mod", "_item_rarity_info",
+    "_make_magic_sparkles_pixmap", "_safe_filename", "_spell_level_icon",
+    "_spell_school_icon", "_spell_tags_icon",
 ]
 
 
 class MainWindow(
     OverviewTabMixin,
+    PlayingTabMixin,
     AbilitiesTabMixin,
     ChoicesTabMixin,
     SkillsFeaturesTabMixin,
@@ -185,17 +153,25 @@ class MainWindow(
         self.resize(1520, 940)
 
         self.config.theme = "light" if str(self.config.theme).lower() == "light" else "dark"
+        clamped_scale = snap_ui_scale(self.config.ui_scale)
+        self.config.ui_scale = clamped_scale
+        self._applied_scale = clamped_scale
         install_aurora_proxy_style(QApplication.instance(), self.config.theme)
-        self._build_shortcuts()
-        self._build_screens()
-        self._sync_theme_views(self.config.theme)
-        self.apply_scale(self.config.ui_scale, persist=False)
+        set_global_ui_scale(QApplication.instance(), clamped_scale)
+        apply_widget_stylesheet(self, get_stylesheet(self.config.theme, clamped_scale))
 
-        self.refresh_library()
+        self._build_shortcuts()
+        with suspend_style_events(QApplication.instance()):
+            self._build_screens()
+        self._sync_theme_views(self.config.theme)
+        self.title_bar.set_scale_value(clamped_scale)
+        self._rescale_fixed_widgets(clamped_scale)
+
         self.github_view.set_installed_indexes(self.config.installed_indexes)
         self.github_view.set_duplicate_count(len(self.repo.duplicates))
 
         if initial_file and Path(initial_file).is_file():
+            self.refresh_library()
             init_path = Path(initial_file)
             if init_path.suffix.lower() == ".dndcomp":
                 self.open_companion_file(init_path)
@@ -203,10 +179,14 @@ class MainWindow(
                 self.open_character_file(init_path)
         else:
             self._recalculate_and_refresh()
-            self.show_character_select()
+            self.refresh_library()
+            self.screen_stack.setCurrentWidget(self.select_view)
+            self.title_bar.set_breadcrumb("Library")
 
         if auto_sync and not self.config.auto_imported_official:
             QTimer.singleShot(350, self._trigger_auto_official_sync)
+        if auto_sync and getattr(self.config, "auto_check_updates", True):
+            QTimer.singleShot(1200, self._trigger_startup_update_check)
 
     # ------------------------------------------------------------------
     # Keyboard Shortcuts (no top File/Tools menu bar) & 4-Screen Stack
@@ -214,10 +194,8 @@ class MainWindow(
     def _build_shortcuts(self) -> None:
         self.menuBar().setVisible(False)
         shortcuts = [
-            ("Ctrl+N", self.new_character_with_dialog),
-            ("Ctrl+O", self.open_dialog),
-            ("Ctrl+S", self.save_character),
-            ("Ctrl+Shift+S", self.save_character_as),
+            ("Ctrl+N", self.new_character_with_dialog), ("Ctrl+O", self.open_dialog),
+            ("Ctrl+S", self.save_character), ("Ctrl+Shift+S", self.save_character_as),
             ("Ctrl+P", self.export_pdf_dialog),
         ]
         for seq, slot in shortcuts:
@@ -279,12 +257,15 @@ class MainWindow(
         self.settings_view.refresh_library_requested.connect(self.refresh_library)
         self.settings_view.default_overrides_changed.connect(self._on_default_overrides_changed)
         self.settings_view.enforce_attunement_changed.connect(self._on_settings_attunement_changed)
+        self.settings_view.short_rest_hit_dice_changed.connect(self._on_settings_short_rest_hit_dice_changed)
         self.settings_view.theme_changed.connect(lambda th: self.apply_theme(th, persist=True))
         self.settings_view.scale_changed.connect(lambda sc: self.apply_scale(sc, persist=True))
         self.settings_view.import_custom_folder_requested.connect(self.import_custom_folder)
         self.settings_view.remove_custom_folder_requested.connect(self.remove_custom_folder)
         self.settings_view.show_duplicates_requested.connect(self.show_duplicates_dialog)
         self.settings_view.reload_content_requested.connect(self.reload_repository)
+        self.settings_view.auto_check_updates_changed.connect(self._on_settings_auto_update_changed)
+        self.settings_view.check_updates_now_requested.connect(self.check_for_updates_manual)
 
         # Screen 4: 10-Tab Clickable Character Builder
         self.builder_view = self._build_builder_screen()
@@ -338,6 +319,12 @@ class MainWindow(
         self.config.enforce_attunement = bool(enabled)
         self._save_config()
         self._sync_equipment_tab()
+
+    def _on_settings_short_rest_hit_dice_changed(self, enabled: bool) -> None:
+        self.config.short_rest_use_hit_dice = bool(enabled)
+        self._save_config()
+        if hasattr(self, "_sync_playing_short_rest_tooltip"):
+            self._sync_playing_short_rest_tooltip()
 
     def _sync_theme_views(self, normalized: str) -> None:
         if hasattr(self, "title_bar"):
@@ -462,6 +449,9 @@ class MainWindow(
             save_config(self.config, self.config_path)
 
     def _rescale_fixed_widgets(self, s: float) -> None:
+        for cat_tab in (getattr(self, "tab_race", None), getattr(self, "tab_class", None), getattr(self, "tab_background", None)):
+            if cat_tab is not None and hasattr(cat_tab, "_item_delegate"):
+                cat_tab._item_delegate.set_scale(s)
         if hasattr(self, "sidebar_panel"):
             self.sidebar_panel.setMinimumWidth(round(265 * s))
             self.sidebar_panel.setMaximumWidth(round(340 * s))
@@ -799,6 +789,7 @@ class MainWindow(
             ("Equipment", self._build_tab_equipment()),
             ("Spells", self._build_tab_spells()),
             ("Details && Notes", self._build_tab_notes()),
+            ("Playing", self._build_tab_playing()),
         ]
         for idx, (label, page) in enumerate(tab_specs):
             self.builder_tabs_stack.addWidget(page)
@@ -807,7 +798,11 @@ class MainWindow(
             btn.setProperty("active", idx == 0)
             btn.clicked.connect(lambda _=False, i=idx: self._switch_builder_tab(i))
             self.nav_buttons.append(btn)
-            tab_layout.addWidget(btn)
+            if idx == 10:
+                apply_button_icon(btn, "dice", size=14)
+                tab_layout.insertWidget(1, btn)
+            else:
+                tab_layout.addWidget(btn)
         tab_layout.addStretch()
         self.tab_bar_scroll = QScrollArea()
         self.tab_bar_scroll.setWidgetResizable(True)
@@ -836,6 +831,8 @@ class MainWindow(
             }
 
         self.builder_tabs_stack.setCurrentIndex(index)
+        if hasattr(self, "sidebar_panel"):
+            self.sidebar_panel.setVisible(index != 10)
         for i, btn in enumerate(self.nav_buttons):
             btn.setProperty("active", i == index)
             btn.style().unpolish(btn)
@@ -888,6 +885,7 @@ class MainWindow(
             self._sync_equipment_tab()
             self._sync_spells_tab()
             self._sync_notes_tab()
+            self._sync_playing_tab()
         finally:
             self._updating = False
 

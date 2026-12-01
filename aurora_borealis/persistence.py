@@ -511,6 +511,78 @@ def serialize_character_xml(
             en = etree.SubElement(bp_node, "entry", **attrs)
             en.text = str(entry.get("notes") or "")
 
+    # Live Play & Spell Tracking State
+    has_play_state = (
+        state.current_hp is not None
+        or int(state.temp_hp or 0) > 0
+        or int(state.death_save_successes or 0) > 0
+        or int(state.death_save_failures or 0) > 0
+        or bool(state.conditions)
+        or bool(state.concentration_spell_id)
+        or any(int(v or 0) > 0 for v in state.expended_spell_slots.values())
+        or int(state.expended_pact_slots or 0) > 0
+        or any(int(v or 0) > 0 for v in state.hit_dice_used.values())
+        or any(int(v or 0) > 0 for v in state.feature_uses.values())
+        or bool(state.custom_trackers)
+        or any(str(v or "").strip() for v in state.spellbook_notes.values())
+    )
+    if has_play_state:
+        ps_attrs: dict[str, str] = {}
+        if state.current_hp is not None:
+            ps_attrs["current-hp"] = str(max(0, int(state.current_hp)))
+        if int(state.temp_hp or 0) > 0:
+            ps_attrs["temp-hp"] = str(max(0, int(state.temp_hp)))
+        if int(state.death_save_successes or 0) > 0:
+            ps_attrs["death-successes"] = str(max(0, min(3, int(state.death_save_successes))))
+        if int(state.death_save_failures or 0) > 0:
+            ps_attrs["death-failures"] = str(max(0, min(3, int(state.death_save_failures))))
+        if state.concentration_spell_id:
+            ps_attrs["concentration"] = str(state.concentration_spell_id)
+        if int(state.expended_pact_slots or 0) > 0:
+            ps_attrs["expended-pact-slots"] = str(max(0, int(state.expended_pact_slots)))
+        ps_node = etree.SubElement(build, "play-state", **ps_attrs)
+
+        for lvl, used in sorted(state.expended_spell_slots.items()):
+            used_i = max(0, int(used or 0))
+            if used_i > 0:
+                etree.SubElement(ps_node, "slot", level=str(int(lvl)), used=str(used_i))
+        for hd_key, used in sorted(state.hit_dice_used.items()):
+            used_i = max(0, int(used or 0))
+            if hd_key and used_i > 0:
+                etree.SubElement(ps_node, "hit-die", key=str(hd_key), used=str(used_i))
+        for cond in state.conditions:
+            c_txt = str(cond or "").strip()
+            if c_txt:
+                etree.SubElement(ps_node, "condition").text = c_txt
+        for fkey, used in sorted(state.feature_uses.items()):
+            used_i = max(0, int(used or 0))
+            if fkey and used_i > 0:
+                etree.SubElement(ps_node, "feature-use", key=str(fkey), used=str(used_i))
+        for tr in state.custom_trackers:
+            if not isinstance(tr, dict):
+                continue
+            tname = str(tr.get("name") or "").strip()
+            if not tname:
+                continue
+            tmax = max(1, int(tr.get("max", 1) or 1))
+            tused = max(0, min(tmax, int(tr.get("used", 0) or 0)))
+            treset = str(tr.get("reset") or "long").strip().lower()
+            if treset not in ("short", "long", "manual"):
+                treset = "long"
+            etree.SubElement(
+                ps_node,
+                "tracker",
+                name=tname,
+                max=str(tmax),
+                used=str(tused),
+                reset=treset,
+            )
+        for sid, note in sorted(state.spellbook_notes.items()):
+            ntxt = str(note or "").strip()
+            if sid and ntxt:
+                sn = etree.SubElement(ps_node, "spell-note", id=str(sid))
+                sn.text = ntxt
+
     return etree.tostring(root, encoding="utf-8", xml_declaration=True, pretty_print=True)
 
 
@@ -1285,5 +1357,66 @@ def parse_character_xml(
                     "notes": (en.text or "").strip(),
                 }
             )
+
+    ps_node = build.find("play-state")
+    if ps_node is not None:
+        chp_s = (ps_node.get("current-hp") or "").strip()
+        if chp_s.lstrip("-").isdigit():
+            state.current_hp = max(0, int(chp_s))
+        thp_s = (ps_node.get("temp-hp") or "").strip()
+        if thp_s.lstrip("-").isdigit():
+            state.temp_hp = max(0, int(thp_s))
+        ds_s = (ps_node.get("death-successes") or "").strip()
+        if ds_s.isdigit():
+            state.death_save_successes = max(0, min(3, int(ds_s)))
+        df_s = (ps_node.get("death-failures") or "").strip()
+        if df_s.isdigit():
+            state.death_save_failures = max(0, min(3, int(df_s)))
+        state.concentration_spell_id = (ps_node.get("concentration") or "").strip()
+        pact_s = (ps_node.get("expended-pact-slots") or "").strip()
+        if pact_s.isdigit():
+            state.expended_pact_slots = max(0, int(pact_s))
+
+        for sl_node in ps_node.findall("slot"):
+            lvl_s = (sl_node.get("level") or "").strip()
+            used_s = (sl_node.get("used") or "").strip()
+            if lvl_s.isdigit() and used_s.isdigit():
+                lvl_i = int(lvl_s)
+                used_i = max(0, int(used_s))
+                if 1 <= lvl_i <= 9 and used_i > 0:
+                    state.expended_spell_slots[lvl_i] = used_i
+        for hd_node in ps_node.findall("hit-die"):
+            hd_key = (hd_node.get("key") or "").strip()
+            used_s = (hd_node.get("used") or "").strip()
+            if hd_key and used_s.isdigit() and int(used_s) > 0:
+                state.hit_dice_used[hd_key] = int(used_s)
+        for cond_node in ps_node.findall("condition"):
+            ctext = (cond_node.text or "").strip()
+            if ctext and ctext not in state.conditions:
+                state.conditions.append(ctext)
+        for fu_node in ps_node.findall("feature-use"):
+            fkey = (fu_node.get("key") or "").strip()
+            used_s = (fu_node.get("used") or "").strip()
+            if fkey and used_s.isdigit() and int(used_s) > 0:
+                state.feature_uses[fkey] = int(used_s)
+        for tr_node in ps_node.findall("tracker"):
+            tname = (tr_node.get("name") or "").strip()
+            if not tname:
+                continue
+            tmax_s = (tr_node.get("max") or "1").strip()
+            tused_s = (tr_node.get("used") or "0").strip()
+            treset = (tr_node.get("reset") or "long").strip().lower()
+            if treset not in ("short", "long", "manual"):
+                treset = "long"
+            tmax = max(1, int(tmax_s)) if tmax_s.isdigit() else 1
+            tused = max(0, min(tmax, int(tused_s))) if tused_s.isdigit() else 0
+            state.custom_trackers.append(
+                {"name": tname, "max": tmax, "used": tused, "reset": treset}
+            )
+        for sn_node in ps_node.findall("spell-note"):
+            sid = (sn_node.get("id") or "").strip()
+            ntxt = (sn_node.text or "").strip()
+            if sid and ntxt:
+                state.spellbook_notes[sid] = ntxt
 
     return state

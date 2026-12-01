@@ -112,9 +112,10 @@ def apply_button_icon(
     btn.setIconSize(QSize(size_i, size_i))
 
 
-def build_app_icon(assets_dir: Path) -> QIcon:
-    """Build a multi-size QIcon from .ico, .svg, and .png assets for window and taskbar use."""
-    assets_dir = Path(assets_dir)
+@functools.lru_cache(maxsize=4)
+def _build_app_icon_cached(resolved_dir: str) -> QIcon:
+    """Build and cache a multi-size QIcon from .ico, .svg, and .png assets."""
+    assets_dir = Path(resolved_dir)
     icon = QIcon()
     populated_sizes: set[int] = set()
     target_sizes = (16, 24, 32, 48, 64, 128, 256)
@@ -174,6 +175,11 @@ def build_app_icon(assets_dir: Path) -> QIcon:
                     populated_sizes.add(sz)
 
     return icon
+
+
+def build_app_icon(assets_dir: Path) -> QIcon:
+    """Build a multi-size QIcon from .ico, .svg, and .png assets for window and taskbar use."""
+    return _build_app_icon_cached(str(Path(assets_dir).resolve()))
 
 
 _STANDARD_PIXMAP_SVGS: dict[QStyle.StandardPixmap, tuple[str, int, Optional[str]]] = {
