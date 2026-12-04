@@ -272,6 +272,9 @@ class MainWindow(
         self.settings_view.show_duplicates_requested.connect(self.show_duplicates_dialog)
         self.settings_view.reload_content_requested.connect(self.reload_repository)
         self.settings_view.auto_check_updates_changed.connect(self._on_settings_auto_update_changed)
+        self.settings_view.auto_restart_after_update_changed.connect(
+            self._on_settings_auto_restart_changed
+        )
         self.settings_view.check_updates_now_requested.connect(self.check_for_updates_manual)
 
         # Screen 4: 10-Tab Clickable Character Builder

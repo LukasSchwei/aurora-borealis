@@ -58,6 +58,7 @@ class AppConfig:
     enforce_attunement: bool = True
     short_rest_use_hit_dice: bool = False
     auto_check_updates: bool = True
+    auto_restart_after_update: bool = False
     skipped_update_version: str = ""
     default_rule_overrides: dict[str, bool] = field(default_factory=dict)
 
@@ -97,6 +98,7 @@ def load_config(config_path: Path) -> AppConfig:
         enforce_attunement=bool(raw.get("enforce_attunement", True)),
         short_rest_use_hit_dice=bool(raw.get("short_rest_use_hit_dice", False)),
         auto_check_updates=bool(raw.get("auto_check_updates", True)),
+        auto_restart_after_update=bool(raw.get("auto_restart_after_update", False)),
         skipped_update_version=str(raw.get("skipped_update_version") or "").strip(),
         default_rule_overrides=default_rule_overrides,
     )

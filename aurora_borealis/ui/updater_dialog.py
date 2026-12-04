@@ -22,11 +22,14 @@ from PySide6.QtWidgets import (
 from .. import __app_name__, __version__
 from ..updater import (
     DEFAULT_GITHUB_REPO,
+    UpdateApplyResult,
     UpdateInfo,
-    apply_downloaded_update,
     apply_git_pull_update,
     check_for_update,
     download_update_asset,
+    get_git_restart_command,
+    launch_restart_command,
+    stage_downloaded_update,
 )
 from .ui_helpers import ensure_widgets_fit, fit_button
 
@@ -56,11 +59,11 @@ class UpdateCheckWorker(QThread):
 
 
 class UpdateDownloadWorker(QThread):
-    """Background worker that downloads, verifies, and applies an update."""
+    """Background worker that downloads, verifies, and stages an update."""
 
     progress = Signal(int, int)
     status_changed = Signal(str)
-    finished_ok = Signal(bool, str)
+    finished_ok = Signal(object)
     failed = Signal(str)
 
     def __init__(self, info: UpdateInfo, parent=None) -> None:
@@ -79,11 +82,11 @@ class UpdateDownloadWorker(QThread):
                 if self.info.install_mode == "linux_shell"
                 else "Applying update…"
             )
-            should_quit, msg = apply_downloaded_update(
+            result = stage_downloaded_update(
                 path,
                 install_mode=self.info.install_mode,
             )
-            self.finished_ok.emit(bool(should_quit), str(msg))
+            self.finished_ok.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -91,10 +94,18 @@ class UpdateDownloadWorker(QThread):
 class UpdateDialog(QDialog):
     """Prompt shown when a newer release is available."""
 
-    def __init__(self, info: UpdateInfo, parent=None) -> None:
+    def __init__(
+        self,
+        info: UpdateInfo,
+        parent=None,
+        *,
+        auto_restart: bool = False,
+    ) -> None:
         super().__init__(parent)
         self.info = info
+        self.auto_restart = bool(auto_restart)
         self.skip_version = False
+        self._pending_restart: Optional[UpdateApplyResult] = None
         self._download_worker: Optional[UpdateDownloadWorker] = None
         self.setWindowTitle(f"Update Available — {__app_name__}")
         self.resize(520, 400)
@@ -105,9 +116,9 @@ class UpdateDialog(QDialog):
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(10)
 
-        title = QLabel(f"<b>{__app_name__} v{self.info.latest_version} is available</b>")
-        title.setObjectName("TitleText")
-        root.addWidget(title)
+        self.lbl_title = QLabel(f"<b>{__app_name__} v{self.info.latest_version} is available</b>")
+        self.lbl_title.setObjectName("TitleText")
+        root.addWidget(self.lbl_title)
 
         sub = QLabel(
             f"Installed version: v{self.info.current_version}  ->  "
@@ -199,14 +210,26 @@ class UpdateDialog(QDialog):
         else:
             self.btn_install = None
 
-        for btn in (self.btn_skip, self.btn_open_release, self.btn_later, self.btn_install):
+        self.btn_restart = QPushButton("Restart Now")
+        self.btn_restart.setObjectName("PrimaryBtn")
+        self.btn_restart.clicked.connect(self._on_restart_clicked)
+        self.btn_restart.setVisible(False)
+        btn_row.addWidget(self.btn_restart)
+
+        for btn in (
+            self.btn_skip,
+            self.btn_open_release,
+            self.btn_later,
+            self.btn_install,
+            self.btn_restart,
+        ):
             if btn is not None:
                 fit_button(btn)
         root.addLayout(btn_row)
         ensure_widgets_fit(self)
 
     def _set_busy(self, busy: bool, message: str = "") -> None:
-        for btn in (self.btn_skip, self.btn_later, self.btn_install):
+        for btn in (self.btn_skip, self.btn_later, self.btn_install, self.btn_restart):
             if btn is not None:
                 btn.setEnabled(not busy)
         if message:
@@ -224,8 +247,14 @@ class UpdateDialog(QDialog):
     def _on_git_pull(self) -> None:
         ok, msg = apply_git_pull_update()
         if ok:
-            QMessageBox.information(self, "Update Installed", msg)
-            self.accept()
+            cmd, cwd = get_git_restart_command()
+            result = UpdateApplyResult(
+                can_restart=True,
+                message=msg,
+                restart_command=cmd,
+                restart_cwd=cwd,
+            )
+            self._handle_apply_result(result)
         else:
             self.lbl_status.setText(msg)
             self.lbl_status.setVisible(True)
@@ -255,13 +284,92 @@ class UpdateDialog(QDialog):
         else:
             self.progress.setRange(0, 0)
 
-    def _on_download_finished(self, should_quit: bool, msg: str) -> None:
-        QMessageBox.information(self, "Update Ready", msg)
+    def _on_download_finished(self, result: UpdateApplyResult) -> None:
+        self.progress.setVisible(False)
+        self._handle_apply_result(result)
+
+    def _handle_apply_result(self, result: UpdateApplyResult) -> None:
+        if result.can_restart and result.restart_command:
+            if self.auto_restart and self._perform_restart(result):
+                return
+            self._enter_restart_ready_state(result)
+            return
+        self._enter_completed_no_restart_state(result.message)
+
+    def _enter_restart_ready_state(self, result: UpdateApplyResult) -> None:
+        self._pending_restart = result
+        self.setWindowTitle(f"Update Ready — {__app_name__}")
+        self.lbl_title.setText(
+            f"<b>{__app_name__} v{self.info.latest_version} is installed</b>"
+        )
+        action_hint = (
+            "Click 'Launch Installer' to close Aurora Borealis and run the installer."
+            if result.is_installer
+            else "Click 'Restart Now' to close Aurora Borealis and open the updated version."
+        )
+        base_msg = result.message.strip()
+        self.lbl_status.setText(f"{base_msg}\n{action_hint}" if base_msg else action_hint)
+        self.lbl_status.setVisible(True)
+        self.btn_skip.setVisible(False)
+        if self.btn_install is not None:
+            self.btn_install.setVisible(False)
+        self.btn_restart.setText("Launch Installer" if result.is_installer else "Restart Now")
+        fit_button(self.btn_restart)
+        self.btn_restart.setEnabled(True)
+        self.btn_restart.setVisible(True)
+        self.btn_restart.setDefault(True)
+        self.btn_later.setText("Later")
+        fit_button(self.btn_later)
+        self.btn_later.setEnabled(True)
+        ensure_widgets_fit(self)
+
+    def _enter_completed_no_restart_state(self, message: str) -> None:
+        self.setWindowTitle(f"Update Downloaded — {__app_name__}")
+        self.lbl_status.setText(message)
+        self.lbl_status.setVisible(True)
+        self.btn_skip.setVisible(False)
+        if self.btn_install is not None:
+            self.btn_install.setVisible(False)
+        self.btn_restart.setVisible(False)
+        self.btn_later.setText("Close")
+        fit_button(self.btn_later)
+        self.btn_later.setEnabled(True)
+        ensure_widgets_fit(self)
+
+    def _on_restart_clicked(self) -> None:
+        if self._pending_restart is not None:
+            self._perform_restart(self._pending_restart)
+
+    def _perform_restart(self, result: UpdateApplyResult) -> bool:
+        if self._download_worker is not None and self._download_worker.isRunning():
+            self._download_worker.wait(2000)
+        parent_win = self.parent()
+        if parent_win is not None and hasattr(parent_win, "close"):
+            self.hide()
+            if not parent_win.close():
+                self.show()
+                return False
+            if hasattr(parent_win, "hide"):
+                parent_win.hide()
         self.accept()
-        if should_quit:
-            app = QApplication.instance()
-            if app is not None:
-                app.quit()
+        app = QApplication.instance()
+        if app is not None:
+            app.processEvents()
+        if result.restart_command:
+            try:
+                launch_restart_command(
+                    result.restart_command,
+                    cwd=result.restart_cwd or None,
+                )
+            except Exception as exc:
+                QMessageBox.warning(
+                    None,
+                    "Restart Failed",
+                    f"Could not start the updated {__app_name__}:\n{exc}",
+                )
+        if app is not None:
+            app.quit()
+        return True
 
     def _on_download_failed(self, err: str) -> None:
         self.progress.setVisible(False)
@@ -323,7 +431,11 @@ class UpdaterMixin:
 
         if settings_view is not None and hasattr(settings_view, "set_update_status"):
             settings_view.set_update_status(f"Update available: v{info.latest_version}")
-        dlg = UpdateDialog(info, parent=self)
+        dlg = UpdateDialog(
+            info,
+            parent=self,
+            auto_restart=bool(getattr(self.config, "auto_restart_after_update", False)),
+        )
         dlg.exec()
         if dlg.skip_version and info.latest_version:
             self.config.skipped_update_version = info.latest_version
@@ -348,4 +460,8 @@ class UpdaterMixin:
 
     def _on_settings_auto_update_changed(self, enabled: bool) -> None:
         self.config.auto_check_updates = bool(enabled)
+        self._save_config()
+
+    def _on_settings_auto_restart_changed(self, enabled: bool) -> None:
+        self.config.auto_restart_after_update = bool(enabled)
         self._save_config()

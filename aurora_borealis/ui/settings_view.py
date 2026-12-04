@@ -41,6 +41,7 @@ class SettingsView(QWidget):
     show_duplicates_requested = Signal()
     reload_content_requested = Signal()
     auto_check_updates_changed = Signal(bool)
+    auto_restart_after_update_changed = Signal(bool)
     check_updates_now_requested = Signal()
 
     def __init__(self, parent=None) -> None:
@@ -238,6 +239,20 @@ class SettingsView(QWidget):
         up_l.addWidget(self.chk_auto_updates)
         up_l.addWidget(up_hint)
 
+        self.chk_auto_restart_updates = QCheckBox(
+            "Automatically restart after installing an update"
+        )
+        self.chk_auto_restart_updates.setStyleSheet("font-weight:bold;")
+        self.chk_auto_restart_updates.stateChanged.connect(self._on_auto_restart_updates_toggled)
+        restart_hint = QLabel(
+            "When disabled, Aurora Borealis shows a Restart button after an update is installed instead of restarting automatically."
+        )
+        restart_hint.setObjectName("MutedText")
+        restart_hint.setWordWrap(True)
+        restart_hint.setContentsMargins(22, 0, 0, 4)
+        up_l.addWidget(self.chk_auto_restart_updates)
+        up_l.addWidget(restart_hint)
+
         upd_row = QHBoxLayout()
         upd_row.setSpacing(10)
         self.btn_check_updates = QPushButton("Check for Updates Now")
@@ -315,6 +330,9 @@ class SettingsView(QWidget):
             self.chk_auto_updates.setChecked(
                 bool(getattr(config, "auto_check_updates", True))
             )
+            self.chk_auto_restart_updates.setChecked(
+                bool(getattr(config, "auto_restart_after_update", False))
+            )
             defaults = getattr(config, "default_rule_overrides", {}) or {}
             for key, chk in self._override_checks.items():
                 chk.setChecked(bool(defaults.get(key, False)))
@@ -354,6 +372,11 @@ class SettingsView(QWidget):
         if self._syncing:
             return
         self.auto_check_updates_changed.emit(bool(state))
+
+    def _on_auto_restart_updates_toggled(self, state: int) -> None:
+        if self._syncing:
+            return
+        self.auto_restart_after_update_changed.emit(bool(state))
 
     def set_update_status(self, message: str) -> None:
         self.lbl_update_status.setText(str(message or ""))

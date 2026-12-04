@@ -15,7 +15,7 @@ import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 from . import __app_name__, __version__
 from .paths import get_appimage_sandbox_dir
@@ -334,18 +334,66 @@ def _resolve_linux_install_dir(
     return data_home / "aurora-borealis" / "app"
 
 
-def apply_downloaded_update(
+@dataclass(frozen=True)
+class UpdateApplyResult:
+    can_restart: bool
+    message: str
+    restart_command: tuple[str, ...] = ()
+    restart_cwd: str = ""
+    is_installer: bool = False
+    launch_message: str = ""
+
+
+def launch_restart_command(
+    command: Sequence[str],
+    cwd: Optional[str] = None,
+) -> None:
+    """Spawn a detached process for the updated application or installer."""
+    cmd = [str(part) for part in command if str(part)]
+    if not cmd:
+        return
+    kwargs: dict[str, object] = {}
+    if os.name == "nt":
+        kwargs["close_fds"] = True
+    else:
+        kwargs["start_new_session"] = True
+    if cwd:
+        kwargs["cwd"] = str(cwd)
+
+    appdir = str(os.environ.get("APPDIR") or "").strip()
+    if appdir and cmd[0] != sys.executable:
+        cleaned_env: Optional[dict[str, str]] = None
+        for var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+            val = os.environ.get(var, "")
+            if val and val.startswith(appdir):
+                if cleaned_env is None:
+                    cleaned_env = dict(os.environ)
+                cleaned_env.pop(var, None)
+        if cleaned_env is not None:
+            kwargs["env"] = cleaned_env
+
+    subprocess.Popen(cmd, **kwargs)  # type: ignore[arg-type]
+
+
+def get_git_restart_command(
+    repo_root: Optional[Path] = None,
+) -> tuple[tuple[str, ...], str]:
+    """Return ``(command, cwd)`` to relaunch Aurora Borealis from a git checkout."""
+    root = repo_root or Path(__file__).resolve().parent.parent
+    if getattr(sys, "frozen", False):
+        return ((sys.executable,), str(root))
+    return ((sys.executable, "-m", "aurora_borealis.main"), str(root))
+
+
+def stage_downloaded_update(
     downloaded_path: Path,
     install_mode: str,
     env: Optional[dict[str, str]] = None,
     downloads_dir: Optional[Path] = None,
     platform_name: Optional[str] = None,
     install_dir: Optional[Path] = None,
-) -> tuple[bool, str]:
-    """Apply, launch, or save the downloaded update package.
-
-    Returns ``(should_quit_app, status_message)``.
-    """
+) -> UpdateApplyResult:
+    """Stage or install the downloaded update package without launching it yet."""
     path = Path(downloaded_path)
     environ = env if env is not None else os.environ
     plat = platform_name or sys.platform
@@ -362,8 +410,12 @@ def apply_downloaded_update(
                 staged.write_bytes(path.read_bytes())
                 staged.chmod(0o755)
                 os.replace(staged, target)
-                subprocess.Popen([str(target)], start_new_session=True)
-                return (True, f"Updated AppImage at {target}. Restarting…")
+                return UpdateApplyResult(
+                    can_restart=True,
+                    message=f"Updated AppImage at {target}.",
+                    restart_command=(str(target),),
+                    launch_message=f"Updated AppImage at {target}. Restarting…",
+                )
             except OSError:
                 pass
 
@@ -383,12 +435,23 @@ def apply_downloaded_update(
             os.replace(staged, sandbox_target)
         else:
             sandbox_target.chmod(0o755)
-        subprocess.Popen([str(sandbox_target)], start_new_session=True)
-        return (True, f"Installed updated AppImage into sandbox at {sandbox_target}. Restarting…")
+        return UpdateApplyResult(
+            can_restart=True,
+            message=f"Installed updated AppImage into sandbox at {sandbox_target}.",
+            restart_command=(str(sandbox_target),),
+            launch_message=(
+                f"Installed updated AppImage into sandbox at {sandbox_target}. Restarting…"
+            ),
+        )
 
     if install_mode == "windows_msi" and not is_archive:
-        subprocess.Popen(["msiexec", "/i", str(path)], close_fds=True)
-        return (True, "Launched Windows installer. Closing Aurora Borealis…")
+        return UpdateApplyResult(
+            can_restart=True,
+            message=f"Downloaded Windows installer ({path.name}).",
+            restart_command=("msiexec", "/i", str(path)),
+            is_installer=True,
+            launch_message="Launched Windows installer. Closing Aurora Borealis…",
+        )
 
     if install_mode == "linux_shell":
         extract_dir = Path(tempfile.mkdtemp(prefix="aurora_shell_update_"))
@@ -422,14 +485,18 @@ def apply_downloaded_update(
 
         launcher = target_dir / "aurora-borealis"
         if launcher.exists():
-            subprocess.Popen([str(launcher)], start_new_session=True)
-            return (
-                True,
-                f"Updated Aurora Borealis at {target_dir} via install-linux.sh. Restarting…",
+            return UpdateApplyResult(
+                can_restart=True,
+                message=f"Updated Aurora Borealis at {target_dir} via install-linux.sh.",
+                restart_command=(str(launcher),),
+                launch_message=f"Updated Aurora Borealis at {target_dir} via install-linux.sh. Restarting…",
             )
-        return (
-            False,
-            f"Updated Aurora Borealis at {target_dir} via install-linux.sh. Please restart the application.",
+        return UpdateApplyResult(
+            can_restart=False,
+            message=(
+                f"Updated Aurora Borealis at {target_dir} via install-linux.sh. "
+                "Please restart the application."
+            ),
         )
 
     dl_dir = Path(downloads_dir) if downloads_dir is not None else (Path.home() / "Downloads")
@@ -445,16 +512,60 @@ def apply_downloaded_update(
 
     if lname.endswith(".appimage") and plat.startswith("linux"):
         final_path.chmod(0o755)
-        subprocess.Popen([str(final_path)], start_new_session=True)
-        return (True, f"Saved {final_path.name} to {final_path.parent} and launched it.")
+        return UpdateApplyResult(
+            can_restart=True,
+            message=f"Saved {final_path.name} to {final_path.parent}.",
+            restart_command=(str(final_path),),
+            launch_message=f"Saved {final_path.name} to {final_path.parent} and launched it.",
+        )
     if lname.endswith(".msi") and plat.startswith("win"):
-        subprocess.Popen(["msiexec", "/i", str(final_path)], close_fds=True)
-        return (True, f"Launched Windows installer ({final_path.name}). Closing Aurora Borealis…")
+        return UpdateApplyResult(
+            can_restart=True,
+            message=f"Saved Windows installer ({final_path.name}) to {final_path.parent}.",
+            restart_command=("msiexec", "/i", str(final_path)),
+            is_installer=True,
+            launch_message=f"Launched Windows installer ({final_path.name}). Closing Aurora Borealis…",
+        )
     if lname.endswith(".exe") and plat.startswith("win"):
-        subprocess.Popen([str(final_path)], close_fds=True)
-        return (True, f"Launched installer ({final_path.name}). Closing Aurora Borealis…")
+        return UpdateApplyResult(
+            can_restart=True,
+            message=f"Saved installer ({final_path.name}) to {final_path.parent}.",
+            restart_command=(str(final_path),),
+            is_installer=True,
+            launch_message=f"Launched installer ({final_path.name}). Closing Aurora Borealis…",
+        )
 
-    return (False, f"Downloaded update to {final_path}")
+    return UpdateApplyResult(
+        can_restart=False,
+        message=f"Downloaded update to {final_path}",
+    )
+
+
+def apply_downloaded_update(
+    downloaded_path: Path,
+    install_mode: str,
+    env: Optional[dict[str, str]] = None,
+    downloads_dir: Optional[Path] = None,
+    platform_name: Optional[str] = None,
+    install_dir: Optional[Path] = None,
+    launch: bool = True,
+) -> tuple[bool, str]:
+    """Apply, launch, or save the downloaded update package.
+
+    Returns ``(should_quit_app, status_message)``.
+    """
+    result = stage_downloaded_update(
+        downloaded_path,
+        install_mode=install_mode,
+        env=env,
+        downloads_dir=downloads_dir,
+        platform_name=platform_name,
+        install_dir=install_dir,
+    )
+    if launch and result.can_restart and result.restart_command:
+        launch_restart_command(result.restart_command, cwd=result.restart_cwd or None)
+        return (True, result.launch_message or result.message)
+    return (False, result.message)
 
 
 def apply_git_pull_update(repo_root: Optional[Path] = None) -> tuple[bool, str]:

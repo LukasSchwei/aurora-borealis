@@ -15,12 +15,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from aurora_borealis.config import AppConfig, load_config, save_config
 from aurora_borealis.ui.settings_view import SettingsView
 from aurora_borealis.ui.updater_dialog import UpdateDialog, UpdaterMixin
 from aurora_borealis.updater import (
+    UpdateApplyResult,
     UpdateInfo,
     apply_downloaded_update,
     apply_git_pull_update,
@@ -31,6 +32,7 @@ from aurora_borealis.updater import (
     parse_sha256sums,
     parse_version,
     select_platform_asset,
+    stage_downloaded_update,
 )
 
 _APP = QApplication.instance() or QApplication(sys.argv)
@@ -353,24 +355,40 @@ class AutoUpdaterConfigAndUITests(unittest.TestCase):
     def test_06_config_persistence_and_settings_view(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.json"
-            cfg = AppConfig(auto_check_updates=False, skipped_update_version="0.7.0")
+            cfg = AppConfig(
+                auto_check_updates=False,
+                auto_restart_after_update=True,
+                skipped_update_version="0.7.0",
+            )
             save_config(cfg, cfg_path)
             loaded = load_config(cfg_path)
             self.assertFalse(loaded.auto_check_updates)
+            self.assertTrue(loaded.auto_restart_after_update)
             self.assertEqual(loaded.skipped_update_version, "0.7.0")
+
+            default_loaded = load_config(Path(tmp) / "missing.json")
+            self.assertFalse(default_loaded.auto_restart_after_update)
 
         view = SettingsView()
         emitted: list[bool] = []
+        restart_emitted: list[bool] = []
         manual_clicks: list[bool] = []
         view.auto_check_updates_changed.connect(emitted.append)
+        view.auto_restart_after_update_changed.connect(restart_emitted.append)
         view.check_updates_now_requested.connect(lambda: manual_clicks.append(True))
 
-        view.sync_from_config(AppConfig(auto_check_updates=False))
+        view.sync_from_config(
+            AppConfig(auto_check_updates=False, auto_restart_after_update=True)
+        )
         self.assertFalse(view.chk_auto_updates.isChecked())
+        self.assertTrue(view.chk_auto_restart_updates.isChecked())
         self.assertEqual(emitted, [])
+        self.assertEqual(restart_emitted, [])
 
         view.chk_auto_updates.setChecked(True)
         self.assertEqual(emitted, [True])
+        view.chk_auto_restart_updates.setChecked(False)
+        self.assertEqual(restart_emitted, [False])
         view.btn_check_updates.click()
         self.assertEqual(manual_clicks, [True])
         view.set_update_status("Up to date.")
@@ -488,6 +506,10 @@ class AutoUpdaterConfigAndUITests(unittest.TestCase):
         self.assertFalse(host.config.auto_check_updates)
         self.assertEqual(host.saved, 1)
 
+        host._on_settings_auto_restart_changed(True)
+        self.assertTrue(host.config.auto_restart_after_update)
+        self.assertEqual(host.saved, 2)
+
     def test_08_appimage_sandbox_update_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -531,6 +553,165 @@ class AutoUpdaterConfigAndUITests(unittest.TestCase):
                 self.assertEqual(popen_calls[0], [str(expected_target)])
             finally:
                 os.chmod(ro_dir, 0o755)
+
+    def test_09_stage_does_not_launch_and_dialog_restart_closes_old_window_first(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            new_appimage = root / "downloaded.AppImage"
+            new_appimage.write_bytes(b"new-appimage")
+            target_appimage = root / "Aurora-Borealis.AppImage"
+            target_appimage.write_bytes(b"old-appimage")
+
+            with patch.object(subprocess, "Popen") as mock_popen:
+                staged = stage_downloaded_update(
+                    new_appimage,
+                    "appimage",
+                    env={"APPIMAGE": str(target_appimage)},
+                )
+            mock_popen.assert_not_called()
+            self.assertTrue(staged.can_restart)
+            self.assertEqual(staged.restart_command, (str(target_appimage),))
+
+        info = UpdateInfo(
+            current_version="1.0.3",
+            latest_version="1.0.4",
+            tag_name="v1.0.4",
+            release_url="https://example.invalid/release",
+            release_notes="",
+            published_at="",
+            asset_name="Aurora.AppImage",
+            asset_url="https://example.invalid/Aurora.AppImage",
+            install_mode="appimage",
+            is_update_available=True,
+        )
+
+        class _FakeMainWindow(QWidget):
+            def __init__(self, events: list[str], *, allow_close: bool = True) -> None:
+                super().__init__()
+                self._events = events
+                self._allow_close = allow_close
+
+            def closeEvent(self, event) -> None:
+                self._events.append("close_parent")
+                if self._allow_close:
+                    event.accept()
+                else:
+                    event.ignore()
+
+        # 1) Manual restart (default auto_restart=False): shows Restart Now button, does not auto-launch
+        events: list[str] = []
+        parent = _FakeMainWindow(events, allow_close=True)
+        parent.show()
+        dlg = UpdateDialog(info, parent=parent, auto_restart=False)
+        self.assertTrue(dlg.btn_restart.isHidden())
+
+        result = UpdateApplyResult(
+            can_restart=True,
+            message="Updated AppImage at /tmp/Aurora.AppImage.",
+            restart_command=("/tmp/Aurora.AppImage",),
+        )
+        with (
+            patch("aurora_borealis.ui.updater_dialog.launch_restart_command") as mock_launch,
+            patch.object(_APP, "quit") as mock_quit,
+        ):
+            dlg._on_download_finished(result)
+            mock_launch.assert_not_called()
+            mock_quit.assert_not_called()
+
+        self.assertFalse(dlg.btn_restart.isHidden())
+        self.assertEqual(dlg.btn_restart.text(), "Restart Now")
+        self.assertTrue(dlg.btn_install.isHidden())
+        self.assertTrue(dlg.btn_skip.isHidden())
+        self.assertIn("Restart Now", dlg.lbl_status.text())
+
+        def _record_launch(cmd, cwd=None):
+            events.append(f"launch:{cmd[0]}")
+
+        def _record_quit():
+            events.append("quit")
+
+        with (
+            patch(
+                "aurora_borealis.ui.updater_dialog.launch_restart_command",
+                side_effect=_record_launch,
+            ),
+            patch.object(_APP, "quit", side_effect=_record_quit),
+        ):
+            dlg.btn_restart.click()
+
+        self.assertEqual(events, ["close_parent", "launch:/tmp/Aurora.AppImage", "quit"])
+        self.assertFalse(parent.isVisible())
+
+        # 2) Cancelled close aborts restart cleanly (neither launches nor quits)
+        cancel_events: list[str] = []
+        cancel_parent = _FakeMainWindow(cancel_events, allow_close=False)
+        cancel_parent.show()
+        auto_dlg = UpdateDialog(info, parent=cancel_parent, auto_restart=True)
+        with (
+            patch("aurora_borealis.ui.updater_dialog.launch_restart_command") as mock_launch,
+            patch.object(_APP, "quit") as mock_quit,
+        ):
+            auto_dlg._on_download_finished(result)
+            mock_launch.assert_not_called()
+            mock_quit.assert_not_called()
+        self.assertEqual(cancel_events, ["close_parent"])
+        self.assertFalse(auto_dlg.btn_restart.isHidden())
+        cancel_parent._allow_close = True
+        cancel_parent.close()
+        auto_dlg.close()
+
+        # 3) Auto-restart enabled (auto_restart=True): closes parent first, then launches & quits
+        auto_events: list[str] = []
+        auto_parent = _FakeMainWindow(auto_events, allow_close=True)
+        auto_parent.show()
+        auto_dlg2 = UpdateDialog(info, parent=auto_parent, auto_restart=True)
+        with (
+            patch(
+                "aurora_borealis.ui.updater_dialog.launch_restart_command",
+                side_effect=lambda cmd, cwd=None: auto_events.append(f"launch:{cmd[0]}"),
+            ),
+            patch.object(_APP, "quit", side_effect=lambda: auto_events.append("quit")),
+        ):
+            auto_dlg2._on_download_finished(result)
+        self.assertEqual(auto_events, ["close_parent", "launch:/tmp/Aurora.AppImage", "quit"])
+
+        # 4) Git pull also offers Restart Now button when auto_restart=False
+        git_info = UpdateInfo(
+            current_version="1.0.3",
+            latest_version="1.0.4",
+            tag_name="v1.0.4",
+            release_url="",
+            release_notes="",
+            published_at="",
+            install_mode="git",
+            is_update_available=True,
+        )
+        git_dlg = UpdateDialog(git_info, auto_restart=False)
+        with (
+            patch(
+                "aurora_borealis.ui.updater_dialog.apply_git_pull_update",
+                return_value=(True, "Fast-forward"),
+            ),
+            patch("aurora_borealis.ui.updater_dialog.launch_restart_command") as mock_launch,
+        ):
+            git_dlg._on_git_pull()
+            mock_launch.assert_not_called()
+        self.assertFalse(git_dlg.btn_restart.isHidden())
+        self.assertEqual(git_dlg.btn_restart.text(), "Restart Now")
+        git_dlg.close()
+
+        # 5) Windows installer shows Launch Installer button
+        win_dlg = UpdateDialog(info, auto_restart=False)
+        win_result = UpdateApplyResult(
+            can_restart=True,
+            message="Downloaded Windows installer (Aurora.msi).",
+            restart_command=("msiexec", "/i", "C:\\Aurora.msi"),
+            is_installer=True,
+        )
+        win_dlg._on_download_finished(win_result)
+        self.assertFalse(win_dlg.btn_restart.isHidden())
+        self.assertEqual(win_dlg.btn_restart.text(), "Launch Installer")
+        win_dlg.close()
 
 
 if __name__ == "__main__":
