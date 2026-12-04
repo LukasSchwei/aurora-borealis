@@ -487,7 +487,7 @@ class LevelUpWizardDialog(QDialog):
                 self.cmb_existing_class.addItem(f"{cname} (Lv {cl.level} → {cl.level + 1})", cl.class_id)
 
             self.cmb_new_class.clear()
-            for cel in self.repo.of_type("Class"):
+            for cel in self.repo.of_type("Class", ruleset=self._draft_state.ruleset):
                 if cel.id not in existing_ids:
                     self.cmb_new_class.addItem(cel.name, cel.id)
 
@@ -854,7 +854,7 @@ class LevelUpWizardDialog(QDialog):
 
     def _populate_feat_list(self) -> None:
         q = self.txt_feat_search.text().strip()
-        feats = self.repo.search(q, ["Feat"])
+        feats = self.repo.search(q, ["Feat"], ruleset=self._draft_state.ruleset)
         already = {e.id for e in self._before_comp.granted_elements if e.type == "Feat"}
         self.lst_feats.clear()
         for f in feats:
@@ -1017,7 +1017,7 @@ class LevelUpWizardDialog(QDialog):
     def _refresh_spell_catalog(self) -> None:
         caster = self._active_target_caster()
         q = self.txt_spell_search.text().strip()
-        spells = self.repo.search(q, ["Spell"])
+        spells = self.repo.search(q, ["Spell"], ruleset=self._draft_state.ruleset)
         already = set(self._draft_state.known_spells) | set(
             self._draft_comp.spellcasting.granted_spell_ids if self._draft_comp.spellcasting else []
         )

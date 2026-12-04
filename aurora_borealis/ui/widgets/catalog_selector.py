@@ -178,7 +178,8 @@ class _CatalogSelectorTab(QWidget):
         self._current_selected_id = ""
         self._extra_selected_ids: set[str] = set()
         self._preview_id = ""
-        self._last_filter_sig: Optional[tuple[str, str]] = None
+        self._ruleset = "5e"
+        self._last_filter_sig: Optional[tuple[str, str, str]] = None
         self._last_item_ids: list[str] = []
 
         layout = QHBoxLayout(self)
@@ -279,12 +280,21 @@ class _CatalogSelectorTab(QWidget):
         self._last_filter_sig = None
         self.lst_items.verticalScrollBar().setValue(0)
 
+    def set_ruleset(self, ruleset: str) -> None:
+        rs = (ruleset or "5e").strip() or "5e"
+        if rs == self._ruleset:
+            return
+        self._ruleset = rs
+        self._last_filter_sig = None
+        self.refresh_sources()
+        self.refresh_list()
+
     def refresh_sources(self) -> None:
         prev = self.cmb_source.currentData() or ""
         sources = sorted(
             {
                 (el.source or "").strip()
-                for el in self.repo.of_type(self.element_type)
+                for el in self.repo.of_type(self.element_type, ruleset=self._ruleset)
                 if (el.source or "").strip()
             }
         )
@@ -307,8 +317,8 @@ class _CatalogSelectorTab(QWidget):
     def refresh_list(self) -> None:
         q = self.txt_search.text()
         src_filter = (self.cmb_source.currentData() or "").strip().lower()
-        filter_sig = (q, src_filter)
-        items = self.repo.search(q, [self.element_type])
+        filter_sig = (q, src_filter, self._ruleset)
+        items = self.repo.search(q, [self.element_type], ruleset=self._ruleset)
         if src_filter:
             items = [el for el in items if (el.source or "").strip().lower() == src_filter]
 

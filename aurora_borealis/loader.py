@@ -28,9 +28,82 @@ from .models import (
 )
 from .paths import get_cache_dir
 
-_CACHE_SCHEMA_VERSION = 2
+_CACHE_SCHEMA_VERSION = 3
 _MIN_FILES_FOR_DEFAULT_CACHE = 20
 _PARALLEL_PARSE_THRESHOLD = 16
+
+_RE_2024_TOKEN = re.compile(r"(?:^|[^0-9])2024(?:$|[^0-9])")
+_RE_X_SOURCE_TOKEN = re.compile(
+    r"(?:^|[^a-z0-9])(xphb|xdmg|xmm|phb24|phb'24|phb\s+24|dmg24|mm24|onednd)(?:$|[^a-z0-9])"
+)
+
+
+def is_55e_element(el: Element) -> bool:
+    """Return True if *el* belongs to D&D 5.5e (2024 Revised / XPHB / XDMG / XMM)."""
+    src = (el.source or "").lower()
+    eid = (el.id or "").upper()
+    sups = " ".join(el.supports).lower()
+    name_low = (el.name or "").lower()
+    combined = f"{src} {sups}"
+
+    if (
+        "5.5e" in combined
+        or "srd 5.2" in combined
+        or "one d&d" in combined
+        or "(2024)" in name_low
+        or "(5.5e)" in name_low
+    ):
+        return True
+    if _RE_2024_TOKEN.search(combined) or _RE_X_SOURCE_TOKEN.search(combined):
+        return True
+
+    return (
+        "_XPHB_" in eid
+        or eid.endswith("_XPHB")
+        or "_XDMG_" in eid
+        or eid.endswith("_XDMG")
+        or "_XMM_" in eid
+        or eid.endswith("_XMM")
+        or "_2024_" in eid
+        or eid.endswith("_2024")
+        or "_55E_" in eid
+        or eid.endswith("_55E")
+        or "_PHB24_" in eid
+        or eid.endswith("_PHB24")
+    )
+
+
+def element_edition(el: Element) -> str:
+    """Return '5.5e' for 2024/5.5e elements and '5e' otherwise."""
+    return "5.5e" if is_55e_element(el) else "5e"
+
+
+def filter_elements_for_ruleset(
+    elements: Iterable[Element],
+    ruleset: Optional[str],
+    superseded_55e_keys: Optional[set[tuple[str, str]]] = None,
+) -> list[Element]:
+    """Filter *elements* for the active ruleset ('5e' excludes 2024/5.5e; '5.5e' prefers 2024 over same-named 5e)."""
+    items = list(elements)
+    if not ruleset:
+        return items
+    rs = str(ruleset).strip()
+    if rs == "5e":
+        return [el for el in items if not is_55e_element(el)]
+    if rs == "5.5e":
+        keys_55e = {
+            (el.type.lower(), el.name.lower())
+            for el in items
+            if is_55e_element(el)
+        }
+        if superseded_55e_keys:
+            keys_55e |= superseded_55e_keys
+        return [
+            el
+            for el in items
+            if is_55e_element(el) or (el.type.lower(), el.name.lower()) not in keys_55e
+        ]
+    return items
 
 _EXPR_TOKEN_RE = re.compile(r"\s*(\|\||\||&&|&|\(|\)|,|!|[^|&(),!]+)")
 
@@ -260,11 +333,12 @@ class ContentRepository:
         self.file_count: int = 0
         self.duplicates: list[DuplicateEntry] = []
         self.source_files: dict[str, Path] = {}
-        self._by_type_name: dict[tuple[str, str], Element] = {}
+        self._by_type_name: dict[tuple, Element] = {}
         self._type_by_id: dict[str, dict[str, Element]] = defaultdict(dict)
+        self._keys_55e: set[tuple[str, str]] = set()
         self._search_blobs: dict[str, str] = {}
         self._support_tokens: dict[str, frozenset[str]] = {}
-        self._match_cache: dict[tuple[str, str], tuple[Element, ...]] = {}
+        self._match_cache: dict[tuple[str, str, str], tuple[Element, ...]] = {}
         self._pending_appends: list[tuple[str, list[str], list[GrantRule], list[SelectRule], list[StatRule]]] = []
 
     def clear(self) -> None:
@@ -276,6 +350,7 @@ class ContentRepository:
         self.source_files.clear()
         self._by_type_name.clear()
         self._type_by_id.clear()
+        self._keys_55e.clear()
         self._search_blobs.clear()
         self._support_tokens.clear()
         self._match_cache.clear()
@@ -293,6 +368,12 @@ class ContentRepository:
             elems = list(self._type_by_id.get(etype, {}).values())
             elems.sort(key=lambda e: (e.name.lower(), e.id))
             self.by_type[etype] = elems
+        self._keys_55e = {
+            (el.type.lower(), el.name.lower())
+            for elems in self.by_type.values()
+            for el in elems
+            if is_55e_element(el)
+        }
         self._match_cache.clear()
 
     @staticmethod
@@ -514,6 +595,7 @@ class ContentRepository:
                         self.source_files = {k: Path(v) for k, v in payload["source_files"].items()}
                         self._by_type_name = payload["by_type_name"]
                         self._type_by_id = defaultdict(dict, payload["type_by_id"])
+                        self._keys_55e = set(payload.get("keys_55e", ()))
                         self._search_blobs = payload["search_blobs"]
                         self._support_tokens = payload["support_tokens"]
                         self._pending_appends = payload["pending_appends"]
@@ -548,6 +630,7 @@ class ContentRepository:
                         "source_files": {k: str(v) for k, v in self.source_files.items()},
                         "by_type_name": self._by_type_name,
                         "type_by_id": {k: dict(v) for k, v in self._type_by_id.items()},
+                        "keys_55e": self._keys_55e,
                         "search_blobs": self._search_blobs,
                         "support_tokens": self._support_tokens,
                         "pending_appends": self._pending_appends,
@@ -688,7 +771,7 @@ class ContentRepository:
             self._type_by_id[el.type][el.id] = el
             return
 
-        tn_key = (el.type.lower(), el.name.lower())
+        tn_key = (el.type.lower(), el.name.lower(), element_edition(el))
         existing = self._by_type_name.get(tn_key)
         if existing is None or existing.id == el.id:
             if existing is not None:
@@ -902,8 +985,29 @@ class ContentRepository:
     def get(self, element_id: str) -> Optional[Element]:
         return self.by_id.get(element_id)
 
-    def of_type(self, element_type: str) -> list[Element]:
-        return list(self.by_type.get(element_type, []))
+    def _superseded_55e_keys(
+        self, element_types: Optional[Iterable[str]] = None
+    ) -> set[tuple[str, str]]:
+        if self._keys_55e:
+            return self._keys_55e
+        pools = (
+            self.by_type.values()
+            if element_types is None
+            else (self.by_type.get(t, []) for t in element_types)
+        )
+        return {
+            (el.type.lower(), el.name.lower())
+            for elems in pools
+            for el in elems
+            if is_55e_element(el)
+        }
+
+    def of_type(self, element_type: str, ruleset: Optional[str] = None) -> list[Element]:
+        items = list(self.by_type.get(element_type, []))
+        if ruleset:
+            sup = self._superseded_55e_keys([element_type]) if str(ruleset).strip() == "5.5e" else None
+            return filter_elements_for_ruleset(items, ruleset, sup)
+        return items
 
     def types(self) -> list[str]:
         return sorted(self.by_type.keys())
@@ -939,15 +1043,19 @@ class ContentRepository:
         self,
         element_type: str,
         supports_expr: str = "",
+        ruleset: Optional[str] = None,
     ) -> list[Element]:
-        key = (element_type, (supports_expr or "").strip())
+        rs = (ruleset or "").strip()
+        key = (element_type, (supports_expr or "").strip(), rs)
         cached = self._match_cache.get(key)
         if cached is None:
             candidates = self.by_type.get(element_type, [])
-            if not key[1]:
-                res = tuple(candidates)
-            else:
-                res = tuple(el for el in candidates if self.match_supports(el, key[1]))
+            if key[1]:
+                candidates = [el for el in candidates if self.match_supports(el, key[1])]
+            if rs:
+                sup = self._superseded_55e_keys([element_type]) if rs == "5.5e" else None
+                candidates = filter_elements_for_ruleset(candidates, rs, sup)
+            res = tuple(candidates)
             if len(self._match_cache) > 2048:
                 self._match_cache.clear()
             self._match_cache[key] = res
@@ -979,20 +1087,29 @@ class ContentRepository:
         self,
         query: str = "",
         element_types: Optional[Iterable[str]] = None,
+        ruleset: Optional[str] = None,
     ) -> list[Element]:
         q = query.strip().lower()
-        if element_types is not None:
+        rs = (ruleset or "").strip()
+        type_list = list(element_types) if element_types is not None else None
+        if type_list is not None:
             pool: list[Element] = []
-            type_list = list(element_types)
             for t in type_list:
                 pool.extend(self.by_type.get(t, []))
             if not q and len(type_list) == 1:
+                if rs:
+                    sup = self._superseded_55e_keys(type_list) if rs == "5.5e" else None
+                    return filter_elements_for_ruleset(pool, rs, sup)
                 return list(pool)
         else:
             pool = list(self.by_id.values())
 
         if not q:
-            return sorted(pool, key=lambda e: (e.name.lower(), e.id))
+            out_all = sorted(pool, key=lambda e: (e.name.lower(), e.id))
+            if rs:
+                sup = self._superseded_55e_keys(type_list) if rs == "5.5e" else None
+                return filter_elements_for_ruleset(out_all, rs, sup)
+            return out_all
 
         blobs = self._search_blobs
         out: list[Element] = []
@@ -1004,4 +1121,7 @@ class ContentRepository:
             if q in blob:
                 out.append(el)
         out.sort(key=lambda e: (e.name.lower(), e.id))
+        if rs:
+            sup = self._superseded_55e_keys(type_list) if rs == "5.5e" else None
+            return filter_elements_for_ruleset(out, rs, sup)
         return out

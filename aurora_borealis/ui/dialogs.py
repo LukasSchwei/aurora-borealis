@@ -511,11 +511,13 @@ class MagicGearDialog(QDialog):
         repo: ContentRepository,
         initial_element: Optional[Element] = None,
         computed: Optional[ComputedCharacter] = None,
+        ruleset: str = "",
         parent=None,
     ) -> None:
         super().__init__(parent)
         self.repo = repo
         self.computed = computed
+        self._ruleset = ruleset
         self._selected_base: Optional[Element] = None
         self.setWindowTitle("Create Magic / Infused Armor or Weapon")
         self.setMinimumSize(620, 480)
@@ -577,7 +579,7 @@ class MagicGearDialog(QDialog):
         q = self.txt_search.text().strip()
         kind = self.cmb_kind.currentText()
         types = ["Armor", "Weapon"] if kind.startswith("All") else [kind]
-        items = self.repo.search(q, types)
+        items = self.repo.search(q, types, ruleset=self._ruleset or None)
         if self.computed is not None and self.chk_proficient_only.isChecked():
             items = [e for e in items if is_equipment_proficient(e, self.computed, self.repo) is True]
         items.sort(key=lambda e: (e.type, e.name.lower()))

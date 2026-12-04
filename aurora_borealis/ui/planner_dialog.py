@@ -88,8 +88,8 @@ class BuildPlannerDialog(QDialog):
     def _populate_plan_table(self) -> None:
         self._populating = True
         classes = self.state.normalized_classes()
-        all_classes = self.repo.of_type("Class")
-        subclasses = self.repo.of_type("Archetype")
+        all_classes = self.repo.of_type("Class", ruleset=self.state.ruleset)
+        subclasses = self.repo.of_type("Archetype", ruleset=self.state.ruleset)
         row_h = 40
         col1_w = 170
         col2_w = 190

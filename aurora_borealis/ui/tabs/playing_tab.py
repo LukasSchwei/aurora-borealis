@@ -86,6 +86,31 @@ STANDARD_CONDITIONS: tuple[str, ...] = (
 _DICE_TERM_RE = re.compile(r"([+-]?)\s*(?:(\d*)[dD](\d+)|(\d+))")
 _DICE_IN_TEXT_RE = re.compile(r"\b(\d+d\d+(?:\s*[+-]\s*\d+)?)\b", re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+_UPCAST_SECTION_RE = re.compile(
+    r"(?:at higher levels|using a higher-level spell slot|when you cast this spell using a)\b.*",
+    re.IGNORECASE | re.DOTALL,
+)
+_UPCAST_DICE_RE = re.compile(
+    r"(?:increases?\s+by|roll\s+(?:an\s+)?(?:extra|additional)|(?:an\s+)?(?:extra|additional))\s+"
+    r"(?:of\s+)?(\d+d\d+(?:\s*[+-]\s*\d+)?)"
+    r"(?:(?![.;]).)*?\bfor\s+(?:each|every)\s+(?:(two|2|three|3)\s+)?(?:spell\s+)?slot\s+levels?\s+above(?:\s+level)?\s+(\d+)(?:st|nd|rd|th)?",
+    re.IGNORECASE,
+)
+_UPCAST_DICE_REV_RE = re.compile(
+    r"\bfor\s+(?:each|every)\s+(?:(two|2|three|3)\s+)?(?:spell\s+)?slot\s+levels?\s+above(?:\s+level)?\s+(\d+)(?:st|nd|rd|th)?"
+    r"(?:(?![.;]).)*?(?:increases?\s+by|additional|extra)\s+(\d+d\d+(?:\s*[+-]\s*\d+)?)",
+    re.IGNORECASE,
+)
+_UPCAST_DICE_DIRECT_RE = re.compile(
+    r"(\d+d\d+(?:\s*[+-]\s*\d+)?)\s+(?:\w+\s+){0,4}(?:damage|healing|hit\s+points?)\s+"
+    r"for\s+(?:each|every)\s+(?:(two|2|three|3)\s+)?(?:spell\s+)?slot\s+levels?\s+above(?:\s+level)?\s+(\d+)(?:st|nd|rd|th)?",
+    re.IGNORECASE,
+)
+_UPCAST_FLAT_RE = re.compile(
+    r"(?:increases?\s+by|(?:an\s+)?(?:additional|extra))\s+(\d+)\b(?:\s+(?:additional|extra))?\s*(?:temporary\s+)?(?:hit\s+points?|damage|healing)"
+    r"(?:(?![.;]).)*?\bfor\s+(?:each|every)\s+(?:(two|2|three|3)\s+)?(?:spell\s+)?slot\s+levels?\s+above(?:\s+level)?\s+(\d+)(?:st|nd|rd|th)?",
+    re.IGNORECASE,
+)
 
 
 def roll_dice_expression(
@@ -190,6 +215,128 @@ def extract_first_dice_formula(html_text: str) -> str:
     plain = html.unescape(_HTML_TAG_RE.sub(" ", html_text or ""))
     m = _DICE_IN_TEXT_RE.search(plain)
     return m.group(1).replace(" ", "") if m else ""
+
+
+def _parse_step_word(raw_step: Optional[str]) -> int:
+    if not raw_step:
+        return 1
+    s = raw_step.strip().lower()
+    if s in ("2", "two"):
+        return 2
+    if s in ("3", "three"):
+        return 3
+    return 1
+
+
+def _parse_formula_terms(expr: str) -> list[list[int]]:
+    """Parse a dice formula into [[signed_count, sides], ...] (sides=0 for flat modifier)."""
+    cleaned = (expr or "").strip().replace(" ", "")
+    pos = 0
+    terms: list[list[int]] = []
+    while pos < len(cleaned):
+        m = _DICE_TERM_RE.match(cleaned, pos)
+        if not m:
+            return []
+        sign = -1 if m.group(1) == "-" else 1
+        if m.group(3) is not None:
+            cnt = int(m.group(2)) if m.group(2) else 1
+            sides = int(m.group(3))
+            terms.append([sign * cnt, sides])
+        else:
+            val = int(m.group(4) or 0)
+            terms.append([sign * val, 0])
+        pos = m.end()
+    return terms
+
+
+def _format_formula_terms(terms: list[list[int]]) -> str:
+    dice_terms = [[cnt, sd] for cnt, sd in terms if sd > 0 and cnt != 0]
+    flat_total = sum(cnt for cnt, sd in terms if sd == 0)
+    parts: list[str] = []
+    for idx, (cnt, sd) in enumerate(dice_terms):
+        if idx == 0:
+            parts.append(f"{cnt}d{sd}")
+        elif cnt > 0:
+            parts.append(f"+{cnt}d{sd}")
+        else:
+            parts.append(f"{cnt}d{sd}")
+    if flat_total > 0:
+        parts.append(f"+{flat_total}" if parts else str(flat_total))
+    elif flat_total < 0:
+        parts.append(str(flat_total))
+    return "".join(parts)
+
+
+def compute_upcast_spell_formula(
+    html_text: str,
+    base_level: int,
+    cast_level: int,
+) -> str:
+    """Return the base or upcast-scaled dice formula for a spell description."""
+    base_formula = extract_first_dice_formula(html_text)
+    if not base_formula:
+        return ""
+    if base_level <= 0 or cast_level <= base_level:
+        return base_formula
+
+    plain = re.sub(r"\s+", " ", html.unescape(_HTML_TAG_RE.sub(" ", html_text or ""))).strip()
+    sec_m = _UPCAST_SECTION_RE.search(plain)
+    search_text = sec_m.group(0) if sec_m else (plain if "slot level" in plain.lower() else "")
+    if not search_text:
+        return base_formula
+
+    per_step_expr = ""
+    step_size = 1
+    above_level = base_level
+
+    m = _UPCAST_DICE_RE.search(search_text)
+    if m:
+        per_step_expr = m.group(1).replace(" ", "")
+        step_size = _parse_step_word(m.group(2))
+        above_level = int(m.group(3))
+    else:
+        m = _UPCAST_DICE_REV_RE.search(search_text)
+        if m:
+            step_size = _parse_step_word(m.group(1))
+            above_level = int(m.group(2))
+            per_step_expr = m.group(3).replace(" ", "")
+        else:
+            m = _UPCAST_DICE_DIRECT_RE.search(search_text)
+            if m:
+                per_step_expr = m.group(1).replace(" ", "")
+                step_size = _parse_step_word(m.group(2))
+                above_level = int(m.group(3))
+            else:
+                m = _UPCAST_FLAT_RE.search(search_text)
+                if m:
+                    per_step_expr = m.group(1)
+                    step_size = _parse_step_word(m.group(2))
+                    above_level = int(m.group(3))
+
+    if not per_step_expr:
+        return base_formula
+
+    steps = max(0, (int(cast_level) - above_level) // max(1, step_size))
+    if steps <= 0:
+        return base_formula
+
+    base_terms = _parse_formula_terms(base_formula)
+    add_terms = _parse_formula_terms(per_step_expr)
+    if not base_terms or not add_terms:
+        return base_formula
+
+    for add_cnt, add_sd in add_terms:
+        scaled_cnt = add_cnt * steps
+        merged = False
+        for term in base_terms:
+            if term[1] == add_sd:
+                term[0] += scaled_cnt
+                merged = True
+                break
+        if not merged:
+            base_terms.append([scaled_cnt, add_sd])
+
+    return _format_formula_terms(base_terms) or base_formula
 
 
 def detect_primary_die_sides(expr: str) -> int:
@@ -1385,6 +1532,7 @@ class PlayingTabMixin:
         cast_bar = QHBoxLayout()
         cast_bar.setSpacing(6)
         self.cmb_play_cast_level = QComboBox()
+        self.cmb_play_cast_level.currentIndexChanged.connect(self._update_play_spell_roll_button)
         self.btn_play_cast_selected = QPushButton("Cast Spell")
         self.btn_play_cast_selected.setObjectName("PrimaryBtn")
         self.btn_play_cast_selected.clicked.connect(self._cast_selected_drawer_spell)
@@ -2095,7 +2243,7 @@ class PlayingTabMixin:
         tag_flt = self.cmb_play_spell_tag.currentData() or ""
         eligible_only = self.chk_play_eligible_only.isChecked()
 
-        pool = self.repo.search(search_q, ["Spell"])
+        pool = self.repo.search(search_q, ["Spell"], ruleset=self.state.ruleset)
         rows: list[tuple[str, Element, int]] = []
         for el in pool:
             if eligible_only and sc and sc.casters and not self.state.has_override("allow_extra_spells"):
@@ -2305,6 +2453,7 @@ class PlayingTabMixin:
         body = getattr(self.computed, "resolved_descriptions", {}).get(el.id, "") or el.description_html or el.sheet_description or "<p>No description available.</p>"
         self.play_spell_desc.setHtml(body)
 
+        self.cmb_play_cast_level.blockSignals(True)
         self.cmb_play_cast_level.clear()
         regular, pact_lvl, pact_avail, pact_tot = self._slot_availability()
         if lvl_i == 0:
@@ -2324,17 +2473,13 @@ class PlayingTabMixin:
                     ("pact", pact_lvl),
                 )
             self.btn_play_cast_selected.setEnabled(self.cmb_play_cast_level.count() > 0)
+        self.cmb_play_cast_level.blockSignals(False)
         fit_button(self.btn_play_cast_selected)
 
         self.btn_play_cast_ritual.setEnabled(is_spell_ritual(el))
         fit_button(self.btn_play_cast_ritual)
 
-        formula = extract_first_dice_formula(body)
-        self.btn_play_roll_spell_dmg.setEnabled(bool(formula))
-        self.btn_play_roll_spell_dmg.setText(f"Roll {formula}" if formula else "Roll Dice")
-        self.btn_play_roll_spell_dmg.setProperty("_formula", formula)
-        _apply_roll_button_die(self.btn_play_roll_spell_dmg, formula, _active_ui_theme(self.btn_play_roll_spell_dmg))
-        fit_button(self.btn_play_roll_spell_dmg)
+        self._update_play_spell_roll_button()
 
         sc = self.computed.spellcasting
         known_set = set(self.state.known_spells) | set(sc.granted_spell_ids if sc else [])
@@ -3224,11 +3369,56 @@ class PlayingTabMixin:
             self.state.spellbook_notes.pop(self._play_selected_spell_id, None)
         self._mark_dirty()
 
+    def _update_play_spell_roll_button(self) -> None:
+        if not hasattr(self, "btn_play_roll_spell_dmg"):
+            return
+        sid = getattr(self, "_play_selected_spell_id", "")
+        el = self.repo.get(sid) if sid else None
+        if el is None:
+            self.btn_play_roll_spell_dmg.setEnabled(False)
+            self.btn_play_roll_spell_dmg.setText("Roll Dice")
+            self.btn_play_roll_spell_dmg.setProperty("_formula", "")
+            _apply_roll_button_die(
+                self.btn_play_roll_spell_dmg,
+                "",
+                _active_ui_theme(self.btn_play_roll_spell_dmg),
+            )
+            fit_button(self.btn_play_roll_spell_dmg)
+            return
+
+        lvl_raw = str(el.setters.get("level", "0")).strip()
+        base_lvl = int(lvl_raw) if lvl_raw.isdigit() else 0
+        choice = self.cmb_play_cast_level.currentData()
+        cast_lvl = int(choice[1]) if isinstance(choice, (tuple, list)) and len(choice) >= 2 else base_lvl
+        body = (
+            getattr(self.computed, "resolved_descriptions", {}).get(el.id, "")
+            or el.description_html
+            or el.sheet_description
+            or ""
+        )
+        formula = compute_upcast_spell_formula(body, base_lvl, cast_lvl)
+        self.btn_play_roll_spell_dmg.setEnabled(bool(formula))
+        self.btn_play_roll_spell_dmg.setText(f"Roll {formula}" if formula else "Roll Dice")
+        self.btn_play_roll_spell_dmg.setProperty("_formula", formula)
+        _apply_roll_button_die(
+            self.btn_play_roll_spell_dmg,
+            formula,
+            _active_ui_theme(self.btn_play_roll_spell_dmg),
+        )
+        fit_button(self.btn_play_roll_spell_dmg)
+
     def _roll_selected_spell_dice(self) -> None:
         formula = str(self.btn_play_roll_spell_dmg.property("_formula") or "")
         el = self.repo.get(self._play_selected_spell_id) if self._play_selected_spell_id else None
         if formula:
-            self._roll_and_log(el.name if el else "Spell", formula, ignore_adv=True)
+            label = el.name if el else "Spell"
+            if el is not None:
+                lvl_raw = str(el.setters.get("level", "0")).strip()
+                base_lvl = int(lvl_raw) if lvl_raw.isdigit() else 0
+                choice = self.cmb_play_cast_level.currentData()
+                if isinstance(choice, (tuple, list)) and len(choice) >= 2 and int(choice[1]) > base_lvl > 0:
+                    label = f"{el.name} (Lv {int(choice[1])})"
+            self._roll_and_log(label, formula, ignore_adv=True)
 
     # ------------------------------------------------------------------
     # Hit Dice & Short (Half Max HP Default) / Long Rest (Full HP)

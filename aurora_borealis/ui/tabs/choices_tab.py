@@ -322,8 +322,8 @@ class ChoicesTabMixin:
 
     def _refresh_feat_browser(self) -> None:
         q = self.txt_feat_search.text()
-        feats = self.repo.search(q, ["Feat"])[:250]
-        feat_sig = tuple(el.id for el in feats)
+        feats = self.repo.search(q, ["Feat"], ruleset=self.state.ruleset)[:250]
+        feat_sig = (self.state.ruleset, tuple(el.id for el in feats))
         if getattr(self, "_feat_browser_sig", None) == feat_sig:
             return
         self._feat_browser_sig = feat_sig

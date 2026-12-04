@@ -827,6 +827,10 @@ class OverviewTabMixin:
             self.spn_xp.setToolTip(f"Level {self.state.level}: {cur_th:,} XP • {nxt_txt}")
 
         norm_mc_ids = [cl.class_id for cl in self.state.normalized_classes()[1:]]
+        rs_now = self.state.ruleset or "5e"
+        self.tab_race.set_ruleset(rs_now)
+        self.tab_class.set_ruleset(rs_now)
+        self.tab_background.set_ruleset(rs_now)
         self.tab_race.sync_selected(self.state.race_id)
         self.tab_class.sync_selected(self.state.class_id, extra_selected_ids=norm_mc_ids)
         self.tab_background.sync_selected(self.state.background_id)
@@ -1172,7 +1176,7 @@ class OverviewTabMixin:
 
         self.cmb_add_multiclass.blockSignals(True)
         self.cmb_add_multiclass.clear()
-        for cel in self.repo.of_type("Class"):
+        for cel in self.repo.of_type("Class", ruleset=self.state.ruleset):
             if cel.id not in active_ids:
                 self.cmb_add_multiclass.addItem(cel.name, cel.id)
         self.cmb_add_multiclass.blockSignals(False)

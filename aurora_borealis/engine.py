@@ -1328,7 +1328,7 @@ class RulesEngine:
                     level=parent_level,
                     supports="AURORA_ASI_CHILD",
                 )
-                child_opts = [(f.id, f.name) for f in self.repo.of_type("Feat")]
+                child_opts = [(f.id, f.name) for f in self.repo.of_type("Feat", ruleset=state.ruleset)]
                 max_slots = 1
             else:
                 return False
@@ -1471,14 +1471,14 @@ class RulesEngine:
                             if sel.number == 1:
                                 options = _asi_mode_options(supports_expr)
                             else:
-                                matches = self.repo.find_matching(sel.type, supports_expr)
+                                matches = self.repo.find_matching(sel.type, supports_expr, ruleset=state.ruleset)
                                 options = (
                                     [(m.id, m.name) for m in matches]
                                     if matches
                                     else _synthetic_asi_options(self.repo, sel.number, supports_expr)
                                 )
                         else:
-                            matches = self.repo.find_matching(sel.type, supports_expr)
+                            matches = self.repo.find_matching(sel.type, supports_expr, ruleset=state.ruleset)
                             options = [(m.id, m.name) for m in matches]
                     active_selections.append(
                         ActiveSelection(
@@ -1679,7 +1679,7 @@ class RulesEngine:
                     level=1,
                     optional=False,
                 )
-                feat_options = [(f.id, f.name) for f in self.repo.of_type("Feat")]
+                feat_options = [(f.id, f.name) for f in self.repo.of_type("Feat", ruleset=state.ruleset)]
                 active_selections.append(
                     ActiveSelection(
                         key=origin_key,
@@ -1706,7 +1706,7 @@ class RulesEngine:
                     boon_els = get_55e_epic_boon_elements()
                     boon_map = {b.id: b for b in boon_els}
                     repo_boons = [
-                        f for f in self.repo.of_type("Feat")
+                        f for f in self.repo.of_type("Feat", ruleset=state.ruleset)
                         if "boon" in f.name.lower() or "epic boon" in " ".join(f.supports).lower()
                     ]
                     boon_opts = [(b.id, b.name) for b in boon_els] + [

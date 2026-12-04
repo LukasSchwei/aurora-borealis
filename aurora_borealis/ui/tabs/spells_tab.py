@@ -509,6 +509,7 @@ class SpellsTabMixin:
             prop_filter,
             prof_filter,
             caster_filter,
+            self.state.ruleset,
             self._spell_sort_col,
             int(self._spell_sort_order.value),
             len(self.repo.by_id),
@@ -521,7 +522,7 @@ class SpellsTabMixin:
             return
         self._spell_query_key = query_key
 
-        spells = self.repo.search(query, ["Spell"])
+        spells = self.repo.search(query, ["Spell"], ruleset=self.state.ruleset)
 
         target_c: Optional[ClassSpellcasting] = None
         if sc and sc.casters and caster_filter and caster_filter.startswith("caster::"):
@@ -741,7 +742,7 @@ class SpellsTabMixin:
             if sc and src_cid
             else (sc.casters[0] if sc and sc.casters else None)
         )
-        all_spells = self.repo.search("", ["Spell"])
+        all_spells = self.repo.search("", ["Spell"], ruleset=self.state.ruleset)
         candidates: list[Element] = []
         for sp in all_spells:
             if sp.id in existing:

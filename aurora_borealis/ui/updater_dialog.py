@@ -125,8 +125,24 @@ class UpdateDialog(QDialog):
 
         self.txt_notes = QTextBrowser()
         self.txt_notes.setOpenExternalLinks(True)
+        self.txt_notes.document().setDefaultStyleSheet(
+            "body { font-size: 10.5pt; line-height: 1.4; } "
+            "h1, h2, h3, h4 { margin-top: 8px; margin-bottom: 4px; } "
+            "p, li { margin-bottom: 4px; }"
+        )
         notes = self.info.release_notes.strip() or "No release notes provided for this release."
-        self.txt_notes.setPlainText(notes)
+        self.txt_notes.setMarkdown(notes)
+        parent_cfg = getattr(self.parent(), "config", None)
+        app = QApplication.instance()
+        theme_val = (
+            getattr(parent_cfg, "theme", None)
+            or (app.property("_aurora_theme") if app is not None else None)
+            or "dark"
+        )
+        link_color = "#0f766e" if str(theme_val).lower() == "light" else "#7dd3fc"
+        rendered_html = self.txt_notes.toHtml()
+        if "color:#0000ff;" in rendered_html:
+            self.txt_notes.setHtml(rendered_html.replace("color:#0000ff;", f"color:{link_color};"))
         nc_l.addWidget(self.txt_notes, 1)
         root.addWidget(notes_card, 1)
 

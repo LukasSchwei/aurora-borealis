@@ -834,13 +834,17 @@ class MainWindow(
             QTimer.singleShot(0, _restore_tab_scrolls)
 
     def _populate_element_combo(
-        self, combo: QComboBox, element_type: str, allow_none: bool = False
+        self,
+        combo: QComboBox,
+        element_type: str,
+        allow_none: bool = False,
+        ruleset: Optional[str] = None,
     ) -> None:
         combo.blockSignals(True)
         combo.clear()
         if allow_none:
             combo.addItem("— None —", "")
-        for el in self.repo.of_type(element_type):
+        for el in self.repo.of_type(element_type, ruleset=ruleset):
             combo.addItem(el.name, el.id)
         combo.blockSignals(False)
 

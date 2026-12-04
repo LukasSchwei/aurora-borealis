@@ -116,6 +116,9 @@ def render_5etools_text(text: str) -> str:
         body = match.group(2)
         parts = body.split("|")
         display = parts[0].strip()
+        if tag in ("scaledamage", "scaledice"):
+            display = parts[-1].strip() if len(parts) >= 3 else parts[0].strip()
+            return html.escape(display)
         if tag in ("bold", "b"):
             return f"<b>{html.escape(display)}</b>"
         if tag in ("italic", "i"):
@@ -383,7 +386,10 @@ def _convert_spells(data: dict) -> list[etree._Element]:
             continue
         eid = f"ID_5ETOOLS_SPELL_{_slug(src)}_{_slug(name)}"
         el = _new_element(name, "Spell", f"5e.tools ({src})", eid)
-        _set_description(el, render_5etools_entries(sp.get("entries", [])))
+        desc_parts = [render_5etools_entries(sp.get("entries", []))]
+        if sp.get("entriesHigherLevel"):
+            desc_parts.append(render_5etools_entries(sp.get("entriesHigherLevel")))
+        _set_description(el, "".join(p for p in desc_parts if p))
         class_tags: list[str] = []
         classes_obj = sp.get("classes")
         if isinstance(classes_obj, dict):

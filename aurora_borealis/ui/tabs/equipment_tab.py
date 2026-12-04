@@ -617,6 +617,7 @@ class EquipmentTabMixin:
             sub_cat,
             rarity_filter,
             prof_filter,
+            self.state.ruleset,
             self._equip_sort_col,
             int(self._equip_sort_order.value),
             len(self.repo.by_id),
@@ -630,7 +631,7 @@ class EquipmentTabMixin:
         self._equip_query_key = query_key
 
         types = ["Weapon", "Armor", "Item", "Magic Item"] if cat == "All" else [cat]
-        results = self.repo.search(query, types)
+        results = self.repo.search(query, types, ruleset=self.state.ruleset)
         if sub_cat != "All Categories":
             results = [e for e in results if self._matches_equip_category(e, sub_cat)]
         if rarity_filter != "All Rarities":
@@ -697,7 +698,13 @@ class EquipmentTabMixin:
             cand = self.repo.get(eid) if eid else None
             if cand is not None and cand.type in ("Armor", "Weapon"):
                 initial_el = cand
-        dlg = MagicGearDialog(self.repo, initial_element=initial_el, computed=getattr(self, "computed", None), parent=self)
+        dlg = MagicGearDialog(
+            self.repo,
+            initial_element=initial_el,
+            computed=getattr(self, "computed", None),
+            ruleset=self.state.ruleset,
+            parent=self,
+        )
         if dlg.exec() == dlg.DialogCode.Accepted:
             inv_item = dlg.build_inventory_item()
             if inv_item is not None:

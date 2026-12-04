@@ -113,6 +113,11 @@ class NotesTabMixin:
         return tab
 
     def _sync_notes_tab(self) -> None:
+        rs_now = self.state.ruleset or "5e"
+        if getattr(self, "_notes_combo_ruleset", None) != rs_now:
+            self._notes_combo_ruleset = rs_now
+            self._populate_element_combo(self.cmb_align, "Alignment", allow_none=True, ruleset=rs_now)
+            self._populate_element_combo(self.cmb_deity, "Deity", allow_none=True, ruleset=rs_now)
         pix = pixmap_from_portrait(self.state.portrait_base64, self.state.portrait_path, size=110)
         if pix:
             self.lbl_notes_portrait.setPixmap(pix)
