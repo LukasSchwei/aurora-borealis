@@ -29,6 +29,7 @@ hiddenimports = (
 )
 
 excludes = [
+    "readline",
     "tkinter",
     "PySide6.Qt3DAnimation",
     "PySide6.Qt3DCore",

@@ -1397,7 +1397,7 @@ def _make_companion_checkboxes_transparent(filled_pdf: Path) -> None:
                 )
                 if res.returncode in (0, 3) and out_tmp.is_file():
                     filled_pdf.write_bytes(out_tmp.read_bytes())
-        return
+                    return
 
     try:
         from pypdf import PdfReader, PdfWriter

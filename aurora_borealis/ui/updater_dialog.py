@@ -242,7 +242,10 @@ class UpdateDialog(QDialog):
 
     def _on_open_release(self) -> None:
         url = self.info.release_url or f"https://github.com/{DEFAULT_GITHUB_REPO}/releases"
-        webbrowser.open(url)
+        from ..platform_utils import open_external_target
+
+        if not open_external_target(url):
+            webbrowser.open(url)
 
     def _on_git_pull(self) -> None:
         ok, msg = apply_git_pull_update()

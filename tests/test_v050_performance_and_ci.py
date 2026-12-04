@@ -30,7 +30,7 @@ from aurora_borealis.paths import (
 )
 from aurora_borealis.pdf_export import fill_pdf_form_qpdf
 from aurora_borealis.persistence import save_dnd5e
-from aurora_borealis.platform_utils import find_executable
+from aurora_borealis.platform_utils import clean_subprocess_env, find_executable
 from aurora_borealis.engine import RulesEngine
 from aurora_borealis.ui.icons import AuroraProxyStyle, install_aurora_proxy_style
 from aurora_borealis.ui.ui_helpers import install_global_wheel_filter, suspend_style_events
@@ -314,7 +314,57 @@ class PerformanceAndCiTests(unittest.TestCase):
         text = script_path.read_text(encoding="utf-8")
         self.assertIn("AURORA_BOREALIS_SANDBOX_DIR", text)
         self.assertIn("AURORA_BOREALIS_CHARACTERS_DIR", text)
+        self.assertIn("AURORA_ORIG_XDG_CONFIG_HOME", text)
         self.assertIn("bundle_tool_binary", text)
+        self.assertIn("_resolve_real_elf", text)
+        self.assertIn("7z.so", text)
+        self.assertIn("libreadline.so*", text)
+        self.assertIn("libfontconfig.so*", text)
+        self.assertIn("libdbus-1.so*", text)
+        self.assertIn("libstdc++.so*", text)
         self.assertIn("cacert.pem", text)
+        spec_text = (ROOT_DIR / "packaging" / "aurora_borealis.spec").read_text(encoding="utf-8")
+        self.assertIn('"readline"', spec_text)
         proc = subprocess.run(["bash", "-n", str(script_path)], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_clean_subprocess_env_strips_pyinstaller_and_appimage_vars(self) -> None:
+        sample_env = {
+            "PATH": "/usr/bin:/tmp/.mount_AB/usr/bin",
+            "LD_LIBRARY_PATH": "/tmp/.mount_AB/usr/bin/AuroraBorealis/_internal:/opt/custom/lib",
+            "LD_LIBRARY_PATH_ORIG": "/opt/custom/lib",
+            "APPDIR": "/tmp/.mount_AB",
+            "APPIMAGE": "/home/user/Aurora.AppImage",
+            "AURORA_BOREALIS_APPIMAGE_MODE": "1",
+            "SSL_CERT_FILE": "/tmp/.mount_AB/usr/share/ssl/cacert.pem",
+            "REQUESTS_CA_BUNDLE": "/tmp/.mount_AB/usr/share/ssl/cacert.pem",
+            "AURORA_ORIG_XDG_SAVED": "1",
+            "AURORA_ORIG_XDG_CONFIG_HOME": "/home/user/.config",
+            "AURORA_ORIG_XDG_DATA_HOME": "",
+            "AURORA_ORIG_XDG_CACHE_HOME": "/home/user/.cache",
+            "XDG_CONFIG_HOME": "/sandbox/xdg/config",
+            "XDG_DATA_HOME": "/sandbox/xdg/data",
+            "XDG_CACHE_HOME": "/sandbox/xdg/cache",
+        }
+        cleaned = clean_subprocess_env(sample_env, strip_appimage=False)
+        self.assertEqual(cleaned["LD_LIBRARY_PATH"], "/opt/custom/lib")
+        self.assertNotIn("LD_LIBRARY_PATH_ORIG", cleaned)
+        self.assertEqual(cleaned["APPDIR"], "/tmp/.mount_AB")
+
+        stripped = clean_subprocess_env(sample_env, strip_appimage=True)
+        self.assertEqual(stripped["LD_LIBRARY_PATH"], "/opt/custom/lib")
+        self.assertEqual(stripped["PATH"], "/usr/bin")
+        self.assertNotIn("APPDIR", stripped)
+        self.assertNotIn("APPIMAGE", stripped)
+        self.assertNotIn("SSL_CERT_FILE", stripped)
+        self.assertNotIn("REQUESTS_CA_BUNDLE", stripped)
+        self.assertEqual(stripped["XDG_CONFIG_HOME"], "/home/user/.config")
+        self.assertNotIn("XDG_DATA_HOME", stripped)
+        self.assertEqual(stripped["XDG_CACHE_HOME"], "/home/user/.cache")
+
+        # Also strips _internal even without LD_LIBRARY_PATH_ORIG
+        no_orig = {
+            "LD_LIBRARY_PATH": "/tmp/.mount_AB/usr/bin/AuroraBorealis/_internal",
+            "APPDIR": "/tmp/.mount_AB",
+        }
+        self.assertNotIn("LD_LIBRARY_PATH", clean_subprocess_env(no_orig))

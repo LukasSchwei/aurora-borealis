@@ -51,13 +51,129 @@ mkdir -p \
 
 cp -a "${DIST_DIR}/." "${APPDIR}/usr/bin/AuroraBorealis/"
 
+# Prune host-provided system libraries that must never be bundled in a portable
+# Linux AppImage (prevents Fontconfig, DBus, GTK3/GLib, Mesa/libstdc++, and
+# bash/libreadline clashes across newer Linux distributions).
+INTERNAL_DIR="${APPDIR}/usr/bin/AuroraBorealis/_internal"
+if [ -d "${INTERNAL_DIR}" ]; then
+    for pat in \
+        'libstdc++.so*' \
+        'libgcc_s.so*' \
+        'libfontconfig.so*' \
+        'libfreetype.so*' \
+        'libharfbuzz.so*' \
+        'libexpat.so*' \
+        'libdbus-1.so*' \
+        'libreadline.so*' \
+        'libtinfo.so*' \
+        'libglib-2.0.so*' \
+        'libgobject-2.0.so*' \
+        'libgio-2.0.so*' \
+        'libgmodule-2.0.so*' \
+        'libgthread-2.0.so*' \
+        'libpcre2-8.so*' \
+        'libpcre.so*' \
+        'libgtk-3.so*' \
+        'libgdk-3.so*' \
+        'libgdk_pixbuf-2.0.so*' \
+        'libcairo*.so*' \
+        'libpango*.so*' \
+        'libatk*.so*' \
+        'libatspi.so*' \
+        'libpixman-1.so*' \
+        'libfribidi.so*' \
+        'libthai.so*' \
+        'libdatrie.so*' \
+        'libgraphite2.so*' \
+        'libepoxy.so*' \
+        'libgbm.so*' \
+        'libsystemd.so*' \
+        'libgcrypt.so*' \
+        'libgpg-error.so*' \
+        'libcap.so*' \
+        'libselinux.so*' \
+        'libmount.so*' \
+        'libblkid.so*' \
+        'libuuid.so*' \
+        'libz.so*' \
+        'libX11.so*' \
+        'libX11-xcb.so*' \
+        'libxcb.so*' \
+        'libXext.so*' \
+        'libXfixes.so*' \
+        'libXrender.so*' \
+        'libXi.so*' \
+        'libXrandr.so*' \
+        'libXcursor.so*' \
+        'libXdamage.so*' \
+        'libXcomposite.so*' \
+        'libXinerama.so*' \
+        'libXau.so*' \
+        'libXdmcp.so*'; do
+        find "${INTERNAL_DIR}" -maxdepth 1 -name "${pat}" -delete
+    done
+fi
+
+_is_elf_binary() {
+    local target="$1"
+    [ -f "${target}" ] || return 1
+    if command -v file >/dev/null 2>&1; then
+        file -bL "${target}" 2>/dev/null | grep -q "ELF"
+        return $?
+    fi
+    [ "$(head -c 4 "${target}" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]
+}
+
+_resolve_real_elf() {
+    local bin_path="$1"
+    local real_bin
+    real_bin="$(readlink -f "${bin_path}" 2>/dev/null || printf '%s' "${bin_path}")"
+    if _is_elf_binary "${real_bin}"; then
+        printf '%s' "${real_bin}"
+        return 0
+    fi
+    # Follow shell wrappers such as Ubuntu's /usr/bin/7z -> /usr/lib/p7zip/7z
+    local exec_target
+    exec_target="$(sed -nE 's/^[[:space:]]*exec[[:space:]]+"?(\/[^"[:space:]]+)"?.*/\1/p' "${real_bin}" 2>/dev/null | head -n 1 || true)"
+    if [ -n "${exec_target}" ] && [ -x "${exec_target}" ]; then
+        local resolved_target
+        resolved_target="$(readlink -f "${exec_target}" 2>/dev/null || printf '%s' "${exec_target}")"
+        if _is_elf_binary "${resolved_target}"; then
+            printf '%s' "${resolved_target}"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+_copy_tool_deps() {
+    local elf_path="$1"
+    if ! command -v ldd >/dev/null 2>&1; then
+        return 0
+    fi
+    while IFS= read -r lib_path; do
+        [ -f "${lib_path}" ] || continue
+        local lib_base
+        lib_base="$(basename "${lib_path}")"
+        case "${lib_base}" in
+            libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|ld-linux*|libresolv.so*|libstdc++.so*|libgcc_s.so*|linux-vdso*)
+                continue
+                ;;
+        esac
+        cp -nL "${lib_path}" "${APPDIR}/usr/lib/aurora-tools/" 2>/dev/null || true
+    done < <(ldd "${elf_path}" 2>/dev/null | awk '/=> \// {print $3} /^\// {print $1}')
+}
+
 bundle_tool_binary() {
     local tool_name="$1"
     shift
     local bin_path=""
     local cand=""
     for cand in "$tool_name" "$@"; do
-        if command -v "${cand}" >/dev/null 2>&1; then
+        if [ -x "${cand}" ]; then
+            bin_path="${cand}"
+            break
+        elif command -v "${cand}" >/dev/null 2>&1; then
             bin_path="$(command -v "${cand}")"
             break
         fi
@@ -67,36 +183,55 @@ bundle_tool_binary() {
     fi
 
     local real_bin
-    real_bin="$(readlink -f "${bin_path}" 2>/dev/null || printf '%s' "${bin_path}")"
-    cp -fL "${real_bin}" "${APPDIR}/usr/lib/aurora-tools/${tool_name}.bin"
-    chmod +x "${APPDIR}/usr/lib/aurora-tools/${tool_name}.bin"
+    if ! real_bin="$(_resolve_real_elf "${bin_path}")"; then
+        echo "Warning: Could not resolve ELF binary for ${tool_name} (${bin_path}); skipping." >&2
+        return 0
+    fi
 
-    # Bundle non-core shared libraries isolated in usr/lib/aurora-tools (never in global LD_LIBRARY_PATH)
-    if command -v ldd >/dev/null 2>&1; then
-        while IFS= read -r lib_path; do
-            [ -f "${lib_path}" ] || continue
-            local lib_base
-            lib_base="$(basename "${lib_path}")"
-            case "${lib_base}" in
-                libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|ld-linux*|libresolv.so*|libstdc++.so*|libgcc_s.so*|linux-vdso*)
-                    continue
-                    ;;
-            esac
-            cp -nL "${lib_path}" "${APPDIR}/usr/lib/aurora-tools/" 2>/dev/null || true
-        done < <(ldd "${real_bin}" 2>/dev/null | awk '/=> \// {print $3} /^\// {print $1}')
+    local real_dir
+    real_dir="$(dirname "${real_bin}")"
+    local exec_rel=""
+
+    if [ -f "${real_dir}/7z.so" ] || [ -d "${real_dir}/Codecs" ]; then
+        local tool_subdir="${APPDIR}/usr/lib/aurora-tools/${tool_name}"
+        mkdir -p "${tool_subdir}"
+        cp -fL "${real_bin}" "${tool_subdir}/${tool_name}"
+        chmod +x "${tool_subdir}/${tool_name}"
+        _copy_tool_deps "${real_bin}"
+        if [ -f "${real_dir}/7z.so" ]; then
+            cp -fL "${real_dir}/7z.so" "${tool_subdir}/7z.so"
+            _copy_tool_deps "${real_dir}/7z.so"
+        fi
+        if [ -d "${real_dir}/Codecs" ]; then
+            mkdir -p "${tool_subdir}/Codecs"
+            cp -aL "${real_dir}/Codecs/." "${tool_subdir}/Codecs/" 2>/dev/null || true
+            for codec in "${tool_subdir}/Codecs"/*.so; do
+                [ -f "${codec}" ] && _copy_tool_deps "${codec}"
+            done
+        fi
+        exec_rel="usr/lib/aurora-tools/${tool_name}/${tool_name}"
+    else
+        cp -fL "${real_bin}" "${APPDIR}/usr/lib/aurora-tools/${tool_name}.bin"
+        chmod +x "${APPDIR}/usr/lib/aurora-tools/${tool_name}.bin"
+        _copy_tool_deps "${real_bin}"
+        exec_rel="usr/lib/aurora-tools/${tool_name}.bin"
     fi
 
     cat > "${APPDIR}/usr/bin/${tool_name}" <<EOF
-#!/usr/bin/env bash
-HERE="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")/../.." && pwd)"
-export LD_LIBRARY_PATH="\${HERE}/usr/lib/aurora-tools\${LD_LIBRARY_PATH:+:\${LD_LIBRARY_PATH}}"
-exec "\${HERE}/usr/lib/aurora-tools/${tool_name}.bin" "\$@"
+#!/bin/sh
+HERE="\$(CDPATH= cd -- "\$(dirname -- "\$0")/../.." && pwd)"
+if [ -n "\${LD_LIBRARY_PATH_ORIG:-}" ]; then
+    export LD_LIBRARY_PATH="\${HERE}/usr/lib/aurora-tools:\${LD_LIBRARY_PATH_ORIG}"
+else
+    export LD_LIBRARY_PATH="\${HERE}/usr/lib/aurora-tools"
+fi
+exec "\${HERE}/${exec_rel}" "\$@"
 EOF
     chmod +x "${APPDIR}/usr/bin/${tool_name}"
 }
 
 bundle_tool_binary qpdf
-bundle_tool_binary 7z 7za 7zz
+bundle_tool_binary 7z /usr/lib/p7zip/7z /usr/lib/7zip/7z 7zz 7za
 
 for ca_src in \
     /etc/ssl/certs/ca-certificates.crt \
@@ -115,10 +250,21 @@ HERE="$(dirname "$(readlink -f "${0}")")"
 
 export APPDIR="${HERE}"
 export AURORA_BOREALIS_APPIMAGE_MODE=1
-export PATH="${HERE}/usr/bin${PATH:+:${PATH}}"
+
+# Preserve original user XDG paths so external apps (browser/file manager) and
+# OS user-dir detection can still read the user's real desktop settings.
+if [ -z "${AURORA_ORIG_XDG_SAVED:-}" ]; then
+    export AURORA_ORIG_XDG_SAVED=1
+    export AURORA_ORIG_XDG_DATA_HOME="${XDG_DATA_HOME:-}"
+    export AURORA_ORIG_XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-}"
+    export AURORA_ORIG_XDG_CACHE_HOME="${XDG_CACHE_HOME:-}"
+fi
+
+# Append bundled tools (qpdf, 7z) as self-contained fallbacks without shadowing newer host versions
+export PATH="${PATH:+${PATH}:}${HERE}/usr/bin"
 
 # Provide a valid CA bundle inside the AppImage for HTTPS content/update requests
-if [ -z "${SSL_CERT_FILE:-}" ]; then
+if [ -z "${SSL_CERT_FILE:-}" ] || [ ! -f "${SSL_CERT_FILE}" ]; then
     for ca_cand in \
         "${HERE}/usr/bin/AuroraBorealis/_internal/certifi/cacert.pem" \
         "${HERE}/usr/share/ssl/cacert.pem" \
@@ -130,7 +276,7 @@ if [ -z "${SSL_CERT_FILE:-}" ]; then
         fi
     done
 fi
-if [ -z "${REQUESTS_CA_BUNDLE:-}" ] && [ -n "${SSL_CERT_FILE:-}" ]; then
+if { [ -z "${REQUESTS_CA_BUNDLE:-}" ] || [ ! -f "${REQUESTS_CA_BUNDLE}" ]; } && [ -n "${SSL_CERT_FILE:-}" ]; then
     export REQUESTS_CA_BUNDLE="${SSL_CERT_FILE}"
 fi
 

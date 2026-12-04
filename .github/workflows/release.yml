@@ -110,8 +110,21 @@ jobs:
           test -x "squashfs-root/usr/bin/AuroraBorealis/AuroraBorealis"
           test -f "squashfs-root/usr/bin/AuroraBorealis/_internal/aurora_borealis/assets/aurora-borealis.svg"
           test -x "squashfs-root/usr/bin/qpdf"
+          test -x "squashfs-root/usr/bin/7z"
           test -f "squashfs-root/usr/share/ssl/cacert.pem"
           grep -q "AURORA_BOREALIS_SANDBOX_DIR" "squashfs-root/AppRun"
+          # Ensure host-incompatible system libraries were pruned from _internal
+          INTERNAL="squashfs-root/usr/bin/AuroraBorealis/_internal"
+          for banned in libreadline.so libtinfo.so libfontconfig.so libdbus-1.so libstdc++.so libgcc_s.so libgtk-3.so; do
+            if ls "${INTERNAL}/${banned}"* >/dev/null 2>&1; then
+              echo "Error: host library ${banned} must not be bundled in AppImage _internal" >&2
+              exit 1
+            fi
+          done
+          # Verify bundled tools execute cleanly even if _internal is on LD_LIBRARY_PATH
+          LD_LIBRARY_PATH="${INTERNAL}" bash -c 'echo bash-ok'
+          LD_LIBRARY_PATH="${INTERNAL}" "squashfs-root/usr/bin/qpdf" --version
+          LD_LIBRARY_PATH="${INTERNAL}" "squashfs-root/usr/bin/7z" i >/dev/null
           rm -rf squashfs-root
           RO_HOME="$(mktemp -d)"
           chmod 555 "${RO_HOME}"

@@ -19,6 +19,7 @@ from typing import Callable, Optional, Sequence
 
 from . import __app_name__, __version__
 from .paths import get_appimage_sandbox_dir
+from .platform_utils import clean_subprocess_env, is_frozen_linux
 
 DEFAULT_GITHUB_REPO = "LukasSchwei/aurora-borealis"
 RELEASES_LATEST_URL = "https://api.github.com/repos/{repo}/releases/latest"
@@ -360,17 +361,12 @@ def launch_restart_command(
     if cwd:
         kwargs["cwd"] = str(cwd)
 
-    appdir = str(os.environ.get("APPDIR") or "").strip()
-    if appdir and cmd[0] != sys.executable:
-        cleaned_env: Optional[dict[str, str]] = None
-        for var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
-            val = os.environ.get(var, "")
-            if val and val.startswith(appdir):
-                if cleaned_env is None:
-                    cleaned_env = dict(os.environ)
-                cleaned_env.pop(var, None)
-        if cleaned_env is not None:
-            kwargs["env"] = cleaned_env
+    if is_frozen_linux() and cmd[0] != sys.executable:
+        kwargs["env"] = clean_subprocess_env(strip_appimage=True)
+    else:
+        appdir = str(os.environ.get("APPDIR") or "").strip()
+        if appdir and cmd[0] != sys.executable:
+            kwargs["env"] = clean_subprocess_env(strip_appimage=True)
 
     subprocess.Popen(cmd, **kwargs)  # type: ignore[arg-type]
 

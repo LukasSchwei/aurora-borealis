@@ -356,7 +356,10 @@ class SettingsView(QWidget):
             return
         folder = Path(self._current_folder)
         folder.mkdir(parents=True, exist_ok=True)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        from ..platform_utils import open_external_target
+
+        if not open_external_target(str(folder)):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _on_attunement_toggled(self, state: int) -> None:
         if self._syncing:

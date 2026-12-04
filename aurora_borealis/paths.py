@@ -10,7 +10,13 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
-from .platform_utils import get_windows_documents_dir, get_windows_downloads_dir, is_windows
+from .platform_utils import (
+    clean_subprocess_env,
+    get_windows_documents_dir,
+    get_windows_downloads_dir,
+    is_frozen_linux,
+    is_windows,
+)
 
 
 def is_appimage(env: Optional[Mapping[str, str]] = None) -> bool:
@@ -160,12 +166,17 @@ def _detect_os_known_dir(
 
     # 1. xdg-user-dir <TYPE>
     try:
+        xdg_run_kwargs: dict = {
+            "capture_output": True,
+            "text": True,
+            "timeout": 2,
+            "check": False,
+        }
+        if is_frozen_linux():
+            xdg_run_kwargs["env"] = clean_subprocess_env(strip_appimage=True)
         proc = subprocess.run(
             ["xdg-user-dir", xdg_name],
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=False,
+            **xdg_run_kwargs,
         )
         if proc.returncode == 0 and proc.stdout.strip():
             hit = _valid(Path(proc.stdout.strip()))
@@ -174,8 +185,13 @@ def _detect_os_known_dir(
     except Exception:
         pass
 
-    # 2. ~/.config/user-dirs.dirs
-    user_dirs = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config")) / "user-dirs.dirs"
+    # 2. ~/.config/user-dirs.dirs (prefer original user XDG_CONFIG_HOME when inside AppImage sandbox)
+    if os.environ.get("AURORA_ORIG_XDG_SAVED") == "1":
+        orig_cfg = os.environ.get("AURORA_ORIG_XDG_CONFIG_HOME", "").strip()
+        cfg_base = Path(orig_cfg) if orig_cfg else (home / ".config")
+    else:
+        cfg_base = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
+    user_dirs = cfg_base / "user-dirs.dirs"
     if user_dirs.is_file():
         try:
             text = user_dirs.read_text(encoding="utf-8", errors="ignore")

@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any, Mapping, Optional
 
 
 def is_windows() -> bool:
@@ -16,11 +16,123 @@ def is_windows() -> bool:
     return sys.platform == "win32"
 
 
-def subprocess_no_window_kwargs() -> dict[str, int]:
-    """Return subprocess keyword arguments suppressing console popups on Windows."""
+def is_frozen_linux(env: Optional[Mapping[str, str]] = None) -> bool:
+    """Return True when running from a frozen Linux bundle / AppImage."""
+    if is_windows():
+        return False
+    environ = os.environ if env is None else env
+    return bool(
+        getattr(sys, "frozen", False)
+        or str(environ.get("APPDIR") or "").strip()
+        or str(environ.get("AURORA_BOREALIS_APPIMAGE_MODE") or "").strip() == "1"
+        or "LD_LIBRARY_PATH_ORIG" in environ
+    )
+
+
+def clean_subprocess_env(
+    env: Optional[Mapping[str, str]] = None,
+    *,
+    strip_appimage: bool = False,
+) -> dict[str, str]:
+    """Return an environment dict free of PyInstaller ``LD_LIBRARY_PATH`` leakage.
+
+    When *strip_appimage* is True (e.g. launching an updated AppImage, web
+    browser, or file manager), also removes stale AppImage mount variables and
+    restores the user's original XDG directories saved by ``AppRun``.
+    """
+    cleaned = dict(os.environ if env is None else env)
+    if is_windows():
+        return cleaned
+
+    meipass = str(getattr(sys, "_MEIPASS", "") or "").strip()
+    appdir = str(cleaned.get("APPDIR") or "").strip()
+
+    if "LD_LIBRARY_PATH_ORIG" in cleaned:
+        orig_ld = cleaned.pop("LD_LIBRARY_PATH_ORIG", "")
+        if orig_ld:
+            cleaned["LD_LIBRARY_PATH"] = orig_ld
+        else:
+            cleaned.pop("LD_LIBRARY_PATH", None)
+    elif "LD_LIBRARY_PATH" in cleaned and (meipass or appdir):
+        prefixes = tuple(p for p in (meipass, appdir) if p)
+        parts = [
+            p
+            for p in cleaned["LD_LIBRARY_PATH"].split(os.pathsep)
+            if p and not any(p == pref or p.startswith(pref + os.sep) for pref in prefixes)
+        ]
+        if parts:
+            cleaned["LD_LIBRARY_PATH"] = os.pathsep.join(parts)
+        else:
+            cleaned.pop("LD_LIBRARY_PATH", None)
+
+    if strip_appimage:
+        if appdir:
+            if "PATH" in cleaned:
+                path_parts = [
+                    p
+                    for p in cleaned["PATH"].split(os.pathsep)
+                    if p and not (p == appdir or p.startswith(appdir + os.sep))
+                ]
+                if path_parts:
+                    cleaned["PATH"] = os.pathsep.join(path_parts)
+                else:
+                    cleaned.pop("PATH", None)
+            for var in (
+                "SSL_CERT_FILE",
+                "REQUESTS_CA_BUNDLE",
+                "QT_PLUGIN_PATH",
+                "QT_QPA_PLATFORM_PLUGIN_PATH",
+                "QML2_IMPORT_PATH",
+            ):
+                val = cleaned.get(var, "")
+                if val and (val == appdir or val.startswith(appdir + os.sep)):
+                    cleaned.pop(var, None)
+
+        for var in ("APPDIR", "APPIMAGE", "ARGV0", "OWD", "AURORA_BOREALIS_APPIMAGE_MODE"):
+            cleaned.pop(var, None)
+
+        if cleaned.pop("AURORA_ORIG_XDG_SAVED", None):
+            for xdg_key, orig_key in (
+                ("XDG_DATA_HOME", "AURORA_ORIG_XDG_DATA_HOME"),
+                ("XDG_CONFIG_HOME", "AURORA_ORIG_XDG_CONFIG_HOME"),
+                ("XDG_CACHE_HOME", "AURORA_ORIG_XDG_CACHE_HOME"),
+            ):
+                orig_val = cleaned.pop(orig_key, "")
+                if orig_val:
+                    cleaned[xdg_key] = orig_val
+                else:
+                    cleaned.pop(xdg_key, None)
+
+    return cleaned
+
+
+def subprocess_no_window_kwargs() -> dict[str, Any]:
+    """Return subprocess keyword arguments suppressing console popups on Windows
+    and sanitizing ``LD_LIBRARY_PATH`` inside Linux AppImage/PyInstaller bundles."""
     if is_windows() and hasattr(subprocess, "CREATE_NO_WINDOW"):
         return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    if is_frozen_linux():
+        return {"env": clean_subprocess_env()}
     return {}
+
+
+def open_external_target(target: str) -> bool:
+    """Open a URL or local folder/file using a clean host environment on Linux AppImage."""
+    if is_frozen_linux():
+        xdg_open = shutil.which("xdg-open")
+        if xdg_open:
+            try:
+                subprocess.Popen(
+                    [xdg_open, str(target)],
+                    env=clean_subprocess_env(strip_appimage=True),
+                    start_new_session=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return True
+            except OSError:
+                pass
+    return False
 
 
 def find_executable(name: str) -> Optional[str]:
