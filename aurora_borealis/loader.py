@@ -28,14 +28,24 @@ from .models import (
 )
 from .paths import get_cache_dir
 
-_CACHE_SCHEMA_VERSION = 3
+_CACHE_SCHEMA_VERSION = 4
 _MIN_FILES_FOR_DEFAULT_CACHE = 20
 _PARALLEL_PARSE_THRESHOLD = 16
 
 _RE_2024_TOKEN = re.compile(r"(?:^|[^0-9])2024(?:$|[^0-9])")
 _RE_X_SOURCE_TOKEN = re.compile(
-    r"(?:^|[^a-z0-9])(xphb|xdmg|xmm|phb24|phb'24|phb\s+24|dmg24|mm24|onednd)(?:$|[^a-z0-9])"
+    r"(?:^|[^a-z0-9])(xphb|xdmg|xmm|phb24|phb'24|phb\s*'?\s*24|dmg24|mm24|onednd)(?:$|[^a-z0-9])"
 )
+_EDITION_SUFFIX_RE = re.compile(
+    r"\s*[\(\[]\s*(?:2024|5\.5e|5\.5|2014|5e|xphb|xdmg|xmm|revised)\s*[\)\]]\s*$",
+    re.IGNORECASE,
+)
+
+
+def canonical_edition_name(name: str) -> str:
+    """Return a normalized lowercase element name stripped of trailing edition tags."""
+    cleaned = _EDITION_SUFFIX_RE.sub("", (name or "").strip())
+    return re.sub(r"\s+", " ", cleaned).strip().lower()
 
 
 def is_55e_element(el: Element) -> bool:
@@ -68,8 +78,12 @@ def is_55e_element(el: Element) -> bool:
         or eid.endswith("_2024")
         or "_55E_" in eid
         or eid.endswith("_55E")
+        or "_5_5E_" in eid
+        or eid.endswith("_5_5E")
         or "_PHB24_" in eid
         or eid.endswith("_PHB24")
+        or "_PHB2024_" in eid
+        or eid.endswith("_PHB2024")
     )
 
 
@@ -92,7 +106,7 @@ def filter_elements_for_ruleset(
         return [el for el in items if not is_55e_element(el)]
     if rs == "5.5e":
         keys_55e = {
-            (el.type.lower(), el.name.lower())
+            (el.type.lower(), canonical_edition_name(el.name))
             for el in items
             if is_55e_element(el)
         }
@@ -101,7 +115,7 @@ def filter_elements_for_ruleset(
         return [
             el
             for el in items
-            if is_55e_element(el) or (el.type.lower(), el.name.lower()) not in keys_55e
+            if is_55e_element(el) or (el.type.lower(), canonical_edition_name(el.name)) not in keys_55e
         ]
     return items
 
@@ -369,7 +383,7 @@ class ContentRepository:
             elems.sort(key=lambda e: (e.name.lower(), e.id))
             self.by_type[etype] = elems
         self._keys_55e = {
-            (el.type.lower(), el.name.lower())
+            (el.type.lower(), canonical_edition_name(el.name))
             for elems in self.by_type.values()
             for el in elems
             if is_55e_element(el)
@@ -996,11 +1010,55 @@ class ContentRepository:
             else (self.by_type.get(t, []) for t in element_types)
         )
         return {
-            (el.type.lower(), el.name.lower())
+            (el.type.lower(), canonical_edition_name(el.name))
             for elems in pools
             for el in elems
             if is_55e_element(el)
         }
+
+    def find_spell_for_ruleset(self, spell_id: str, ruleset: Optional[str]) -> Optional[Element]:
+        """If *spell_id* belongs to the wrong edition for *ruleset*, return the matching Spell element."""
+        el = self.get(spell_id)
+        if el is None or el.type != "Spell":
+            return None
+        rs = (ruleset or "").strip()
+        if rs not in ("5e", "5.5e"):
+            return None
+        canon = canonical_edition_name(el.name)
+        if rs == "5e" and is_55e_element(el):
+            for cand in self.of_type("Spell", ruleset="5e"):
+                if canonical_edition_name(cand.name) == canon:
+                    return cand
+        elif rs == "5.5e" and not is_55e_element(el):
+            sup = self._superseded_55e_keys(["Spell"])
+            if ("spell", canon) in sup:
+                for cand in self.of_type("Spell", ruleset="5.5e"):
+                    if is_55e_element(cand) and canonical_edition_name(cand.name) == canon:
+                        return cand
+        return None
+
+    def filter_spell_ids_for_ruleset(
+        self, spell_ids: Iterable[str], ruleset: Optional[str]
+    ) -> list[str]:
+        """Deduplicate *spell_ids* while excluding spells belonging to a different active ruleset."""
+        rs = (ruleset or "").strip()
+        seen: set[str] = set()
+        raw_ids: list[str] = []
+        for sid in spell_ids:
+            if sid and sid not in seen:
+                seen.add(sid)
+                raw_ids.append(sid)
+        if rs not in ("5e", "5.5e"):
+            return raw_ids
+        resolved = [self.get(sid) for sid in raw_ids]
+        spell_els = [el for el in resolved if el is not None and el.type == "Spell"]
+        sup = self._superseded_55e_keys(["Spell"]) if rs == "5.5e" else None
+        allowed_ids = {el.id for el in filter_elements_for_ruleset(spell_els, rs, sup)}
+        out: list[str] = []
+        for sid, el in zip(raw_ids, resolved):
+            if el is None or el.type != "Spell" or el.id in allowed_ids:
+                out.append(sid)
+        return out
 
     def of_type(self, element_type: str, ruleset: Optional[str] = None) -> list[Element]:
         items = list(self.by_type.get(element_type, []))

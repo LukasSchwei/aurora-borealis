@@ -19,6 +19,7 @@ from .models import (
     ClassSpellcasting,
     ComputedCharacter,
     Element,
+    InventoryItem,
     SavingThrowValue,
     SelectRule,
     SheetAction,
@@ -906,6 +907,138 @@ def is_spell_castable_for_character(
 
 
 _SHEET_PLACEHOLDER_RE = re.compile(r"\{\{([^{}]+)\}\}")
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_NAME_ENHANCEMENT_RE = re.compile(r"(?:^|[\s,(])\+(\d)\b")
+_RARITY_BONUS_MAP: dict[str, int] = {
+    "uncommon": 1,
+    "rare": 2,
+    "very rare": 3,
+    "legendary": 3,
+    "artifact": 3,
+}
+
+
+def _element_enhancement_bonus(
+    el: Optional[Element], item: Optional[InventoryItem] = None
+) -> int:
+    """Return the highest enhancement bonus (+1/+2/+3) on an InventoryItem or Element."""
+    best = max(0, int(getattr(item, "magic_bonus", 0) or 0)) if item is not None else 0
+    if el is None:
+        return best
+    raw_enh = (el.setters.get("enhancement") or "").strip()
+    if raw_enh:
+        m = re.search(r"(\d+)", raw_enh)
+        if m:
+            best = max(best, int(m.group(1)))
+    m_name = _NAME_ENHANCEMENT_RE.search(el.name or "")
+    if m_name:
+        best = max(best, int(m_name.group(1)))
+    return best
+
+
+def _plain_item_text(el: Element) -> str:
+    raw = f"{el.description_html or ''} {el.sheet_description or ''}"
+    plain = _HTML_TAG_RE.sub(" ", raw).lower()
+    return re.sub(r"\s+", " ", plain).strip()
+
+
+def infer_magic_item_stat_rules(
+    el: Element, item: Optional[InventoryItem] = None
+) -> list[StatRule]:
+    """Infer fallback StatRules for magic items whose XML/5e.tools entry lacks explicit <stat> rules."""
+    text = _plain_item_text(el)
+    inferred: list[StatRule] = []
+    if not text:
+        return inferred
+
+    # 1. Ability score set to N (e.g. Amulet of Health, Headband of Intellect, Gauntlets, Belt of Giant Strength)
+    for pat in (
+        r"\byour\s+(strength|dexterity|constitution|intelligence|wisdom|charisma)\s+score\s+(?:is|becomes|is\s+set\s+to)\s+(\d{1,2})\b",
+        r"\bsets?\s+(?:your\s+)?(strength|dexterity|constitution|intelligence|wisdom|charisma)(?:\s+score)?\s+to\s+(\d{1,2})\b",
+    ):
+        for ab, val_s in re.findall(pat, text):
+            val = int(val_s)
+            if 1 <= val <= 30:
+                inferred.append(StatRule(name=f"{ab}:score:set", value=str(val), bonus="base"))
+
+    # 2. Permanent/item ability score increase (Manuals, Tomes, Ioun Stones)
+    for ab, val_s in re.findall(
+        r"\byour\s+(strength|dexterity|constitution|intelligence|wisdom|charisma)\s+score\s+increases?\s+by\s+(\d+)\b",
+        text,
+    ):
+        val = int(val_s)
+        if val > 0:
+            inferred.append(StatRule(name=ab, value=str(val)))
+            if "maximum for that score" in text:
+                inferred.append(StatRule(name=f"{ab}:max", value=str(20 + val), bonus="item"))
+
+    # 3. Spell attack & spell save DC bonuses (Moon Sickle, Wand of the War Mage, Rod of the Pact Keeper, etc.)
+    has_atk = "spell attack" in text
+    has_dc = "spell save dc" in text or "saving throw dc" in text
+    if has_atk or has_dc:
+        bonus_val = 0
+        for pat in (
+            r"(?:gain|grants?|have)\s+a\s+\+?(\d+)\s+bonus\s+to\s+(?:(?:your\s+)?spell\s+attack|(?:the\s+)?(?:spell\s+)?saving\s+throw\s+dcs?)",
+            r"\+(\d+)\s+bonus\s+to\s+(?:(?:your\s+)?spell\s+attack|(?:the\s+)?(?:spell\s+)?saving\s+throw\s+dcs?)",
+        ):
+            m_b = re.search(pat, text)
+            if m_b:
+                bonus_val = max(bonus_val, int(m_b.group(1)))
+        if bonus_val <= 0:
+            bonus_val = _element_enhancement_bonus(el, item)
+        if bonus_val <= 0 and "determined by" in text and "rarity" in text:
+            rarity_l = (el.setters.get("rarity") or "").strip().lower()
+            bonus_val = _RARITY_BONUS_MAP.get(rarity_l, 0)
+        if bonus_val > 0:
+            scoped_classes: list[str] = []
+            for m_cls in re.finditer(r"of\s+your\s+([a-z,\s]+?)\s+spells\b", text):
+                seg = m_cls.group(1)
+                for cname in sorted(_KNOWN_CASTER_CLASS_NAMES):
+                    if re.search(rf"\b{cname}\b", seg) and cname not in scoped_classes:
+                        scoped_classes.append(cname)
+            btag = el.name.lower()
+            if scoped_classes:
+                for cname in scoped_classes:
+                    if has_atk:
+                        inferred.append(
+                            StatRule(name=f"{cname}:spellcasting:attack", value=str(bonus_val), bonus=btag)
+                        )
+                    if has_dc:
+                        inferred.append(
+                            StatRule(name=f"{cname}:spellcasting:dc", value=str(bonus_val), bonus=btag)
+                        )
+            else:
+                if has_atk:
+                    inferred.append(StatRule(name="spellcasting:attack", value=str(bonus_val), bonus=btag))
+                if has_dc:
+                    inferred.append(StatRule(name="spellcasting:dc", value=str(bonus_val), bonus=btag))
+
+    # 4. AC, Saving Throw & Ability Check bonuses (Cloak/Ring of Protection, Stone of Good Luck, Bracers of Defense)
+    m_ac_save = re.search(r"gain\s+a\s+\+?(\d+)\s+bonus\s+to\s+ac\s+and\s+saving\s+throws", text)
+    if m_ac_save:
+        bval = m_ac_save.group(1)
+        inferred.append(StatRule(name="ac:misc", value=bval))
+        inferred.append(StatRule(name="saving throws:misc", value=bval))
+    else:
+        m_chk_save = re.search(
+            r"gain\s+a\s+\+?(\d+)\s+bonus\s+to\s+ability\s+checks\s+and\s+saving\s+throws",
+            text,
+        )
+        if m_chk_save:
+            bval = m_chk_save.group(1)
+            inferred.append(StatRule(name="skills:misc", value=bval))
+            inferred.append(StatRule(name="saving throws:misc", value=bval))
+        elif el.type not in ("Armor", "Shield") and not (el.setters.get("armor") or "").strip():
+            m_ac_only = re.search(r"gain\s+a\s+\+?(\d+)\s+bonus\s+to\s+ac\b", text)
+            if m_ac_only:
+                eq_req = (
+                    "[armor:none],[shield:none]"
+                    if ("no armor" in text and "no shield" in text)
+                    else ""
+                )
+                inferred.append(StatRule(name="ac:misc", value=m_ac_only.group(1), equipped=eq_req))
+
+    return inferred
 
 
 def resolve_sheet_placeholders(
@@ -1201,9 +1334,9 @@ class RulesEngine:
             if level_el and level_el.id not in seed_ids:
                 seed_ids.append(level_el.id)
 
-        # Equipped items can also grant rules/stats
+        # Equipped or attuned items can also grant rules/stats
         for item in state.inventory:
-            if item.equipped and item.quantity > 0 and item.element_id:
+            if (item.equipped or item.attuned) and item.quantity > 0 and item.element_id:
                 seed_ids.append(item.element_id)
 
         # Feats chosen via Level-Up Wizard for active class levels
@@ -1397,7 +1530,13 @@ class RulesEngine:
                     g.requirements, granted_ids, eff_level, state.abilities, equip_tags, class_level_by_name
                 ):
                     continue
-                target_el = self.repo.get(g.id)
+                grant_id = g.id
+                target_el = self.repo.get(grant_id)
+                if target_el is not None and target_el.type == "Spell":
+                    alt_spell = self.repo.find_spell_for_ruleset(grant_id, state.ruleset)
+                    if alt_spell is not None:
+                        target_el = alt_spell
+                        grant_id = alt_spell.id
                 child_owner: Optional[tuple[str, int, bool]] = None
                 if owner_tuple is not None and target_el is not None and target_el.type in (
                     "Class",
@@ -1408,18 +1547,18 @@ class RulesEngine:
                 ):
                     child_owner = owner_tuple
                 if target_el is not None and target_el.type == "Spell" and owner_tuple is not None:
-                    spell_grant_owners[g.id] = (owner_tuple[0], el_type)
+                    spell_grant_owners[grant_id] = (owner_tuple[0], el_type)
                 if (
                     owner_tuple is not None
                     and target_el is not None
-                    and ("ability_score_improvement" in g.id.lower() or "ability score improvement" in target_el.name.lower())
+                    and ("ability_score_improvement" in grant_id.lower() or "ability score improvement" in target_el.name.lower())
                 ):
                     asi_sels = [s for s in target_el.select_rules if is_asi_select_rule(s)]
                     if len(asi_sels) == 1 and asi_sels[0].level <= 1:
                         seen_asi_levels.add((owner_tuple[0], g.level))
-                if g.id not in seen_elements:
-                    granted_ids.add(g.id)
-                    add_element(g.id, owner=child_owner)
+                if grant_id not in seen_elements:
+                    granted_ids.add(grant_id)
+                    add_element(grant_id, owner=child_owner)
                     local_changed = True
 
             for idx, sel in enumerate(select_rules):
@@ -1765,6 +1904,28 @@ class RulesEngine:
 
         return ordered_elements, granted_ids, active_selections, element_owners, spell_grant_owners
 
+    @staticmethod
+    def _stat_family(stat_name: str) -> str:
+        sl = stat_name.strip().lower()
+        for ab in ABILITIES:
+            if sl in (f"{ab}:score:set", f"{ab}:set"):
+                return f"set:{ab}"
+        if sl.endswith(":spellcasting:attack") or sl.endswith(":spellcasting:attack:misc") or sl in (
+            "spellcasting:attack", "spellcasting:attack:misc", "spell attack", "spell attack:misc", "spell:attack",
+        ):
+            return "spell_atk"
+        if sl.endswith(":spellcasting:dc") or sl.endswith(":spellcasting:dc:misc") or sl in (
+            "spellcasting:dc", "spellcasting:dc:misc", "spell dc", "spell dc:misc", "spell:dc",
+        ):
+            return "spell_dc"
+        if sl in ("ac:misc", "ac:bonus"):
+            return "ac_misc"
+        if sl in ("saving throws:misc", "all:save:misc", "all saving throws:misc", "saving throws", "all:save"):
+            return "save_misc"
+        if sl in ("skills:misc", "ability checks:misc", "all:check:misc"):
+            return "skill_misc"
+        return sl
+
     def _compute_stats(
         self,
         elements: list[Element],
@@ -1778,6 +1939,14 @@ class RulesEngine:
         total_level: int,
     ) -> dict[str, float]:
         stats = dict(initial_stats)
+        active_inv_by_eid: dict[str, InventoryItem] = {}
+        for item in state.inventory:
+            if (item.equipped or item.attuned) and item.quantity > 0 and item.element_id:
+                prev = active_inv_by_eid.get(item.element_id)
+                if prev is None or int(item.magic_bonus or 0) > int(prev.magic_bonus or 0):
+                    active_inv_by_eid[item.element_id] = item
+
+        set_stat_names = {f"{ab}:score:set" for ab in ABILITIES} | {f"{ab}:set" for ab in ABILITIES}
 
         # Multi-pass stat resolution so derived stats can reference earlier stats
         for _ in range(4):
@@ -1791,6 +1960,18 @@ class RulesEngine:
                 is_primary = owner[2] if owner is not None else True
 
                 stat_lists = [el.stat_rules]
+                if el.id in active_inv_by_eid:
+                    inferred_rules = infer_magic_item_stat_rules(el, active_inv_by_eid[el.id])
+                    if inferred_rules:
+                        explicit_names = {sr.name.strip().lower() for sr in el.stat_rules}
+                        explicit_families = {self._stat_family(sr.name) for sr in el.stat_rules}
+                        filtered_inferred = [
+                            ir for ir in inferred_rules
+                            if ir.name.strip().lower() not in explicit_names
+                            and self._stat_family(ir.name) not in explicit_families
+                        ]
+                        if filtered_inferred:
+                            stat_lists.append(filtered_inferred)
                 if el.type == "Class" and not is_primary and el.multiclass is not None:
                     stat_lists.append(el.multiclass.stat_rules)
 
@@ -1822,7 +2003,11 @@ class RulesEngine:
                                 val = min(val, max_v)
 
                         sname = sr.name.lower()
-                        if sr.bonus:
+                        if sname in set_stat_names:
+                            bkey = (sname, "__set_max__")
+                            if bkey not in typed_max or val > typed_max[bkey]:
+                                typed_max[bkey] = val
+                        elif sr.bonus:
                             bkey = (sname, sr.bonus.lower())
                             if bkey not in typed_max or val > typed_max[bkey]:
                                 typed_max[bkey] = val
@@ -1861,7 +2046,15 @@ class RulesEngine:
             for ab in ABILITIES:
                 base_val = float(state.abilities.get(ab, 10))
                 bonus_val = new_stats.get(ab, 0.0)
-                tot = base_val + bonus_val
+                raw_tot = base_val + bonus_val
+                if state.has_override("override_asi_cap"):
+                    tot = max(1.0, min(30.0, raw_tot))
+                else:
+                    cap = max(20.0, new_stats.get(f"{ab}:max", 20.0), new_stats.get(f"{ab}:score:max", 20.0))
+                    tot = max(1.0, min(cap, raw_tot))
+                set_floor = max(new_stats.get(f"{ab}:score:set", 0.0), new_stats.get(f"{ab}:set", 0.0))
+                if set_floor > tot:
+                    tot = min(30.0, set_floor)
                 new_stats[f"{ab}:total"] = tot
                 new_stats[f"{ab}:score"] = tot
                 new_stats[f"{ab}:modifier"] = float(ability_modifier(int(tot)))
@@ -1896,6 +2089,18 @@ class RulesEngine:
             return float(math.ceil((2 + (level - 1) // 4) / 2))
         if sl in stats:
             return float(stats[sl])
+        if ("+" in s or "-" in s[1:]) and ":" in s or " " in s:
+            tokens = re.findall(r"[+-]?[^+-]+", s.replace(" ", ""))
+            if len(tokens) > 1:
+                acc = 0.0
+                for tok in tokens:
+                    sign = -1.0 if tok.startswith("-") else 1.0
+                    core = tok.lstrip("+-")
+                    val = RulesEngine._eval_stat_value(core, stats, level)
+                    if val is None:
+                        return None
+                    acc += sign * val
+                return acc
         return None
 
     def evaluate(self, state: CharacterState) -> ComputedCharacter:
@@ -1958,8 +2163,11 @@ class RulesEngine:
             if state.has_override("override_asi_cap"):
                 total = max(1, min(30, raw_total))
             else:
-                cap = max(20, int(round(stats.get(f"{ab}:max", 20.0))))
+                cap = max(20, int(round(max(stats.get(f"{ab}:max", 20.0), stats.get(f"{ab}:score:max", 20.0)))))
                 total = max(1, min(cap, raw_total))
+            set_floor = int(round(max(stats.get(f"{ab}:score:set", 0.0), stats.get(f"{ab}:set", 0.0))))
+            if set_floor > total:
+                total = min(30, set_floor)
             ability_bonuses[ab] = bonus
             ability_totals[ab] = total
             ability_modifiers[ab] = ability_modifier(total)
@@ -2091,7 +2299,13 @@ class RulesEngine:
         manual_exp = {s.lower() for s in state.manual_skill_expertise} if ov_profs else set()
 
         global_save_misc = int(
-            round(stats.get("saving throws:misc", 0.0) + stats.get("all:save:misc", 0.0))
+            round(
+                stats.get("saving throws:misc", 0.0)
+                + stats.get("all:save:misc", 0.0)
+                + stats.get("all saving throws:misc", 0.0)
+                + stats.get("saving throws", 0.0)
+                + stats.get("all:save", 0.0)
+            )
         )
         saving_throws: dict[str, SavingThrowValue] = {}
         for ab in ABILITIES:
@@ -2126,7 +2340,13 @@ class RulesEngine:
                 skill_extra["Nature"] = skill_extra.get("Nature", 0) + wis_order_bonus
 
         skills: dict[str, SkillValue] = {}
-        global_skill_misc = int(round(stats.get("skills:misc", 0.0)))
+        global_skill_misc = int(
+            round(
+                stats.get("skills:misc", 0.0)
+                + stats.get("ability checks:misc", 0.0)
+                + stats.get("all:check:misc", 0.0)
+            )
+        )
         expertise_names = {
             e.name.lower()
             for e in elements
@@ -2453,17 +2673,19 @@ class RulesEngine:
             kind = el.setters.get("armor", "").strip().lower()
             slot = el.setters.get("slot", "").strip().lower()
             if kind == "shield" or "shield" in el.name.lower() or slot == "shield":
-                shield_bonus = max(shield_bonus, 2 + max(0, item.magic_bonus))
+                eff_magic = max(0, int(item.magic_bonus or 0), _element_enhancement_bonus(el))
+                shield_bonus = max(shield_bonus, 2 + eff_magic)
                 continue
             if kind in ("light", "medium", "heavy"):
                 ac_str = el.setters.get("armorClass", "")
                 m = re.search(r"(\d+)", ac_str)
                 if m:
                     base_val = int(m.group(1))
-                    if armor_base is None or (base_val + item.magic_bonus) > (armor_base + armor_magic):
+                    eff_magic = max(0, int(item.magic_bonus or 0), _element_enhancement_bonus(el))
+                    if armor_base is None or (base_val + eff_magic) > (armor_base + armor_magic):
                         armor_base = base_val
                         armor_kind = kind
-                        armor_magic = max(0, item.magic_bonus)
+                        armor_magic = eff_magic
 
         if armor_base is not None:
             eff_armor_base = max(armor_base, int(round(stats.get("ac:armored:armor", 0.0))))
@@ -2490,7 +2712,13 @@ class RulesEngine:
             ac = max(candidates)
 
         shield_extra = int(round(stats.get("ac:shield", 0.0))) if shield_bonus > 0 else 0
-        misc = int(round(stats.get("ac:misc", 0.0) + stats.get("ac:armored:enhancement", 0.0)))
+        misc = int(
+            round(
+                stats.get("ac:misc", 0.0)
+                + stats.get("ac:bonus", 0.0)
+                + stats.get("ac:armored:enhancement", 0.0)
+            )
+        )
         return ac + shield_bonus + shield_extra + misc
 
     def _compute_spellcasting(
@@ -2588,8 +2816,42 @@ class RulesEngine:
             if ab_key not in mods:
                 ab_key = "intelligence"
             ab_mod = mods[ab_key]
-            save_dc = 8 + proficiency_bonus + ab_mod
-            attack_bonus = proficiency_bonus + ab_mod
+            global_spell_atk = sum(
+                stats.get(k, 0.0)
+                for k in (
+                    "spellcasting:attack",
+                    "spellcasting:attack:misc",
+                    "spell attack",
+                    "spell attack:misc",
+                    "spell:attack",
+                )
+            )
+            global_spell_dc = sum(
+                stats.get(k, 0.0)
+                for k in (
+                    "spellcasting:dc",
+                    "spellcasting:dc:misc",
+                    "spell dc",
+                    "spell dc:misc",
+                    "spell:dc",
+                )
+            )
+            cls_spell_atk = 0.0
+            cls_spell_dc = 0.0
+            spell_prefixes = {
+                p
+                for p in (cname_l, scname_l, (base_sc.spell_list or "").strip().lower())
+                if p
+            }
+            for p in spell_prefixes:
+                cls_spell_atk += stats.get(f"{p}:spellcasting:attack", 0.0) + stats.get(
+                    f"{p}:spellcasting:attack:misc", 0.0
+                )
+                cls_spell_dc += stats.get(f"{p}:spellcasting:dc", 0.0) + stats.get(
+                    f"{p}:spellcasting:dc:misc", 0.0
+                )
+            save_dc = 8 + proficiency_bonus + ab_mod + int(round(global_spell_dc + cls_spell_dc))
+            attack_bonus = proficiency_bonus + ab_mod + int(round(global_spell_atk + cls_spell_atk))
             max_spell_level = max(class_slots.keys(), default=0)
 
             # Extended spell lists / IDs from subclasses (e.g. Genie Warlock, Divine Soul, Lore Bard)

@@ -67,6 +67,7 @@ class CompanionState:
     skill_profs: list[str] = field(default_factory=list)
     senses: str = "Darkvision 60 ft."
     languages: str = "Understands the languages you speak"
+    damage_resistances: str = ""
     damage_immunities: str = ""
     condition_immunities: str = ""
     traits: list[CompanionTrait] = field(default_factory=list)
@@ -102,6 +103,7 @@ class CompanionState:
             "skill_profs": list(self.skill_profs),
             "senses": self.senses,
             "languages": self.languages,
+            "damage_resistances": self.damage_resistances,
             "damage_immunities": self.damage_immunities,
             "condition_immunities": self.condition_immunities,
             "traits": [{"name": t.name, "description": t.description} for t in self.traits],
@@ -164,6 +166,7 @@ class CompanionState:
             skill_profs=[str(x) for x in data.get("skill_profs", [])],
             senses=str(data.get("senses") or ""),
             languages=str(data.get("languages") or ""),
+            damage_resistances=str(data.get("damage_resistances") or ""),
             damage_immunities=str(data.get("damage_immunities") or ""),
             condition_immunities=str(data.get("condition_immunities") or ""),
             traits=traits,
@@ -371,6 +374,7 @@ COMPANION_TEMPLATES: dict[str, dict] = {
         "abilities": {"strength": 6, "dexterity": 17, "constitution": 13, "intelligence": 11, "wisdom": 12, "charisma": 14},
         "skill_profs": ["Deception", "Insight", "Persuasion", "Stealth"],
         "senses": "Darkvision 120 ft.",
+        "damage_resistances": "Cold",
         "damage_immunities": "Fire, Poison",
         "condition_immunities": "Poisoned",
         "traits": [("Devil's Sight", "Magical darkness doesn't impede darkvision."), ("Magic Resistance", "Advantage on saving throws against spells.")],
@@ -528,7 +532,8 @@ def create_companion_from_template(
     owner_state: Optional[CharacterState] = None,
     owner_comp: Optional[ComputedCharacter] = None,
 ) -> CompanionState:
-    tpl = COMPANION_TEMPLATES.get(template_key, COMPANION_TEMPLATES["custom"])
+    actual_key = template_key if template_key in COMPANION_TEMPLATES else "custom"
+    tpl = COMPANION_TEMPLATES[actual_key]
     owner_lvl = owner_state.level if owner_state else 1
     owner_pb = owner_comp.proficiency_bonus if owner_comp else 2
     owner_sc = owner_comp.spellcasting if owner_comp else None
@@ -541,7 +546,7 @@ def create_companion_from_template(
 
     return CompanionState(
         name=tpl["name"],
-        template_key=template_key,
+        template_key=actual_key,
         companion_type=tpl["companion_type"],
         creature_type=tpl["creature_type"],
         size=tpl["size"],
@@ -552,7 +557,7 @@ def create_companion_from_template(
         owner_proficiency=owner_pb,
         owner_spell_attack=owner_atk,
         owner_ability_mod=owner_mod,
-        scale_with_owner=tpl.get("hp_per_lvl", 0) > 0 or bool(tpl.get("ac_pb")),
+        scale_with_owner=actual_key != "custom" and (tpl.get("hp_per_lvl", 0) > 0 or bool(tpl.get("ac_pb"))),
         ac=ac_val,
         max_hp=hp_val,
         current_hp=hp_val,
@@ -562,6 +567,7 @@ def create_companion_from_template(
         saving_throw_profs=list(tpl.get("saving_throw_profs", [])),
         skill_profs=list(tpl.get("skill_profs", [])),
         senses=tpl.get("senses", ""),
+        damage_resistances=tpl.get("damage_resistances", ""),
         damage_immunities=tpl.get("damage_immunities", ""),
         condition_immunities=tpl.get("condition_immunities", ""),
         traits=[CompanionTrait(n, d) for n, d in tpl.get("traits", [])],
@@ -575,7 +581,7 @@ def compute_companion_stats(comp: CompanionState) -> dict:
     tpl = COMPANION_TEMPLATES.get(comp.template_key)
     eff_ac = comp.ac
     eff_hp = comp.max_hp
-    if comp.scale_with_owner and tpl is not None:
+    if comp.scale_with_owner and tpl is not None and comp.template_key != "custom":
         eff_ac = tpl["ac_base"] + (pb if tpl.get("ac_pb") else 0)
         eff_hp = max(
             1,
@@ -661,6 +667,7 @@ def save_dndcomp(comp: CompanionState, path: Path) -> None:
     etree.SubElement(body, "speed").text = comp.speed
     etree.SubElement(body, "senses").text = comp.senses
     etree.SubElement(body, "languages").text = comp.languages
+    etree.SubElement(body, "damage-resistances").text = comp.damage_resistances
     etree.SubElement(body, "damage-immunities").text = comp.damage_immunities
     etree.SubElement(body, "condition-immunities").text = comp.condition_immunities
     etree.SubElement(body, "notes").text = comp.notes
@@ -742,6 +749,7 @@ def load_dndcomp(path: Path) -> CompanionState:
         comp.speed = (body.findtext("speed") or comp.speed).strip()
         comp.senses = (body.findtext("senses") or "").strip()
         comp.languages = (body.findtext("languages") or "").strip()
+        comp.damage_resistances = (body.findtext("damage-resistances") or "").strip()
         comp.damage_immunities = (body.findtext("damage-immunities") or "").strip()
         comp.condition_immunities = (body.findtext("condition-immunities") or "").strip()
         comp.notes = (body.findtext("notes") or "").strip()
@@ -901,6 +909,7 @@ def render_companion_sheet_html(
       <p><b>Saving Throws:</b> {html.escape(saves_txt)}</p>
       <p><b>Skill Proficiencies:</b> {skills_txt}</p>
       <p><b>Senses:</b> {html.escape(comp.senses or '—')} &bull; <b>Languages:</b> {html.escape(comp.languages or '—')}</p>
+      {f"<p><b>Damage Resistances:</b> {html.escape(comp.damage_resistances)}</p>" if comp.damage_resistances else ""}
       {f"<p><b>Damage Immunities:</b> {html.escape(comp.damage_immunities)}</p>" if comp.damage_immunities else ""}
       {f"<p><b>Condition Immunities:</b> {html.escape(comp.condition_immunities)}</p>" if comp.condition_immunities else ""}
       <hr/>
@@ -1141,16 +1150,21 @@ def _build_companion_field_map(
 
     extra_load_notes: list[str] = []
 
-    if comp.damage_immunities.strip():
-        dmg_left_idx = {name: i for i, name in enumerate(_COMPANION_DAMAGE_LEFT)}
-        dmg_right_idx = {name: i for i, name in enumerate(_COMPANION_DAMAGE_RIGHT)}
-        for clause in re.split(r"[;\n]", comp.damage_immunities):
+    dmg_left_idx = {name: i for i, name in enumerate(_COMPANION_DAMAGE_LEFT)}
+    dmg_right_idx = {name: i for i, name in enumerate(_COMPANION_DAMAGE_RIGHT)}
+
+    def _apply_damage_clauses(raw_text: str, default_col: int, unmatched_prefix: str) -> None:
+        if not raw_text.strip():
+            return
+        for clause in re.split(r"[;\n]", raw_text):
             clause_clean = clause.strip()
             if not clause_clean:
                 continue
             low = clause_clean.lower()
-            col = 0
-            if "resist" in low:
+            col = default_col
+            if "immun" in low:
+                col = 0
+            elif "resist" in low:
                 col = 1
             elif "vulnerab" in low:
                 col = 2
@@ -1164,7 +1178,10 @@ def _build_companion_field_map(
                     checked.add(f"Check Box39.{row}.{col}")
                     matched_any = True
             if not matched_any:
-                extra_load_notes.append(f"Damage: {clause_clean}")
+                extra_load_notes.append(f"{unmatched_prefix}: {clause_clean}")
+
+    _apply_damage_clauses(comp.damage_resistances, 1, "Damage Resistances")
+    _apply_damage_clauses(comp.damage_immunities, 0, "Damage")
 
     if comp.condition_immunities.strip():
         cond_unmatched: list[str] = []

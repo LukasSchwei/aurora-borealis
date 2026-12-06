@@ -123,6 +123,10 @@ class MainWindow(
         self._equip_sort_order: Qt.SortOrder = Qt.SortOrder.AscendingOrder
         self._spell_sort_col: int = 0
         self._spell_sort_order: Qt.SortOrder = Qt.SortOrder.AscendingOrder
+        self._known_spell_sort_col: int = 1
+        self._known_spell_sort_order: Qt.SortOrder = Qt.SortOrder.AscendingOrder
+        self._play_spell_sort_col: int = 1
+        self._play_spell_sort_order: Qt.SortOrder = Qt.SortOrder.AscendingOrder
         self._choices_sig: Optional[tuple] = None
         self._spell_catalog_sig: Optional[tuple] = None
         self._equip_catalog_sig: Optional[tuple] = None

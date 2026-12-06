@@ -126,7 +126,9 @@ def validate_character_for_pdf(
 
     if computed.spellcasting:
         sc = computed.spellcasting
-        combined = list(dict.fromkeys([*sc.granted_spell_ids, *state.known_spells]))
+        combined = repo.filter_spell_ids_for_ruleset(
+            [*sc.granted_spell_ids, *state.known_spells], state.ruleset
+        )
         cantrip_cnt = 0
         leveled_cnt = 0
         for sid in combined:
@@ -144,8 +146,14 @@ def validate_character_for_pdf(
     return missing
 
 
-def _all_character_spells(state: CharacterState, computed: ComputedCharacter) -> list[str]:
+def _all_character_spells(
+    state: CharacterState,
+    computed: ComputedCharacter,
+    repo: Optional[ContentRepository] = None,
+) -> list[str]:
     granted = computed.spellcasting.granted_spell_ids if computed.spellcasting else []
+    if repo is not None:
+        return repo.filter_spell_ids_for_ruleset([*granted, *state.known_spells], state.ruleset)
     return list(dict.fromkeys([*granted, *state.known_spells]))
 
 
@@ -1371,9 +1379,12 @@ def _compute_weapon_attack_and_damage(
     else:
         atk_mod = str_mod
 
+    from .engine import _element_enhancement_bonus
+
     prof = is_equipment_proficient(el, computed, repo) if el is not None else None
     pb_add = computed.proficiency_bonus if prof is not False else 0
-    atk_bonus = atk_mod + pb_add + int(wpn.magic_bonus or 0)
+    eff_magic = max(int(wpn.magic_bonus or 0), _element_enhancement_bonus(el))
+    atk_bonus = atk_mod + pb_add + eff_magic
 
     dmg = el.setters.get("damage", "") if el else ""
     dmg_type = (el.setters.get("damage_type", "") if el else "").lower()
@@ -1383,7 +1394,7 @@ def _compute_weapon_attack_and_damage(
         "slashing": "slash.",
     }.get(dmg_type, dmg_type[:6])
 
-    dmg_mod = atk_mod + int(wpn.magic_bonus or 0)
+    dmg_mod = atk_mod + eff_magic
     if dmg:
         if dmg_mod > 0:
             dmg_str = f"{dmg}+{dmg_mod}"
@@ -1603,7 +1614,7 @@ def _build_5e_field_map(
         )
         prepared_set = set(state.prepared_spells) | set(sc.always_prepared_spell_ids)
         grouped: dict[int, list[tuple[str, bool]]] = {lvl: [] for lvl in range(10)}
-        for sid in _all_character_spells(state, computed):
+        for sid in _all_character_spells(state, computed, repo):
             sel = repo.get(sid)
             sname = sel.name if sel else sid
             lvl_str = sel.setters.get("level", "0") if sel else "0"
@@ -2267,7 +2278,7 @@ def export_55e_overlay_pdf(
                         _draw_text(painter, sx, sy, 15.1, 10.4, str(cnt), size=8.0, bold=True, align=Qt.AlignmentFlag.AlignCenter)
 
             # Cantrips & Prepared Spells table (30 rows, exact 19.72 pt row pitch + C/R/M diamonds)
-            for idx, sid in enumerate(_all_character_spells(state, computed)[:30]):
+            for idx, sid in enumerate(_all_character_spells(state, computed, repo)[:30]):
                 sel = repo.get(sid)
                 sname = sel.name if sel else sid
                 lvl = sel.setters.get("level", "0") if sel else "0"
@@ -2426,7 +2437,7 @@ def build_sheet_html(
         for it in state.inventory
     )
     spells_txt = ", ".join(
-        (repo.get(sid).name if repo.get(sid) else sid) for sid in _all_character_spells(state, computed)
+        (repo.get(sid).name if repo.get(sid) else sid) for sid in _all_character_spells(state, computed, repo)
     )
 
     return f"""

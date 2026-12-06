@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from typing import Optional
 
 from PySide6.QtCore import QSize, Qt
@@ -203,6 +204,9 @@ class EquipmentTabMixin:
         self.tbl_inventory.setHorizontalHeaderLabels(
             ["Item", "Type", "Qty", "Equipped", "Attuned", "Weight", "Container", "Notes / Charges"]
         )
+        self.tbl_inventory.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tbl_inventory.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.tbl_inventory.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         inv_hdr = self.tbl_inventory.horizontalHeader()
         inv_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for col in range(1, 8):
@@ -216,6 +220,8 @@ class EquipmentTabMixin:
         inv_row_h = max(42, round(42 * self.config.ui_scale))
         inv_vh.setMinimumSectionSize(inv_row_h)
         inv_vh.setDefaultSectionSize(inv_row_h)
+        self.tbl_inventory.currentCellChanged.connect(self._on_inventory_preview)
+        self.tbl_inventory.cellClicked.connect(self._on_inventory_preview)
         self.tbl_inventory.cellDoubleClicked.connect(lambda _r, _c: self._edit_selected_inventory_item())
         inv_layout.addWidget(self.tbl_inventory)
 
@@ -417,6 +423,7 @@ class EquipmentTabMixin:
                     self.state.inventory[r_idx].equipped = bool(checked)
                     self._mark_dirty()
                     self._recalculate_and_refresh()
+                    self._show_inventory_item_details(r_idx)
 
                 return _on_eq
 
@@ -451,6 +458,7 @@ class EquipmentTabMixin:
                     self.state.inventory[r_idx].attuned = want
                     self._mark_dirty()
                     self._recalculate_and_refresh()
+                    self._show_inventory_item_details(r_idx)
 
                 return _on_att
 
@@ -518,16 +526,11 @@ class EquipmentTabMixin:
             self.state.currency[coin] = spn.value()
         self._mark_dirty()
 
-    def _on_equip_preview(
-        self, row: int, _col: int, _prev_row: int = -1, _prev_col: int = -1
-    ) -> None:
-        if row < 0 or row >= self.tbl_equip_catalog.rowCount():
-            return
-        name_item = self.tbl_equip_catalog.item(row, 1)
-        eid = name_item.data(Qt.ItemDataRole.UserRole) if name_item else ""
-        el = self.repo.get(eid or "")
-        if el:
-            w = parse_weight_lb(el)
+    def _render_item_details_html(
+        self, el: Optional[Element], inv: Optional[InventoryItem] = None
+    ) -> str:
+        if el is not None:
+            w = inv.weight if (inv is not None and inv.weight > 0) else parse_weight_lb(el)
             cost = el.setters.get("cost", "")
             cur = el.setters.get("currency", "")
             cost_txt = f"{cost} {cur}".strip() if cost else "—"
@@ -542,10 +545,87 @@ class EquipmentTabMixin:
                 extra += " | Proficiency: Proficient"
             elif prof_status is False:
                 extra += " | Proficiency: Not Proficient"
-            body = el.description_html or el.sheet_description or "<p>No description available.</p>"
-            self.equip_desc_browser.setHtml(
-                f"<h3>{el.name}</h3><p style='color:#7dd3fc;'>{el.type} — {el.source}{extra}</p>{body}"
+
+            meta_lines: list[str] = []
+            if inv is not None:
+                status_tags = [t for t in ("Equipped" if inv.equipped else "", "Attuned" if inv.attuned else "") if t]
+                meta_lines.append(f"<b>Quantity:</b> {inv.quantity}")
+                if status_tags:
+                    meta_lines.append(f"<b>Status:</b> {', '.join(status_tags)}")
+                if inv.container:
+                    meta_lines.append(f"<b>Container:</b> {html.escape(inv.container)}")
+                if inv.max_charges > 0 or inv.charges > 0:
+                    meta_lines.append(f"<b>Charges:</b> {inv.charges} / {inv.max_charges or inv.charges}")
+                if inv.magic_bonus:
+                    meta_lines.append(f"<b>Magic Bonus:</b> +{inv.magic_bonus}")
+                if inv.enchantment:
+                    meta_lines.append(f"<b>Enchantment:</b> {html.escape(inv.enchantment)}")
+                if inv.notes:
+                    meta_lines.append(f"<b>Notes:</b> {html.escape(inv.notes)}")
+
+            title = inv.name if inv is not None else el.name
+            meta_html = ("<p>" + " &bull; ".join(meta_lines) + "</p>") if meta_lines else ""
+            resolved = getattr(getattr(self, "computed", None), "resolved_descriptions", {}).get(el.id, "")
+            body = resolved or el.description_html or el.sheet_description or "<p>No description available.</p>"
+            return (
+                f"<h3>{html.escape(title)}</h3>"
+                f"<p style='color:#7dd3fc;'>{html.escape(el.type)} — {html.escape(el.source)}{html.escape(extra)}</p>"
+                f"{meta_html}{body}"
             )
+
+        if inv is not None:
+            meta_parts = [f"Category: {html.escape(inv.category or 'Item')}", f"Qty: {inv.quantity}"]
+            if inv.weight > 0:
+                meta_parts.append(f"Weight: {inv.weight:.1f} lb")
+            if inv.container:
+                meta_parts.append(f"Container: {html.escape(inv.container)}")
+            if inv.equipped:
+                meta_parts.append("Equipped")
+            if inv.attuned:
+                meta_parts.append("Attuned")
+            extra_lines: list[str] = []
+            if inv.max_charges > 0 or inv.charges > 0:
+                extra_lines.append(f"<p><b>Charges:</b> {inv.charges} / {inv.max_charges or inv.charges}</p>")
+            if inv.magic_bonus:
+                extra_lines.append(f"<p><b>Magic Bonus:</b> +{inv.magic_bonus}</p>")
+            if inv.enchantment:
+                extra_lines.append(f"<p><b>Enchantment:</b> {html.escape(inv.enchantment)}</p>")
+            if inv.notes:
+                extra_lines.append(f"<p>{html.escape(inv.notes)}</p>")
+            body = "".join(extra_lines) or "<p>No description available.</p>"
+            return (
+                f"<h3>{html.escape(inv.name)}</h3>"
+                f"<p style='color:#7dd3fc;'>{' | '.join(meta_parts)}</p>{body}"
+            )
+        return "<p>No description available.</p>"
+
+    def _show_inventory_item_details(self, orig_idx: int) -> None:
+        if not (0 <= orig_idx < len(self.state.inventory)):
+            return
+        inv = self.state.inventory[orig_idx]
+        el = self.repo.get(inv.element_id) if inv.element_id else None
+        self.equip_desc_browser.setHtml(self._render_item_details_html(el, inv))
+
+    def _on_inventory_preview(
+        self, row: int, _col: int = 0, _prev_row: int = -1, _prev_col: int = -1
+    ) -> None:
+        if row < 0 or row >= self.tbl_inventory.rowCount():
+            return
+        name_it = self.tbl_inventory.item(row, 0)
+        orig_idx = name_it.data(Qt.ItemDataRole.UserRole) if name_it else row
+        if isinstance(orig_idx, int):
+            self._show_inventory_item_details(orig_idx)
+
+    def _on_equip_preview(
+        self, row: int, _col: int, _prev_row: int = -1, _prev_col: int = -1
+    ) -> None:
+        if row < 0 or row >= self.tbl_equip_catalog.rowCount():
+            return
+        name_item = self.tbl_equip_catalog.item(row, 1)
+        eid = name_item.data(Qt.ItemDataRole.UserRole) if name_item else ""
+        el = self.repo.get(eid or "")
+        if el:
+            self.equip_desc_browser.setHtml(self._render_item_details_html(el))
 
     def _on_equip_header_clicked(self, col: int) -> None:
         if col == self._equip_sort_col:

@@ -87,7 +87,7 @@ class CompanionsTabMixin:
             comp = CompanionState.from_dict(cdict)
             stats = compute_companion_stats(comp)
             it = QListWidgetItem(
-                f"{comp.name} ({comp.companion_type} • AC {stats['ac']} • HP {comp.max_hp})"
+                f"{comp.name} ({comp.companion_type} • AC {stats['ac']} • HP {stats['max_hp']})"
             )
             it.setData(Qt.ItemDataRole.UserRole, idx)
             self.lst_char_companions.addItem(it)

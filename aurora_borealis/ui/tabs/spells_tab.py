@@ -164,13 +164,24 @@ class SpellsTabMixin:
         # Keep columnCount == 6 for full test & UI compatibility
         self.tbl_spells = QTableWidget(0, 6)
         self.tbl_spells.setHorizontalHeaderLabels(["Spell", "Level", "School", "R / C", "Source / Status", "Prepared"])
+        self.tbl_spells.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tbl_spells.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.tbl_spells.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tbl_spells.setIconSize(QSize(48, 26))
-        self.tbl_spells.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.tbl_spells.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.tbl_spells.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.tbl_spells.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self.tbl_spells.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self.tbl_spells.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        k_hdr = self.tbl_spells.horizontalHeader()
+        k_hdr.setSectionsClickable(True)
+        k_hdr.setSortIndicatorShown(True)
+        k_hdr.setSortIndicator(
+            getattr(self, "_known_spell_sort_col", 1),
+            getattr(self, "_known_spell_sort_order", Qt.SortOrder.AscendingOrder),
+        )
+        k_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        k_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        k_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        k_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        k_hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        k_hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        k_hdr.sectionClicked.connect(self._on_known_spell_header_clicked)
         sp_vh = self.tbl_spells.verticalHeader()
         sp_vh.setVisible(False)
         sp_vh.setDefaultSectionSize(max(34, round(34 * self.config.ui_scale)))
@@ -203,7 +214,9 @@ class SpellsTabMixin:
 
     def _spell_counts(self) -> tuple[int, int, list[str]]:
         granted = self.computed.spellcasting.granted_spell_ids if self.computed.spellcasting else []
-        combined = list(dict.fromkeys([*granted, *self.state.known_spells]))
+        combined = self.repo.filter_spell_ids_for_ruleset(
+            [*granted, *self.state.known_spells], self.state.ruleset
+        )
         cantrips = 0
         leveled = 0
         for sid in combined:
@@ -321,7 +334,7 @@ class SpellsTabMixin:
             if hasattr(self, "cmb_known_spell_filter")
             else "all"
         )
-        shown_ids: list[str] = []
+        row_entries: list[tuple[str, Optional[Element], int, str, str, bool, bool, str, bool, bool]] = []
         for sid in combined:
             el = self.repo.get(sid)
             is_ap = sid in always_prep_set
@@ -334,35 +347,13 @@ class SpellsTabMixin:
                 continue
             if known_filter == "ritual" and not (el and is_spell_ritual(el)):
                 continue
-            shown_ids.append(sid)
 
-        sp_sb = self.tbl_spells.verticalScrollBar()
-        prev_sp_scroll = sp_sb.value() if sp_sb is not None else 0
-        self.tbl_spells.setUpdatesEnabled(False)
-        self.tbl_spells.setRowCount(len(shown_ids))
-
-        for row, sid in enumerate(shown_ids):
-            el = self.repo.get(sid)
-            name_item = QTableWidgetItem(el.name if el else sid)
-            name_item.setData(Qt.ItemDataRole.UserRole, sid)
-            lvl = str(el.setters.get("level", "0")) if el else "?"
-            lvl_item = QTableWidgetItem(_spell_level_icon(lvl), "Cantrip" if lvl == "0" else f"Lv {lvl}")
+            name_str = el.name if el else sid
+            lvl_raw = str(el.setters.get("level", "0")).strip() if el else "0"
+            lvl_num = int(lvl_raw) if lvl_raw.isdigit() else 99
             school = spell_school(el) if el else ""
-            school_item = QTableWidgetItem(
-                _spell_school_icon(school), school.title() if school else "—"
-            )
             is_rit = is_spell_ritual(el) if el else False
             is_conc = is_spell_concentration(el) if el else False
-            tags_txt = "/".join(p for p in ("R" if is_rit else "", "C" if is_conc else "") if p)
-            tags_item = QTableWidgetItem(_spell_tags_icon(is_rit, is_conc), tags_txt)
-            tags_item.setToolTip(
-                ", ".join(p for p in ("Ritual" if is_rit else "", "Concentration" if is_conc else "") if p)
-                or "Standard"
-            )
-            self.tbl_spells.setItem(row, 0, name_item)
-            self.tbl_spells.setItem(row, 1, lvl_item)
-            self.tbl_spells.setItem(row, 2, school_item)
-            self.tbl_spells.setItem(row, 3, tags_item)
 
             src_cid = self.state.spell_sources.get(sid, "")
             src_el = self.repo.get(src_cid) if src_cid else None
@@ -382,8 +373,64 @@ class SpellsTabMixin:
                         )
                     )
                 )
-                status_tag = "[Prepared]" if sid in prepared_set else ("[Spellbook]" if lvl != "0" else "[Cantrip]")
+                status_tag = "[Prepared]" if sid in prepared_set else ("[Spellbook]" if lvl_raw != "0" else "[Cantrip]")
                 src_label = f"{base_src} {status_tag}"
+            row_entries.append((sid, el, lvl_num, name_str, school, is_rit, is_conc, src_label, is_ap, is_pr))
+
+        sort_col = getattr(self, "_known_spell_sort_col", 1)
+        sort_order = getattr(self, "_known_spell_sort_order", Qt.SortOrder.AscendingOrder)
+        reverse = sort_order == Qt.SortOrder.DescendingOrder
+        if sort_col == 0:
+            row_entries.sort(key=lambda r: (r[3].lower(), r[2]), reverse=reverse)
+        elif sort_col == 2:
+            row_entries.sort(key=lambda r: (r[4].lower(), r[2], r[3].lower()), reverse=reverse)
+        elif sort_col == 3:
+            row_entries.sort(
+                key=lambda r: ((2 if r[5] else 0) + (1 if r[6] else 0), r[2], r[3].lower()),
+                reverse=reverse,
+            )
+        elif sort_col == 4:
+            row_entries.sort(key=lambda r: (r[7].lower(), r[2], r[3].lower()), reverse=reverse)
+        elif sort_col == 5:
+            row_entries.sort(
+                key=lambda r: (0 if r[8] else (1 if r[9] else 2), r[2], r[3].lower()),
+                reverse=reverse,
+            )
+        else:
+            row_entries.sort(key=lambda r: (r[2], r[3].lower()), reverse=reverse)
+
+        prev_sel_row = self.tbl_spells.currentRow()
+        prev_sel_sid = ""
+        if 0 <= prev_sel_row < self.tbl_spells.rowCount():
+            prev_it = self.tbl_spells.item(prev_sel_row, 0)
+            prev_sel_sid = (prev_it.data(Qt.ItemDataRole.UserRole) or "") if prev_it else ""
+
+        sp_sb = self.tbl_spells.verticalScrollBar()
+        prev_sp_scroll = sp_sb.value() if sp_sb is not None else 0
+        self.tbl_spells.setUpdatesEnabled(False)
+        self.tbl_spells.setRowCount(len(row_entries))
+        restored_row = -1
+
+        for row, (sid, el, _lvl_num, name_str, school, is_rit, is_conc, src_label, _is_ap, _is_pr) in enumerate(row_entries):
+            if prev_sel_sid and sid == prev_sel_sid:
+                restored_row = row
+            name_item = QTableWidgetItem(name_str)
+            name_item.setData(Qt.ItemDataRole.UserRole, sid)
+            lvl = str(el.setters.get("level", "0")) if el else "?"
+            lvl_item = QTableWidgetItem(_spell_level_icon(lvl), "Cantrip" if lvl == "0" else f"Lv {lvl}")
+            school_item = QTableWidgetItem(
+                _spell_school_icon(school), school.title() if school else "—"
+            )
+            tags_txt = "/".join(p for p in ("R" if is_rit else "", "C" if is_conc else "") if p)
+            tags_item = QTableWidgetItem(_spell_tags_icon(is_rit, is_conc), tags_txt)
+            tags_item.setToolTip(
+                ", ".join(p for p in ("Ritual" if is_rit else "", "Concentration" if is_conc else "") if p)
+                or "Standard"
+            )
+            self.tbl_spells.setItem(row, 0, name_item)
+            self.tbl_spells.setItem(row, 1, lvl_item)
+            self.tbl_spells.setItem(row, 2, school_item)
+            self.tbl_spells.setItem(row, 3, tags_item)
             self.tbl_spells.setItem(row, 4, QTableWidgetItem(src_label))
 
             chk = QCheckBox()
@@ -463,8 +510,27 @@ class SpellsTabMixin:
         for r in range(self.tbl_spells.rowCount()):
             self.tbl_spells.setRowHeight(r, sp_row_h)
         self.tbl_spells.setUpdatesEnabled(True)
+        if restored_row >= 0:
+            self.tbl_spells.setCurrentCell(restored_row, 0)
         if sp_sb is not None:
             sp_sb.setValue(min(prev_sp_scroll, sp_sb.maximum()))
+
+    def _on_known_spell_header_clicked(self, col: int) -> None:
+        cur_col = getattr(self, "_known_spell_sort_col", 1)
+        cur_order = getattr(self, "_known_spell_sort_order", Qt.SortOrder.AscendingOrder)
+        if col == cur_col:
+            self._known_spell_sort_order = (
+                Qt.SortOrder.DescendingOrder
+                if cur_order == Qt.SortOrder.AscendingOrder
+                else Qt.SortOrder.AscendingOrder
+            )
+        else:
+            self._known_spell_sort_col = col
+            self._known_spell_sort_order = Qt.SortOrder.AscendingOrder
+        self.tbl_spells.horizontalHeader().setSortIndicator(
+            self._known_spell_sort_col, self._known_spell_sort_order
+        )
+        self._sync_spells_tab()
 
     def _on_spell_header_clicked(self, col: int) -> None:
         if col == self._spell_sort_col:

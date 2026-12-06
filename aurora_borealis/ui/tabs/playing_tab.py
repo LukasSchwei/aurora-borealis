@@ -1481,6 +1481,12 @@ class PlayingTabMixin:
         self.tbl_play_spells.setIconSize(QSize(40, 24))
         self.tbl_play_spells.verticalHeader().setVisible(False)
         psh = self.tbl_play_spells.horizontalHeader()
+        psh.setSectionsClickable(True)
+        psh.setSortIndicatorShown(True)
+        psh.setSortIndicator(
+            getattr(self, "_play_spell_sort_col", 1),
+            getattr(self, "_play_spell_sort_order", Qt.SortOrder.AscendingOrder),
+        )
         psh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         psh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         psh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
@@ -1488,6 +1494,7 @@ class PlayingTabMixin:
         psh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         psh.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
         self.tbl_play_spells.setColumnWidth(5, 92)
+        psh.sectionClicked.connect(self._on_play_spell_header_clicked)
         self.tbl_play_spells.currentCellChanged.connect(self._on_play_spell_selected)
         spl_l.addWidget(self.tbl_play_spells, 1)
 
@@ -2207,12 +2214,34 @@ class PlayingTabMixin:
         self.btn_play_add_selected.setVisible(is_cat)
         self._sync_playing_spellbook_table()
 
+    def _on_play_spell_header_clicked(self, col: int) -> None:
+        if col == 5:
+            return
+        cur_col = getattr(self, "_play_spell_sort_col", 1)
+        cur_order = getattr(self, "_play_spell_sort_order", Qt.SortOrder.AscendingOrder)
+        if col == cur_col:
+            self._play_spell_sort_order = (
+                Qt.SortOrder.DescendingOrder
+                if cur_order == Qt.SortOrder.AscendingOrder
+                else Qt.SortOrder.AscendingOrder
+            )
+        else:
+            self._play_spell_sort_col = col
+            self._play_spell_sort_order = Qt.SortOrder.AscendingOrder
+        self.tbl_play_spells.horizontalHeader().setSortIndicator(
+            self._play_spell_sort_col, self._play_spell_sort_order
+        )
+        self._sync_playing_spellbook_table()
+
     def _spellbook_rows(self) -> list[tuple[str, Optional[Element], int, bool, bool]]:
         sc = self.computed.spellcasting
         granted = sc.granted_spell_ids if sc else []
         always_prep = set(sc.always_prepared_spell_ids if sc else [])
         prepared_set = set(self.state.prepared_spells)
-        combined = list(dict.fromkeys([*granted, *self.state.known_spells, *self.state.prepared_spells]))
+        combined = self.repo.filter_spell_ids_for_ruleset(
+            [*granted, *self.state.known_spells, *self.state.prepared_spells],
+            self.state.ruleset,
+        )
 
         search_q = self.txt_play_spell_search.text().strip().lower()
         lvl_flt = self.cmb_play_spell_level.currentData() or ""
@@ -2233,7 +2262,28 @@ class PlayingTabMixin:
                 continue
             rows.append((sid, el, lvl_i, is_prep, is_ap))
 
-        rows.sort(key=lambda item: (item[2], (item[1].name if item[1] else item[0]).lower()))
+        sort_col = getattr(self, "_play_spell_sort_col", 1)
+        sort_order = getattr(self, "_play_spell_sort_order", Qt.SortOrder.AscendingOrder)
+        reverse = sort_order == Qt.SortOrder.DescendingOrder
+        if sort_col == 0:
+            rows.sort(key=lambda item: ((item[1].name if item[1] else item[0]).lower(), item[2]), reverse=reverse)
+        elif sort_col == 2:
+            rows.sort(
+                key=lambda item: ((item[1].setters.get("time", "") if item[1] else "").lower(), item[2], (item[1].name if item[1] else item[0]).lower()),
+                reverse=reverse,
+            )
+        elif sort_col == 3:
+            rows.sort(
+                key=lambda item: ((item[1].setters.get("range", "") if item[1] else "").lower(), item[2], (item[1].name if item[1] else item[0]).lower()),
+                reverse=reverse,
+            )
+        elif sort_col == 4:
+            rows.sort(
+                key=lambda item: (0 if item[4] else (1 if item[3] else 2), item[2], (item[1].name if item[1] else item[0]).lower()),
+                reverse=reverse,
+            )
+        else:
+            rows.sort(key=lambda item: (item[2], (item[1].name if item[1] else item[0]).lower()), reverse=reverse)
         return rows
 
     def _catalog_spell_rows(self) -> list[tuple[str, Element, int]]:
@@ -2254,7 +2304,21 @@ class PlayingTabMixin:
             if not self._matches_play_spell_filters(el.id, el, lvl_i, search_q.lower(), lvl_flt, tag_flt):
                 continue
             rows.append((el.id, el, lvl_i))
-        rows.sort(key=lambda item: (item[2], item[1].name.lower()))
+
+        sort_col = getattr(self, "_play_spell_sort_col", 1)
+        sort_order = getattr(self, "_play_spell_sort_order", Qt.SortOrder.AscendingOrder)
+        reverse = sort_order == Qt.SortOrder.DescendingOrder
+        known_set = set(self.state.known_spells) | set(sc.granted_spell_ids if sc else [])
+        if sort_col == 0:
+            rows.sort(key=lambda item: (item[1].name.lower(), item[2]), reverse=reverse)
+        elif sort_col == 2:
+            rows.sort(key=lambda item: (spell_school(item[1]).lower(), item[2], item[1].name.lower()), reverse=reverse)
+        elif sort_col == 3:
+            rows.sort(key=lambda item: (item[1].setters.get("time", "").lower(), item[2], item[1].name.lower()), reverse=reverse)
+        elif sort_col == 4:
+            rows.sort(key=lambda item: (0 if item[0] in known_set else 1, item[2], item[1].name.lower()), reverse=reverse)
+        else:
+            rows.sort(key=lambda item: (item[2], item[1].name.lower()), reverse=reverse)
         return rows[:350]
 
     def _matches_play_spell_filters(

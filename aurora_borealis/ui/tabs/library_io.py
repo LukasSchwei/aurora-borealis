@@ -347,7 +347,7 @@ class LibraryIOMixin(UpdaterMixin):
         if not self.confirm_leave_character():
             return
         self._editing_attached_companion_idx = None
-        comp = create_companion_from_template("wolf_companion")
+        comp = create_companion_from_template("custom")
         comp.name = "New Companion"
         self.companion_view.set_characters_dir(self._characters_dir())
         self.companion_view.load_companion(comp, path=None)

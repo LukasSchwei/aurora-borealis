@@ -939,6 +939,21 @@ class OverviewTabMixin:
         if self.state.ruleset == "5.5e" and self.state.background_id and not self.state.background_asi:
             allowed = get_55e_background_abilities(self.repo.get(self.state.background_id))
             self.state.background_asi = {allowed[0]: 2, allowed[1]: 1}
+        rs = self.state.ruleset
+        remap_cache: dict[str, str] = {}
+
+        def _remap_id(sid: str) -> str:
+            if sid not in remap_cache:
+                alt = self.repo.find_spell_for_ruleset(sid, rs)
+                remap_cache[sid] = alt.id if alt is not None else sid
+            return remap_cache[sid]
+
+        self.state.known_spells = list(dict.fromkeys(_remap_id(s) for s in self.state.known_spells))
+        self.state.prepared_spells = list(dict.fromkeys(_remap_id(s) for s in self.state.prepared_spells))
+        if self.state.spell_sources:
+            self.state.spell_sources = {_remap_id(k): v for k, v in self.state.spell_sources.items()}
+        if self.state.spellbook_notes:
+            self.state.spellbook_notes = {_remap_id(k): v for k, v in self.state.spellbook_notes.items()}
         self._choices_sig = None
         self._mark_dirty()
         self._recalculate_and_refresh()

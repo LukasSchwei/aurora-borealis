@@ -515,7 +515,9 @@ class CompanionEditorView(QWidget):
         for label, w, r, c in fields:
             idf.addWidget(QLabel(label), r, c)
             idf.addWidget(w, r, c + 1)
-            if isinstance(w, QLineEdit):
+            if w in (self.spn_ac, self.spn_max_hp):
+                w.valueChanged.connect(self._on_manual_combat_stat_changed)
+            elif isinstance(w, QLineEdit):
                 w.textChanged.connect(self._on_meta_changed)
             elif isinstance(w, QSpinBox):
                 w.valueChanged.connect(self._on_meta_changed)
@@ -577,17 +579,20 @@ class CompanionEditorView(QWidget):
         skl_v.addLayout(sk_txt_row)
         stl.addWidget(skills_box)
 
-        prof_box = QGroupBox("Senses, Languages && Immunities")
+        prof_box = QGroupBox("Senses, Languages && Defenses")
         pf = QFormLayout(prof_box)
         pf.setSpacing(8)
         self.txt_senses = QLineEdit()
         self.txt_languages = QLineEdit()
+        self.txt_dmg_res = QLineEdit()
+        self.txt_dmg_res.setPlaceholderText("e.g. Fire, Cold, Poison")
         self.txt_dmg_imm = QLineEdit()
         self.txt_cond_imm = QLineEdit()
-        for w in (self.txt_senses, self.txt_languages, self.txt_dmg_imm, self.txt_cond_imm):
+        for w in (self.txt_senses, self.txt_languages, self.txt_dmg_res, self.txt_dmg_imm, self.txt_cond_imm):
             w.textChanged.connect(self._on_meta_changed)
         pf.addRow("Senses:", self.txt_senses)
         pf.addRow("Languages:", self.txt_languages)
+        pf.addRow("Damage Resistances:", self.txt_dmg_res)
         pf.addRow("Damage Immunities:", self.txt_dmg_imm)
         pf.addRow("Condition Immunities:", self.txt_cond_imm)
         stl.addWidget(prof_box)
@@ -882,8 +887,8 @@ class CompanionEditorView(QWidget):
                     chk.setChecked(should_check)
                     chk.blockSignals(False)
 
-        self.spn_ac.setEnabled(not c.scale_with_owner or c.template_key == "custom")
-        self.spn_max_hp.setEnabled(not c.scale_with_owner or c.template_key == "custom")
+        self.spn_ac.setEnabled(True)
+        self.spn_max_hp.setEnabled(True)
         self._refresh_sheet_html()
 
     def _sync_ui(self) -> None:
@@ -931,6 +936,9 @@ class CompanionEditorView(QWidget):
                 self.cmb_ruleset.setCurrentIndex(rs_idx)
             self._set_line_edit_safe(self.txt_speed, c.speed)
             self._set_line_edit_safe(self.txt_hit_dice, c.hit_dice)
+            if c.scale_with_owner and c.template_key != "custom":
+                c.ac = int(stats["ac"])
+                c.max_hp = int(stats["max_hp"])
             self.spn_ac.setValue(max(1, min(30, c.ac)))
             self.spn_max_hp.setValue(max(1, min(999, c.max_hp)))
             self.spn_cur_hp.setValue(max(0, min(999, c.current_hp)))
@@ -943,6 +951,7 @@ class CompanionEditorView(QWidget):
             self._set_line_edit_safe(self.txt_skills, ", ".join(c.skill_profs))
             self._set_line_edit_safe(self.txt_senses, c.senses)
             self._set_line_edit_safe(self.txt_languages, c.languages)
+            self._set_line_edit_safe(self.txt_dmg_res, c.damage_resistances)
             self._set_line_edit_safe(self.txt_dmg_imm, c.damage_immunities)
             self._set_line_edit_safe(self.txt_cond_imm, c.condition_immunities)
             if not self.txt_notes.hasFocus() and self.txt_notes.toPlainText() != c.notes:
@@ -1021,6 +1030,26 @@ class CompanionEditorView(QWidget):
         self._dirty = True
         self._sync_ui()
 
+    def _on_manual_combat_stat_changed(self) -> None:
+        if self._updating:
+            return
+        if self.comp.scale_with_owner and self.comp.template_key != "custom":
+            scaled = compute_companion_stats(self.comp)
+            sender = self.sender()
+            if sender is self.spn_max_hp:
+                self.spn_ac.blockSignals(True)
+                self.spn_ac.setValue(max(1, min(30, int(scaled["ac"]))))
+                self.spn_ac.blockSignals(False)
+            elif sender is self.spn_ac:
+                self.spn_max_hp.blockSignals(True)
+                self.spn_max_hp.setValue(max(1, min(999, int(scaled["max_hp"]))))
+                self.spn_max_hp.blockSignals(False)
+            self.chk_scale.blockSignals(True)
+            self.chk_scale.setChecked(False)
+            self.chk_scale.blockSignals(False)
+            self.comp.scale_with_owner = False
+        self._on_meta_changed()
+
     def _on_meta_changed(self) -> None:
         if self._updating:
             return
@@ -1054,6 +1083,7 @@ class CompanionEditorView(QWidget):
         ]
         c.senses = self.txt_senses.text().strip()
         c.languages = self.txt_languages.text().strip()
+        c.damage_resistances = self.txt_dmg_res.text().strip()
         c.damage_immunities = self.txt_dmg_imm.text().strip()
         c.condition_immunities = self.txt_cond_imm.text().strip()
         c.notes = self.txt_notes.toPlainText()
@@ -1061,6 +1091,15 @@ class CompanionEditorView(QWidget):
         self._updating = True
         try:
             stats = compute_companion_stats(c)
+            if c.scale_with_owner and c.template_key != "custom":
+                c.ac = int(stats["ac"])
+                c.max_hp = int(stats["max_hp"])
+                self.spn_ac.blockSignals(True)
+                self.spn_ac.setValue(max(1, min(30, c.ac)))
+                self.spn_ac.blockSignals(False)
+                self.spn_max_hp.blockSignals(True)
+                self.spn_max_hp.setValue(max(1, min(999, c.max_hp)))
+                self.spn_max_hp.blockSignals(False)
             self._sync_derived_displays(stats)
         finally:
             self._updating = False

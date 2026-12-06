@@ -547,6 +547,79 @@ def _convert_items(data: dict) -> list[etree._Element]:
             etree.SubElement(setters, "set", name="versatile").text = str(it["dmg2"])
         if it.get("range"):
             etree.SubElement(setters, "set", name="range").text = str(it["range"])
+
+        def _parse_int_bonus(raw_v: Any) -> int:
+            if isinstance(raw_v, (int, float)):
+                return int(raw_v)
+            if isinstance(raw_v, str):
+                m_b = re.search(r"([+-]?\d+)", raw_v)
+                if m_b:
+                    return int(m_b.group(1))
+            return 0
+
+        bonus_wpn = _parse_int_bonus(it.get("bonusWeapon") or it.get("bonusWeaponAttack"))
+        bonus_ac = _parse_int_bonus(it.get("bonusAc"))
+        if bonus_wpn > 0:
+            etree.SubElement(setters, "set", name="enhancement").text = str(bonus_wpn)
+        elif bonus_ac > 0 and is_armor:
+            etree.SubElement(setters, "set", name="enhancement").text = str(bonus_ac)
+
+        item_rules: list[tuple[str, str, str]] = []
+        ab_spec = it.get("ability")
+        if isinstance(ab_spec, dict):
+            static_ab = ab_spec.get("static")
+            if isinstance(static_ab, dict):
+                for short_ab, full_ab in _ABILITY_FULL.items():
+                    s_val = static_ab.get(short_ab)
+                    if isinstance(s_val, int) and s_val > 0:
+                        item_rules.append((f"{full_ab}:score:set", str(s_val), "base"))
+            for short_ab, full_ab in _ABILITY_FULL.items():
+                d_val = ab_spec.get(short_ab)
+                if isinstance(d_val, int) and d_val != 0:
+                    item_rules.append((full_ab, str(d_val), ""))
+
+        bonus_spell_atk = _parse_int_bonus(it.get("bonusSpellAttack"))
+        bonus_spell_dc = _parse_int_bonus(it.get("bonusSpellSaveDc"))
+        if bonus_spell_atk > 0 or bonus_spell_dc > 0:
+            desc_plain = re.sub(r"<[^>]+>", " ", etree.tostring(el, encoding="unicode") or "").lower()
+            req_attune = str(it.get("reqAttune") or "").lower()
+            scope_blob = f"{req_attune} {desc_plain}"
+            cls_matches: list[str] = []
+            for cname in (
+                "artificer", "bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "warlock", "wizard"
+            ):
+                if re.search(rf"\b{cname}\b", scope_blob):
+                    cls_matches.append(cname)
+            scoped_by_spells = bool(re.search(r"of\s+your\s+[a-z,\s]+?\s+spells\b", desc_plain))
+            btag = name.lower()
+            if scoped_by_spells and cls_matches:
+                for cname in cls_matches:
+                    if bonus_spell_atk > 0:
+                        item_rules.append((f"{cname}:spellcasting:attack", str(bonus_spell_atk), btag))
+                    if bonus_spell_dc > 0:
+                        item_rules.append((f"{cname}:spellcasting:dc", str(bonus_spell_dc), btag))
+            else:
+                if bonus_spell_atk > 0:
+                    item_rules.append(("spellcasting:attack", str(bonus_spell_atk), btag))
+                if bonus_spell_dc > 0:
+                    item_rules.append(("spellcasting:dc", str(bonus_spell_dc), btag))
+
+        if bonus_ac > 0 and not is_armor:
+            item_rules.append(("ac:misc", str(bonus_ac), ""))
+        bonus_save = _parse_int_bonus(it.get("bonusSavingThrow"))
+        if bonus_save != 0:
+            item_rules.append(("saving throws:misc", str(bonus_save), ""))
+        bonus_chk = _parse_int_bonus(it.get("bonusAbilityCheck"))
+        if bonus_chk != 0:
+            item_rules.append(("skills:misc", str(bonus_chk), ""))
+
+        if item_rules:
+            rules_node = etree.SubElement(el, "rules")
+            for st_name, st_val, st_bonus in item_rules:
+                attrs = {"name": st_name, "value": st_val}
+                if st_bonus:
+                    attrs["bonus"] = st_bonus
+                etree.SubElement(rules_node, "stat", **attrs)
         out.append(el)
     return out
 
