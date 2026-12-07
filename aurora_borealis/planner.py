@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from .engine import FULL_CASTER_SLOTS
 from .level_up import is_asi_level
 from .loader import ContentRepository
@@ -101,7 +103,9 @@ def summarize_build_plan(plan: list[dict], repo: ContentRepository) -> dict:
             pact_lvl += cnt
         elif any(k in cl_low for k in ("bard", "cleric", "druid", "sorcerer", "wizard")):
             mc_caster_lvl += cnt
-        elif any(k in cl_low for k in ("paladin", "ranger", "artificer")):
+        elif "artificer" in cl_low:
+            mc_caster_lvl += math.ceil(cnt / 2)
+        elif any(k in cl_low for k in ("paladin", "ranger")):
             mc_caster_lvl += cnt // 2
 
     mc_caster_lvl = min(20, mc_caster_lvl)

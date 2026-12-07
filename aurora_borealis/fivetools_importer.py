@@ -33,6 +33,7 @@ OFFICIAL_5ETOOLS_SOURCES: set[str] = {
     "MPMM",
     "SCAG",
     "ERLW",
+    "EFA",
     "GGR",
     "MOT",
     "VRGR",
@@ -699,6 +700,14 @@ def _convert_classes(data: dict) -> list[etree._Element]:
                     etree.SubElement(rules, "grant", type="Proficiency", id="ID_PROFICIENCY_WEAPON_PROFICIENCY_SIMPLE_WEAPONS")
                 if "martial" in wl:
                     etree.SubElement(rules, "grant", type="Proficiency", id="ID_PROFICIENCY_WEAPON_PROFICIENCY_MARTIAL_WEAPONS")
+            for tool_raw in sp_profs.get("tools", []) or []:
+                tl = str(tool_raw).lower()
+                if "thieves" in tl:
+                    etree.SubElement(rules, "grant", type="Proficiency", id="ID_PROFICIENCY_TOOL_PROFICIENCY_THIEVES_TOOLS")
+                if "tinker" in tl:
+                    etree.SubElement(rules, "grant", type="Proficiency", id="ID_PROFICIENCY_TOOL_PROFICIENCY_TINKERS_TOOLS")
+                if "artisan" in tl:
+                    etree.SubElement(rules, "select", type="Proficiency", name=f"Artisan Tool, {name}", supports="Artisan tools")
             for sk_entry in sp_profs.get("skills", []) or []:
                 if isinstance(sk_entry, dict) and isinstance(sk_entry.get("choose"), dict):
                     ch = sk_entry["choose"]
@@ -717,7 +726,13 @@ def _convert_classes(data: dict) -> list[etree._Element]:
 
         if cls.get("spellcastingAbility"):
             ab_full = _ABILITY_FULL.get(str(cls["spellcastingAbility"]).lower(), "Intelligence").capitalize()
-            sc = etree.SubElement(el, "spellcasting", name=name, ability=ab_full)
+            sc_attrs: dict[str, str] = {"name": name, "ability": ab_full}
+            nl = name.lower()
+            if nl in ("artificer", "cleric", "druid", "paladin", "wizard"):
+                sc_attrs["prepare"] = "true"
+            if nl in ("artificer", "bard", "cleric", "druid", "wizard"):
+                sc_attrs["allowRituals"] = "true"
+            sc = etree.SubElement(el, "spellcasting", **sc_attrs)
             etree.SubElement(sc, "list").text = name
         out.append(el)
 

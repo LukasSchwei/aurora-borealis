@@ -139,6 +139,8 @@ class Element:
     sheet_usage: str = ""
     sheet_alt: str = ""
     sheet_descriptions: list[tuple[int, str]] = field(default_factory=list)
+    requirements: str = ""
+    prerequisite: str = ""
 
 
 @dataclass(slots=True)

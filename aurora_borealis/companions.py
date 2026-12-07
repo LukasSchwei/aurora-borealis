@@ -535,14 +535,31 @@ def create_companion_from_template(
     actual_key = template_key if template_key in COMPANION_TEMPLATES else "custom"
     tpl = COMPANION_TEMPLATES[actual_key]
     owner_lvl = owner_state.level if owner_state else 1
+    if actual_key in ("steel_defender", "homunculus", "eldritch_cannon") and owner_comp is not None:
+        art_lvls = [
+            clvl for _cid, cname, clvl in owner_comp.class_levels if "artificer" in cname.lower()
+        ]
+        if art_lvls:
+            owner_lvl = max(art_lvls)
     owner_pb = owner_comp.proficiency_bonus if owner_comp else 2
     owner_sc = owner_comp.spellcasting if owner_comp else None
     owner_atk = owner_sc.attack_bonus if owner_sc else (owner_pb + 3)
-    owner_mod = owner_sc.ability_mod if owner_sc else 3
+    if actual_key in ("steel_defender", "homunculus", "eldritch_cannon") and owner_comp is not None:
+        owner_mod = owner_comp.ability_modifiers.get("intelligence", owner_sc.ability_mod if owner_sc else 3)
+    else:
+        owner_mod = owner_sc.ability_mod if owner_sc else 3
 
     ac_val = tpl["ac_base"] + (owner_pb if tpl.get("ac_pb") else 0)
+    if actual_key == "steel_defender" and owner_lvl >= 15:
+        ac_val += 2
     hp_val = tpl["hp_base"] + tpl.get("hp_per_lvl", 0) * owner_lvl + (owner_mod if tpl.get("hp_add_mod") else 0)
     hp_val = max(1, hp_val)
+    if actual_key == "homunculus":
+        hit_dice_str = f"{max(1, owner_lvl)}d4"
+    elif tpl.get("hp_per_lvl", 0) > 0:
+        hit_dice_str = f"{max(1, owner_lvl)}d8"
+    else:
+        hit_dice_str = "1d4"
 
     return CompanionState(
         name=tpl["name"],
@@ -561,7 +578,7 @@ def create_companion_from_template(
         ac=ac_val,
         max_hp=hp_val,
         current_hp=hp_val,
-        hit_dice=f"{max(1, owner_lvl)}d8" if tpl.get("hp_per_lvl", 0) > 0 else "1d4",
+        hit_dice=hit_dice_str,
         speed=tpl["speed"],
         abilities=dict(tpl["abilities"]),
         saving_throw_profs=list(tpl.get("saving_throw_profs", [])),
@@ -583,6 +600,8 @@ def compute_companion_stats(comp: CompanionState) -> dict:
     eff_hp = comp.max_hp
     if comp.scale_with_owner and tpl is not None and comp.template_key != "custom":
         eff_ac = tpl["ac_base"] + (pb if tpl.get("ac_pb") else 0)
+        if comp.template_key == "steel_defender" and comp.owner_level >= 15:
+            eff_ac += 2
         eff_hp = max(
             1,
             tpl["hp_base"]
@@ -596,7 +615,12 @@ def compute_companion_stats(comp: CompanionState) -> dict:
         for ab in ABILITIES
     }
     skills = {
-        sk_name: mods[ab] + (pb if sk_name in comp.skill_profs else 0)
+        sk_name: mods[ab]
+        + (
+            (2 * pb if (sk_name == "Perception" and comp.template_key in ("steel_defender", "homunculus")) else pb)
+            if sk_name in comp.skill_profs
+            else 0
+        )
         for sk_name, ab in SKILLS
     }
     passive_perc = 10 + skills.get("Perception", mods["wisdom"])

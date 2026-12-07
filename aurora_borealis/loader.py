@@ -28,13 +28,13 @@ from .models import (
 )
 from .paths import get_cache_dir
 
-_CACHE_SCHEMA_VERSION = 5
+_CACHE_SCHEMA_VERSION = 6
 _MIN_FILES_FOR_DEFAULT_CACHE = 20
 _PARALLEL_PARSE_THRESHOLD = 16
 
 _RE_2024_TOKEN = re.compile(r"(?:^|[^0-9])2024(?:$|[^0-9])")
 _RE_X_SOURCE_TOKEN = re.compile(
-    r"(?:^|[^a-z0-9])(xphb|xdmg|xmm|phb24|phb'24|phb\s*'?\s*24|dmg24|mm24|onednd)(?:$|[^a-z0-9])"
+    r"(?:^|[^a-z0-9])(xphb|xdmg|xmm|efa|phb24|phb'24|phb\s*'?\s*24|dmg24|mm24|onednd)(?:$|[^a-z0-9])"
 )
 _EDITION_SUFFIX_RE = re.compile(
     r"\s*[\(\[]\s*(?:2024|5\.5e|5\.5|2014|5e|xphb|xdmg|xmm|revised)\s*[\)\]]\s*$",
@@ -49,7 +49,7 @@ def canonical_edition_name(name: str) -> str:
 
 
 def is_55e_element(el: Element) -> bool:
-    """Return True if *el* belongs to D&D 5.5e (2024 Revised / XPHB / XDMG / XMM)."""
+    """Return True if *el* belongs to D&D 5.5e (2024 Revised / XPHB / XDMG / XMM / EFA)."""
     src = (el.source or "").lower()
     eid = (el.id or "").upper()
     sups = " ".join(el.supports).lower()
@@ -60,6 +60,7 @@ def is_55e_element(el: Element) -> bool:
         "5.5e" in combined
         or "srd 5.2" in combined
         or "one d&d" in combined
+        or "forge of the artificer" in combined
         or "(2024)" in name_low
         or "(5.5e)" in name_low
     ):
@@ -74,6 +75,8 @@ def is_55e_element(el: Element) -> bool:
         or eid.endswith("_XDMG")
         or "_XMM_" in eid
         or eid.endswith("_XMM")
+        or "_EFA_" in eid
+        or eid.endswith("_EFA")
         or "_2024_" in eid
         or eid.endswith("_2024")
         or "_55E_" in eid
@@ -382,6 +385,8 @@ class ContentRepository:
             elems = list(self._type_by_id.get(etype, {}).values())
             elems.sort(key=lambda e: (e.name.lower(), e.id))
             self.by_type[etype] = elems
+        if affected_types is None or "Spell" in types_to_sync:
+            self._inherit_55e_spell_class_tags()
         self._keys_55e = {
             (el.type.lower(), canonical_edition_name(el.name))
             for elems in self.by_type.values()
@@ -389,6 +394,52 @@ class ContentRepository:
             if is_55e_element(el)
         }
         self._match_cache.clear()
+
+    def _inherit_55e_spell_class_tags(self) -> None:
+        """Copy missing class support tags from 5e spells onto same-named 5.5e spells."""
+        spell_classes_canon = {
+            "artificer": "Artificer",
+            "bard": "Bard",
+            "cleric": "Cleric",
+            "druid": "Druid",
+            "paladin": "Paladin",
+            "ranger": "Ranger",
+            "sorcerer": "Sorcerer",
+            "warlock": "Warlock",
+            "wizard": "Wizard",
+        }
+        spells = self.by_type.get("Spell", [])
+        if not spells:
+            return
+        tags_by_name: dict[str, list[str]] = {}
+        for sp in spells:
+            if is_55e_element(sp):
+                continue
+            cname = canonical_edition_name(sp.name)
+            if not cname:
+                continue
+            bucket = tags_by_name.setdefault(cname, [])
+            seen_low = {t.lower() for t in bucket}
+            for sup in sp.supports:
+                sl = sup.strip().lower()
+                if sl in spell_classes_canon and sl not in seen_low:
+                    bucket.append(spell_classes_canon[sl])
+                    seen_low.add(sl)
+
+        for sp in spells:
+            if not is_55e_element(sp):
+                continue
+            existing_low = {s.strip().lower() for s in sp.supports if s.strip()}
+            if existing_low & set(spell_classes_canon.keys()):
+                continue
+            inherited = tags_by_name.get(canonical_edition_name(sp.name))
+            if not inherited:
+                continue
+            for tag in inherited:
+                if tag.lower() not in existing_low:
+                    sp.supports.append(tag)
+                    existing_low.add(tag.lower())
+            self._index_element_metadata(sp)
 
     @staticmethod
     def _compute_element_metadata(el: Element) -> tuple[str, frozenset[str]]:
@@ -987,6 +1038,9 @@ class ContentRepository:
                 stat_rules=mc_stats,
             )
 
+        requirements = (node.findtext("requirements") or "").strip()
+        prerequisite = (node.findtext("prerequisite") or "").strip()
+
         return Element(
             id=el_id,
             name=name,
@@ -1005,6 +1059,8 @@ class ContentRepository:
             sheet_usage=sheet_usage,
             sheet_alt=sheet_alt,
             sheet_descriptions=sheet_descriptions,
+            requirements=requirements,
+            prerequisite=prerequisite,
         )
 
     def get(self, element_id: str) -> Optional[Element]:

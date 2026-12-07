@@ -1381,9 +1381,35 @@ def _compute_weapon_attack_and_damage(
 
     from .engine import _element_enhancement_bonus
 
+    eff_magic = max(int(wpn.magic_bonus or 0), _element_enhancement_bonus(el))
+
+    granted_els = getattr(computed, "granted_elements", ()) or ()
+    has_battle_ready = any(
+        "battle ready" in (ge.name or "").lower() or "battle_ready" in (ge.id or "").lower()
+        for ge in granted_els
+    )
+    has_armorer_model = any(
+        k in (ge.name or "").lower() or k in (ge.id or "").lower()
+        for ge in granted_els
+        for k in ("armor model", "arcane armor", "thunder gauntlets", "lightning launcher")
+    )
+    int_mod = computed.ability_modifiers["intelligence"]
+    is_magic_weapon = (
+        eff_magic > 0
+        or (el is not None and el.type == "Magic Item")
+        or any(
+            kw in f"{wpn.name} {getattr(wpn, 'enchantment', '')} {getattr(wpn, 'notes', '')}".lower()
+            for kw in ("infusion", "infused", "magic")
+        )
+    )
+    wpn_name_low = f"{wpn.name} {el.name if el else ''}".lower()
+    if (has_battle_ready and is_magic_weapon) or (
+        has_armorer_model and ("thunder gauntlet" in wpn_name_low or "lightning launcher" in wpn_name_low)
+    ):
+        atk_mod = max(atk_mod, int_mod)
+
     prof = is_equipment_proficient(el, computed, repo) if el is not None else None
     pb_add = computed.proficiency_bonus if prof is not False else 0
-    eff_magic = max(int(wpn.magic_bonus or 0), _element_enhancement_bonus(el))
     atk_bonus = atk_mod + pb_add + eff_magic
 
     dmg = el.setters.get("damage", "") if el else ""

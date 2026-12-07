@@ -30,6 +30,10 @@ from .models import (
 )
 from .rules_55e import (
     WEAPON_MASTERY_DESCRIPTIONS,
+    artificer_cantrips_known,
+    artificer_infusions_known,
+    artificer_max_attuned_items,
+    artificer_max_infused_items,
     check_55e_heavy_weapon_requirement,
     compute_weapon_mastery_limit,
     exhaustion_55e_penalty,
@@ -411,7 +415,13 @@ MULTICLASS_PREREQUISITES: dict[str, list[list[tuple[str, int]]]] = {
 }
 
 MULTICLASS_PROFICIENCY_FALLBACK: dict[str, list[str]] = {
-    "artificer": ["ID_PROFICIENCY_ARMOR_PROFICIENCY_LIGHT_ARMOR", "ID_PROFICIENCY_ARMOR_PROFICIENCY_MEDIUM_ARMOR", "ID_PROFICIENCY_ARMOR_PROFICIENCY_SHIELDS"],
+    "artificer": [
+        "ID_PROFICIENCY_ARMOR_PROFICIENCY_LIGHT_ARMOR",
+        "ID_PROFICIENCY_ARMOR_PROFICIENCY_MEDIUM_ARMOR",
+        "ID_PROFICIENCY_ARMOR_PROFICIENCY_SHIELDS",
+        "ID_PROFICIENCY_TOOL_PROFICIENCY_THIEVES_TOOLS",
+        "ID_PROFICIENCY_TOOL_PROFICIENCY_TINKERS_TOOLS",
+    ],
     "barbarian": ["ID_PROFICIENCY_ARMOR_PROFICIENCY_SHIELDS", "ID_PROFICIENCY_WEAPON_PROFICIENCY_SIMPLE_WEAPONS", "ID_PROFICIENCY_WEAPON_PROFICIENCY_MARTIAL_WEAPONS"],
     "bard": ["ID_PROFICIENCY_ARMOR_PROFICIENCY_LIGHT_ARMOR"],
     "cleric": ["ID_PROFICIENCY_ARMOR_PROFICIENCY_LIGHT_ARMOR", "ID_PROFICIENCY_ARMOR_PROFICIENCY_MEDIUM_ARMOR", "ID_PROFICIENCY_ARMOR_PROFICIENCY_SHIELDS"],
@@ -425,6 +435,16 @@ MULTICLASS_PROFICIENCY_FALLBACK: dict[str, list[str]] = {
     "warlock": ["ID_PROFICIENCY_ARMOR_PROFICIENCY_LIGHT_ARMOR", "ID_PROFICIENCY_WEAPON_PROFICIENCY_SIMPLE_WEAPONS"],
     "wizard": [],
 }
+
+def _multiclass_proficiency_fallback_ids(class_name: str) -> list[str]:
+    key = (class_name or "").strip().lower()
+    if key in MULTICLASS_PROFICIENCY_FALLBACK:
+        return MULTICLASS_PROFICIENCY_FALLBACK[key]
+    for known_key, pids in MULTICLASS_PROFICIENCY_FALLBACK.items():
+        if known_key in key:
+            return pids
+    return []
+
 
 _KNOWN_CASTER_CLASS_NAMES = {
     "artificer",
@@ -441,6 +461,24 @@ _KNOWN_CASTER_CLASS_NAMES = {
 
 def ability_modifier(score: int) -> int:
     return (score - 10) // 2
+
+
+def compute_max_attuned_items(
+    state: CharacterState,
+    repo: ContentRepository,
+    stats: Optional[dict[str, float]] = None,
+) -> int:
+    """Return the character's attunement limit (3, scaling up for Artificers)."""
+    limit = 3
+    for cl in state.normalized_classes():
+        cel = repo.get(cl.class_id)
+        if cel and "artificer" in cel.name.lower():
+            limit = max(limit, artificer_max_attuned_items(cl.level))
+    if stats:
+        stat_max = int(round(stats.get("attunement:max", 0.0)))
+        if stat_max > limit:
+            limit = stat_max
+    return limit
 
 
 def parse_weight_lb(el: Optional[Element]) -> float:
@@ -1376,7 +1414,7 @@ class RulesEngine:
                 seed_ids.append(eid)
 
         # Level marker element IDs in Aurora (e.g. ID_INTERNAL_LEVEL_1 .. N)
-        granted_ids: set[str] = set()
+        granted_ids: set[str] = {"ID_INTERNAL_OPTION_ALLOW_FEATS"}
         for lvl in range(1, total_level + 1):
             granted_ids.add(f"ID_INTERNAL_LEVEL_{lvl}")
             level_el = self.repo.get(f"ID_INTERNAL_LEVEL_{lvl}")
@@ -1439,6 +1477,7 @@ class RulesEngine:
         active_selections: list[ActiveSelection] = []
         seen_select_keys: set[str] = set()
         seen_asi_levels: set[tuple[str, int]] = set()
+        req_gated_selects: dict[str, tuple[str, str, int]] = {}
 
         def add_synthetic_asi(
             cid: str,
@@ -1577,10 +1616,16 @@ class RulesEngine:
                     if g.id.startswith("ID_PROFICIENCY_SAVINGTHROW_"):
                         continue
                     if is_multiclass_block is False and g.level == 1 and g.type == "Proficiency":
-                        # If class XML provides a <multiclass> block, let that handle MC proficiencies
+                        # If class XML provides a <multiclass> block with Proficiency rules, let that handle MC proficiencies
                         src_el = self.repo.get(source_id)
                         if src_el and src_el.multiclass is not None:
-                            continue
+                            mc_has_profs = any(
+                                mg.type == "Proficiency" for mg in src_el.multiclass.grant_rules
+                            ) or any(
+                                ms.type == "Proficiency" for ms in src_el.multiclass.select_rules
+                            )
+                            if mc_has_profs:
+                                continue
                 if not self._check_requirement(
                     g.requirements, granted_ids, eff_level, state.abilities, equip_tags, class_level_by_name
                 ):
@@ -1629,6 +1674,12 @@ class RulesEngine:
             for idx, sel in enumerate(select_rules):
                 sel_level = sel.level
                 if (
+                    sel_level == 16
+                    and "artificer infusion" in sel.name.lower()
+                    and "(level 16)" in sel.name.lower()
+                ):
+                    sel_level = 18
+                if (
                     state.ruleset == "5.5e"
                     and sel.type == "Archetype"
                     and sel_level < 3
@@ -1652,6 +1703,27 @@ class RulesEngine:
                         continue
 
                 key = self.selection_key(source_id, sel.type, sel.name, sel.level, idx)
+                chosen = state.selections.get(key, [])
+                chosen_set = {c for c in chosen if c}
+
+                def _filter_matches_by_reqs(raw_matches: list[Element]) -> list[Element]:
+                    if sel.type not in ("Class Feature", "Archetype Feature", "Spell", "Option"):
+                        return raw_matches
+                    return [
+                        m
+                        for m in raw_matches
+                        if not m.requirements
+                        or m.id in chosen_set
+                        or self._check_requirement(
+                            m.requirements,
+                            granted_ids,
+                            eff_level,
+                            state.abilities,
+                            equip_tags,
+                            class_level_by_name,
+                        )
+                    ]
+
                 options: list[tuple[str, str]] = []
                 if key not in seen_select_keys:
                     seen_select_keys.add(key)
@@ -1682,7 +1754,12 @@ class RulesEngine:
                                     else _synthetic_asi_options(self.repo, sel.number, supports_expr)
                                 )
                         else:
-                            matches = self.repo.find_matching(sel.type, supports_expr, ruleset=state.ruleset)
+                            raw_matches = self.repo.find_matching(sel.type, supports_expr, ruleset=state.ruleset)
+                            if sel.type in ("Class Feature", "Archetype Feature", "Spell", "Option") and any(
+                                bool(m.requirements) for m in raw_matches
+                            ):
+                                req_gated_selects[key] = (sel.type, supports_expr, eff_level)
+                            matches = _filter_matches_by_reqs(raw_matches)
                             options = [(m.id, m.name) for m in matches]
                     active_selections.append(
                         ActiveSelection(
@@ -1696,8 +1773,14 @@ class RulesEngine:
                 else:
                     existing_sel = next((a for a in active_selections if a.key == key), None)
                     if existing_sel is not None:
+                        if key in req_gated_selects:
+                            g_type, g_sup, _g_lvl = req_gated_selects[key]
+                            raw_matches = self.repo.find_matching(g_type, g_sup, ruleset=state.ruleset)
+                            new_opts = [(m.id, m.name) for m in _filter_matches_by_reqs(raw_matches)]
+                            if new_opts != existing_sel.options:
+                                existing_sel.options = new_opts
+                                local_changed = True
                         options = existing_sel.options
-                chosen = state.selections.get(key, [])
                 if not chosen and sel.default and sel.type != "List":
                     def_raw = sel.default.strip()
                     def_low = def_raw.lower()
@@ -1802,8 +1885,19 @@ class RulesEngine:
                             is_multiclass_block=True,
                         ):
                             changed = True
+                        mc_has_profs = any(
+                            mg.type == "Proficiency" for mg in mc.grant_rules
+                        ) or any(
+                            ms.type == "Proficiency" for ms in mc.select_rules
+                        )
+                        if not mc_has_profs:
+                            for pid in _multiclass_proficiency_fallback_ids(el.name):
+                                if pid not in seen_elements and self.repo.get(pid) is not None:
+                                    granted_ids.add(pid)
+                                    add_element(pid)
+                                    changed = True
                     else:
-                        for pid in MULTICLASS_PROFICIENCY_FALLBACK.get(el.name.lower(), []):
+                        for pid in _multiclass_proficiency_fallback_ids(el.name):
                             if pid not in seen_elements and self.repo.get(pid) is not None:
                                 granted_ids.add(pid)
                                 add_element(pid)
@@ -2125,6 +2219,10 @@ class RulesEngine:
                 for (sname, _bonus), bval in typed_max.items():
                     if sname == name:
                         total += bval
+                if name == "attunement:current":
+                    total += initial_stats.get("attunement:current", 0.0)
+                elif name == "attunement:max":
+                    total = max(total, initial_stats.get("attunement:max", 0.0))
                 new_stats[name] = total
 
             if state.ruleset == "5.5e":
@@ -2233,10 +2331,14 @@ class RulesEngine:
             class_level_by_name[cname.lower()] = cl.level
             class_levels_out.append((cl.class_id, cname, cl.level))
 
+        attuned_count = sum(1 for it in state.inventory if it.attuned and it.quantity > 0)
+        max_attuned = compute_max_attuned_items(state, self.repo)
         proficiency_bonus = 2 + (total_level - 1) // 4
         seed_stats: dict[str, float] = {
             "level": float(total_level),
             "proficiency": float(proficiency_bonus),
+            "attunement:current": float(attuned_count),
+            "attunement:max": float(max_attuned),
         }
         for cname_l, clvl in class_level_by_name.items():
             seed_stats[f"level:{cname_l}"] = float(clvl)
@@ -2258,6 +2360,30 @@ class RulesEngine:
             class_level_by_name,
             total_level,
         )
+
+        artificer_level = max(
+            (clvl for _cid, cname, clvl in class_levels_out if "artificer" in cname.lower()),
+            default=0,
+        )
+        if artificer_level >= 2 and stats.get("item infusions:max", 0.0) <= 0.0:
+            has_armor_mods = artificer_level >= 9 and any(
+                "armor modifications" in e.name.lower() for e in elements
+            )
+            stats["item infusions:max"] = float(
+                artificer_max_infused_items(artificer_level, has_armor_mods)
+            )
+        if artificer_level >= 20 and attuned_count > 0:
+            has_soul_save_rules = any(
+                sr.name.strip().lower() == "strength:save:misc"
+                and "attunement:current" in sr.value.strip().lower()
+                for e in elements
+                for sr in e.stat_rules
+            )
+            if not has_soul_save_rules:
+                cap_att = max(3, int(round(stats.get("attunement:max", float(max_attuned)))))
+                soul_bonus = float(min(attuned_count, cap_att))
+                for ab in ABILITIES:
+                    stats[f"{ab}:save:misc"] = stats.get(f"{ab}:save:misc", 0.0) + soul_bonus
 
         ability_bonuses: dict[str, int] = {}
         ability_totals: dict[str, int] = {}
@@ -2701,10 +2827,25 @@ class RulesEngine:
                     f"{'Unlimited (Override)' if state.has_override('override_weapon_mastery') else weapon_mastery_limit} mastered"
                 )
             for cid, cname, clvl in class_levels_out:
-                if "monk" in cname.lower():
+                cname_l = cname.lower()
+                if "monk" in cname_l:
                     ruleset_55e_notes.append(
                         f"Monk Martial Arts Die (5.5e): {monk_martial_arts_die_55e(clvl)}"
                     )
+                elif "artificer" in cname_l:
+                    has_armor_mods = clvl >= 9 and any(
+                        "armor modifications" in e.name.lower() for e in elements
+                    )
+                    plans_known = artificer_infusions_known(clvl)
+                    max_items = artificer_max_infused_items(clvl, has_armor_mods)
+                    max_att = artificer_max_attuned_items(clvl)
+                    note = (
+                        f"Artificer (5.5e): {plans_known} Plans Known • "
+                        f"{max_items} Replicated Items • {max_att} Attunements"
+                    )
+                    if clvl >= 6:
+                        note += " • Tool Expertise (2× PB)"
+                    ruleset_55e_notes.append(note)
             if state.exhaustion_level > 0:
                 ruleset_55e_notes.append(
                     f"Exhaustion Lv {state.exhaustion_level}: {exhaustion_d20_penalty} to d20 Tests, "
@@ -2993,6 +3134,8 @@ class RulesEngine:
             if max_cantrips == 0 and "paladin" not in cname_l and "ranger" not in cname_l:
                 if caster_type == "third":
                     max_cantrips = 3 if cls_lvl >= 10 else (2 if cls_lvl >= 3 else 0)
+                elif "artificer" in cname_l:
+                    max_cantrips = artificer_cantrips_known(cls_lvl)
                 elif "sorcerer" in cname_l:
                     max_cantrips = 6 if cls_lvl >= 10 else (5 if cls_lvl >= 4 else 4)
                 elif any(k in cname_l for k in ("wizard", "cleric")):
@@ -3005,7 +3148,14 @@ class RulesEngine:
                 if "druid" in cname_l and state.primal_order_55e == "magician":
                     max_cantrips += 1
 
-            is_prepare = True if state.ruleset == "5.5e" else base_sc.prepare
+            is_prepare = (
+                True
+                if (
+                    state.ruleset == "5.5e"
+                    or any(k in cname_l for k in ("artificer", "cleric", "druid", "paladin", "wizard"))
+                )
+                else base_sc.prepare
+            )
             max_known_spells: Optional[int] = None
             if "wizard" in cname_l:
                 max_known_spells = max(select_known, 6 + 2 * max(0, cls_lvl - 1))
@@ -3024,7 +3174,7 @@ class RulesEngine:
                         max_prepared_spells = prep_55e
                 if max_prepared_spells is None:
                     if caster_type in ("half", "half_up"):
-                        max_prepared_spells = max(1, ab_mod + max(1, cls_lvl // 2))
+                        max_prepared_spells = max(1, ab_mod + (cls_lvl // 2))
                     else:
                         max_prepared_spells = max(1, ab_mod + cls_lvl)
 

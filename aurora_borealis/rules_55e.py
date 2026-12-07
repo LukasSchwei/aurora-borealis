@@ -352,6 +352,7 @@ _HALF_55E_PREPARED: dict[int, int] = {
 }
 
 PREPARED_SPELLS_55E: dict[str, dict[int, int]] = {
+    "artificer": _HALF_55E_PREPARED,
     "cleric": _FULL_55E_PREPARED,
     "druid": _FULL_55E_PREPARED,
     "bard": _BARD_55E_PREPARED,
@@ -370,6 +371,69 @@ def get_55e_prepared_spells(class_name: str, class_level: int) -> Optional[int]:
         if key in cname:
             return tbl.get(lvl)
     return None
+
+
+def artificer_cantrips_known(artificer_level: int) -> int:
+    """Return official 5e & 5.5e Artificer cantrips known for *artificer_level*."""
+    lvl = max(0, int(artificer_level))
+    if lvl >= 14:
+        return 4
+    if lvl >= 10:
+        return 3
+    if lvl >= 1:
+        return 2
+    return 0
+
+
+def artificer_infusions_known(artificer_level: int) -> int:
+    """Return official Artificer Infusions / Magic Item Plans known for *artificer_level*."""
+    lvl = max(0, int(artificer_level))
+    if lvl >= 18:
+        return 12
+    if lvl >= 14:
+        return 10
+    if lvl >= 10:
+        return 8
+    if lvl >= 6:
+        return 6
+    if lvl >= 2:
+        return 4
+    return 0
+
+
+def artificer_max_infused_items(
+    artificer_level: int,
+    has_armor_modifications: bool = False,
+) -> int:
+    """Return max active Infused Items / Replicated Magic Items for *artificer_level*."""
+    lvl = max(0, int(artificer_level))
+    if lvl >= 18:
+        base = 6
+    elif lvl >= 14:
+        base = 5
+    elif lvl >= 10:
+        base = 4
+    elif lvl >= 6:
+        base = 3
+    elif lvl >= 2:
+        base = 2
+    else:
+        return 0
+    if has_armor_modifications and lvl >= 9:
+        base += 2
+    return base
+
+
+def artificer_max_attuned_items(artificer_level: int) -> int:
+    """Return Artificer attunement slot limit (Magic Item Adept/Savant/Master)."""
+    lvl = max(0, int(artificer_level))
+    if lvl >= 18:
+        return 6
+    if lvl >= 14:
+        return 5
+    if lvl >= 10:
+        return 4
+    return 3
 
 
 DIVINE_ORDER_55E: dict[str, str] = {

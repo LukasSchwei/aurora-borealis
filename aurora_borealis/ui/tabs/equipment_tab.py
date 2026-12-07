@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...engine import is_equipment_proficient, parse_weight_lb
+from ...engine import compute_max_attuned_items, is_equipment_proficient, parse_weight_lb
 from ...equipment import (
     deduct_currency,
     element_cost_cp,
@@ -275,16 +275,11 @@ class EquipmentTabMixin:
         return tab
 
     def _max_attuned_items(self) -> int:
-        for cl in self.state.normalized_classes():
-            cel = self.repo.get(cl.class_id)
-            if cel and "artificer" in cel.name.lower():
-                if cl.level >= 18:
-                    return 6
-                if cl.level >= 14:
-                    return 5
-                if cl.level >= 10:
-                    return 4
-        return 3
+        return compute_max_attuned_items(
+            self.state,
+            self.repo,
+            getattr(self.computed, "stats", None),
+        )
 
     def _sync_equipment_tab(self) -> None:
         for coin, spn in self.cur_spins.items():
