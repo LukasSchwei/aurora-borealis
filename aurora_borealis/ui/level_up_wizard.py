@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import html
 import random
 from typing import Optional
 
@@ -60,6 +61,7 @@ from ..loader import ContentRepository
 from ..models import ABILITIES, ABILITY_ABBR, ActiveSelection, CharacterState, ClassSpellcasting, ComputedCharacter, Element
 from .icons import apply_button_icon, refresh_themed_icons
 from .ui_helpers import configure_dropdown_combo, ensure_widgets_fit, fit_button, install_global_wheel_filter
+from .widgets.catalog_selector import ChoiceCatalogCombo, ChoiceCatalogPanel
 
 
 class LevelUpWizardDialog(QDialog):
@@ -88,6 +90,7 @@ class LevelUpWizardDialog(QDialog):
         self._draft_state: CharacterState = copy.deepcopy(state)
         self._draft_comp: ComputedCharacter = self._before_comp
         self._updating = False
+        self._active_choice_panel: Optional[ChoiceCatalogPanel] = None
 
         # Transient wizard selections layered cleanly over _before_state
         self._wizard_selections: dict[str, list[str]] = {}
@@ -671,6 +674,35 @@ class LevelUpWizardDialog(QDialog):
                 out.append(active_sel)
         return out
 
+    def _on_choice_panel_expanding(self, panel: ChoiceCatalogPanel) -> None:
+        prev = getattr(self, "_active_choice_panel", None)
+        if prev is not None and prev is not panel:
+            try:
+                prev.set_expanded(False)
+            except RuntimeError:
+                pass
+        self._active_choice_panel = panel
+
+    def _preview_wizard_choice_option(self, opt_id: str, opt_name: str, rule_name: str = "") -> None:
+        if not opt_id:
+            return
+        el = self.repo.get(opt_id)
+        if el is not None:
+            body = el.description_html or el.sheet_description or "<p>No description available.</p>"
+            prereq_html = (
+                f"<p style='color:#fbbf24;'><b>Prerequisite:</b> {html.escape(el.prerequisite)}</p>"
+                if el.prerequisite
+                else ""
+            )
+            self.feat_desc_browser.setHtml(
+                f"<h3>{html.escape(el.name)}</h3>"
+                f"<p style='color:#7dd3fc;'>{html.escape(el.type)} — {html.escape(el.source)}</p>"
+                f"{prereq_html}{body}"
+            )
+        else:
+            ctx = f"Choice: {html.escape(rule_name)}" if rule_name else "Character Choice Option"
+            self.feat_desc_browser.setHtml(f"<h3>{html.escape(opt_name or opt_id)}</h3><p>{ctx}</p>")
+
     def _render_selection_card(self, active_sel: ActiveSelection, target_layout: QVBoxLayout) -> None:
         eff_num = effective_selection_slot_count(active_sel, self._draft_state, self._draft_comp)
         filled = selection_filled_count(active_sel, self._draft_state, eff_num)
@@ -709,10 +741,13 @@ class LevelUpWizardDialog(QDialog):
             for sv in svals
             if sv
         }
+        parent_win = self.parent()
+        wiz_theme = getattr(getattr(parent_win, "config", None), "theme", "dark") if parent_win else "dark"
+        app = QApplication.instance()
+        wiz_scale = float(app.property("_aurora_ui_scale") or 1.0) if app is not None else 1.0
+
         for slot_idx in range(eff_num):
-            cmb = QComboBox()
-            configure_dropdown_combo(cmb, max_visible=14)
-            cmb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            cmb = ChoiceCatalogCombo()
             cmb.addItem("— Choose —", "")
             cur_val = slot_vals[slot_idx]
             same_sel_other = {slot_vals[i] for i in range(eff_num) if i != slot_idx and slot_vals[i]}
@@ -732,7 +767,27 @@ class LevelUpWizardDialog(QDialog):
                 if idx >= 0:
                     cmb.setCurrentIndex(idx)
 
-            def make_cb(skey: str, sidx: int, count: int, combo_ref: QComboBox, seed_vals: list[str]):
+            panel = ChoiceCatalogPanel(
+                cmb,
+                repo=self.repo,
+                theme=wiz_theme,
+                scale=wiz_scale,
+                on_preview=lambda oid, oname, rname=active_sel.rule.name: self._preview_wizard_choice_option(
+                    oid, oname, rname
+                ),
+                on_before_expand=self._on_choice_panel_expanding,
+                parent=card,
+            )
+            cmb.attach_panel(panel)
+
+            def make_cb(
+                skey: str,
+                sidx: int,
+                count: int,
+                combo_ref: QComboBox,
+                seed_vals: list[str],
+                rname_ref: str = active_sel.rule.name,
+            ):
                 def _changed(_i: int) -> None:
                     if self._updating:
                         return
@@ -745,17 +800,15 @@ class LevelUpWizardDialog(QDialog):
                         lst.append("")
                     lst[sidx] = val
                     self._wizard_selections[skey] = lst
-                    if val and val in self.repo.by_id:
-                        el = self.repo.by_id[val]
-                        self.feat_desc_browser.setHtml(
-                            f"<h3>{el.name}</h3>{el.description_html or el.sheet_description or ''}"
-                        )
+                    if val:
+                        self._preview_wizard_choice_option(val, combo_ref.currentText(), rname_ref)
                     self._rebuild_draft()
 
                 return _changed
 
             cmb.currentIndexChanged.connect(make_cb(active_sel.key, slot_idx, eff_num, cmb, slot_vals))
             vl.addWidget(cmb)
+            vl.addWidget(panel)
         target_layout.addWidget(card)
 
     def _refresh_features_page(self) -> None:
@@ -776,6 +829,7 @@ class LevelUpWizardDialog(QDialog):
 
         saved_scroll = self.choices_scroll.verticalScrollBar().value()
         self.choices_host.setUpdatesEnabled(False)
+        self._active_choice_panel = None
         self._clear_layout(self.choices_layout)
         sels = self._newly_unlocked_selections(spell_only=False)
         if not sels:
@@ -785,6 +839,7 @@ class LevelUpWizardDialog(QDialog):
         else:
             for active_sel in sels:
                 self._render_selection_card(active_sel, self.choices_layout)
+        ensure_widgets_fit(self.choices_host)
         self.choices_host.setUpdatesEnabled(True)
 
         def _restore_wiz_scroll() -> None:

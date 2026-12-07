@@ -251,6 +251,11 @@ QFrame#ChoiceCardPending {{
     border: 1.5px solid {t["warn_border"]};
     border-radius: {px(14)};
 }}
+QFrame#ChoicePickerPanel {{
+    background-color: {t["card_elev"]};
+    border: 1.5px solid {t["accent_border"]};
+    border-radius: {px(10)};
+}}
 QFrame#StatPillBox {{
     background-color: {t["card_elev"]};
     border: 1px solid {t["border_subtle"]};

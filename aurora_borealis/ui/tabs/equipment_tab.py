@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from ...engine import compute_max_attuned_items, is_equipment_proficient, parse_weight_lb
 from ...equipment import (
+    STARTING_EQUIPMENT_NOTE_PREFIX,
     deduct_currency,
     element_cost_cp,
     format_cp,
@@ -880,6 +881,12 @@ class EquipmentTabMixin:
             items, gold_gp, replace = dlg.selected_result()
             if replace:
                 self.state.inventory.clear()
+            elif items:
+                self.state.inventory = [
+                    it
+                    for it in self.state.inventory
+                    if not (it.notes or "").startswith(STARTING_EQUIPMENT_NOTE_PREFIX)
+                ]
             self.state.inventory.extend(items)
             if gold_gp > 0:
                 self.state.currency["gp"] = self.state.currency.get("gp", 0) + gold_gp

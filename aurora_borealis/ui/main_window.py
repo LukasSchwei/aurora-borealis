@@ -57,7 +57,7 @@ from .ui_helpers import (
     fit_button, install_global_wheel_filter, refit_buttons,
     refresh_spinbox_margins, set_global_ui_scale, suspend_style_events,
 )
-from .widgets.catalog_selector import _CatalogSelectorTab
+from .widgets.catalog_selector import ChoiceCatalogPanel, _CatalogSelectorTab
 from .widgets.hub_bar import build_builder_top_bar, build_hub_tab_bar
 from .widgets.item_icons import (
     _equip_rarity_icon, _equip_type_icon, _fmt_mod, _item_rarity_info,
@@ -357,6 +357,8 @@ class MainWindow(
         ):
             if view is not None and hasattr(view, "set_theme"):
                 view.set_theme(normalized)
+        for panel in self.findChildren(ChoiceCatalogPanel):
+            panel.set_theme(normalized)
 
     def apply_theme(self, theme: str, persist: bool = True) -> None:
         normalized = "light" if str(theme).lower() == "light" else "dark"
@@ -424,6 +426,8 @@ class MainWindow(
         for cat_tab in (getattr(self, "tab_race", None), getattr(self, "tab_class", None), getattr(self, "tab_background", None)):
             if cat_tab is not None and hasattr(cat_tab, "_item_delegate"):
                 cat_tab._item_delegate.set_scale(s)
+        for panel in self.findChildren(ChoiceCatalogPanel):
+            panel.set_scale(s)
         if hasattr(self, "sidebar_panel"):
             self.sidebar_panel.setMinimumWidth(round(265 * s))
             self.sidebar_panel.setMaximumWidth(round(340 * s))

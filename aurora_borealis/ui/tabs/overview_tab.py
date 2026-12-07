@@ -37,6 +37,7 @@ from ...engine import (
     sync_xp_to_level,
     xp_for_level,
 )
+from ...equipment import sync_class_starting_equipment
 from ...models import ABILITIES, ABILITY_ABBR, ClassLevel, deity_display_name
 from ...pdf_export import (
     _compute_weapon_attack_and_damage,
@@ -909,22 +910,25 @@ class OverviewTabMixin:
         self._recalculate_and_refresh()
 
     def select_class_by_id(self, class_id: str) -> None:
+        norm = self.state.normalized_classes()
+        old_primary = norm[0].class_id if norm else self.state.class_id
         if not class_id:
             self.state.classes = []
             self.state.class_id = ""
             self.state.level_order = []
         else:
-            norm = self.state.normalized_classes()
             if not norm:
                 self.state.classes = [ClassLevel(class_id, max(1, min(20, int(self.state.level or 1))))]
                 self.state.level_order = [class_id] * self.state.classes[0].level
             else:
-                old_primary = norm[0].class_id
                 norm = [cl for cl in norm if cl.class_id != class_id or cl.class_id == old_primary]
                 norm[0] = ClassLevel(class_id, norm[0].level)
                 self.state.classes = norm
                 self.state.level_order = [class_id if c == old_primary else c for c in self.state.level_order]
             self.state.sync_from_classes()
+        if class_id != old_primary:
+            cls_el = self.repo.get(class_id) if class_id else None
+            sync_class_starting_equipment(self.state, cls_el.name if cls_el else "", self.repo)
         self._mark_dirty()
         self._recalculate_and_refresh()
 

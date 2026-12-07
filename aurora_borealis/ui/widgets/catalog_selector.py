@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Iterable, Optional
 
-from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from ...loader import ContentRepository
 from ...models import Element
+from ..ui_helpers import configure_dropdown_combo
 
 _ROLE_STATE = Qt.ItemDataRole.UserRole + 1
 
@@ -419,3 +420,202 @@ class _CatalogSelectorTab(QWidget):
     def _clear_clicked(self) -> None:
         self._preview_id = ""
         self._on_clear_id()
+
+
+class ChoiceCatalogCombo(QComboBox):
+    """QComboBox whose popup opens an inline catalog-style ChoiceCatalogPanel."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._panel: Optional[ChoiceCatalogPanel] = None
+        configure_dropdown_combo(self, max_visible=14)
+
+    def attach_panel(self, panel: Optional[ChoiceCatalogPanel]) -> None:
+        self._panel = panel
+
+    def showPopup(self) -> None:
+        if self._panel is not None:
+            self._panel.toggle_expanded()
+            return
+        super().showPopup()
+
+    def hidePopup(self) -> None:
+        if self._panel is not None:
+            self._panel.set_expanded(False)
+        super().hidePopup()
+
+
+class ChoiceCatalogPanel(QFrame):
+    """Expandable catalog-style option picker paired with a ChoiceCatalogCombo."""
+
+    def __init__(
+        self,
+        combo: ChoiceCatalogCombo,
+        *,
+        repo: ContentRepository,
+        theme: str = "dark",
+        scale: float = 1.0,
+        on_preview=None,
+        on_before_expand=None,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("ChoicePickerPanel")
+        self._combo = combo
+        self._repo = repo
+        self._on_preview = on_preview
+        self._on_before_expand = on_before_expand
+        self._scale = max(0.8, min(1.2, float(scale)))
+        self._all_options: list[tuple[str, str]] = []
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+
+        self.txt_search = QLineEdit()
+        self.txt_search.setPlaceholderText("Search options…")
+        self.txt_search.textChanged.connect(self._refresh_list)
+        self.txt_search.returnPressed.connect(self._commit_highlighted)
+        self.txt_search.installEventFilter(self)
+        layout.addWidget(self.txt_search)
+
+        self.lst_options = QListWidget()
+        self._item_delegate = _CatalogItemDelegate(self.lst_options)
+        self._item_delegate.set_theme(theme)
+        self._item_delegate.set_scale(self._scale)
+        self.lst_options.setItemDelegate(self._item_delegate)
+        self.lst_options.setUniformItemSizes(True)
+        self.lst_options.setMouseTracking(True)
+        self.lst_options.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.lst_options.currentItemChanged.connect(self._handle_preview)
+        self.lst_options.itemClicked.connect(self._handle_preview)
+        self.lst_options.itemDoubleClicked.connect(lambda _item: self._commit_highlighted())
+        self.lst_options.installEventFilter(self)
+        layout.addWidget(self.lst_options)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
+        self.btn_select = QPushButton("Select")
+        self.btn_select.setObjectName("PrimaryBtn")
+        self.btn_select.clicked.connect(self._commit_highlighted)
+        self.btn_clear = QPushButton("Clear")
+        self.btn_clear.clicked.connect(self._clear_selection)
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(lambda: self.set_expanded(False))
+        btn_row.addWidget(self.btn_select)
+        btn_row.addWidget(self.btn_clear)
+        btn_row.addStretch(1)
+        btn_row.addWidget(self.btn_close)
+        layout.addLayout(btn_row)
+
+        self._combo.currentIndexChanged.connect(lambda _i: self.set_expanded(False))
+        self.setVisible(False)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.KeyPress and obj in (self.txt_search, self.lst_options):
+            key = event.key()
+            if key == Qt.Key.Key_Escape:
+                self.set_expanded(False)
+                return True
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and obj is self.lst_options:
+                self._commit_highlighted()
+                return True
+        return super().eventFilter(obj, event)
+
+    def is_expanded(self) -> bool:
+        return not self.isHidden()
+
+    def toggle_expanded(self) -> None:
+        self.set_expanded(not self.is_expanded())
+
+    def set_theme(self, theme: str) -> None:
+        self._item_delegate.set_theme(theme)
+        self.lst_options.viewport().update()
+
+    def set_scale(self, scale: float) -> None:
+        self._scale = max(0.8, min(1.2, float(scale)))
+        self._item_delegate.set_scale(self._scale)
+        self._update_list_height()
+        self.lst_options.viewport().update()
+
+    def set_expanded(self, expanded: bool) -> None:
+        if expanded:
+            if self._on_before_expand is not None:
+                self._on_before_expand(self)
+            self._all_options = []
+            for idx in range(self._combo.count()):
+                opt_id = self._combo.itemData(idx) or ""
+                if not opt_id:
+                    continue
+                self._all_options.append((str(opt_id), self._combo.itemText(idx)))
+            self.txt_search.blockSignals(True)
+            self.txt_search.clear()
+            self.txt_search.blockSignals(False)
+            self._refresh_list()
+            self.setVisible(True)
+            cur = self.lst_options.currentItem()
+            if cur is not None:
+                self._handle_preview(cur)
+            if len(self._all_options) > 6:
+                self.txt_search.setFocus()
+            else:
+                self.lst_options.setFocus()
+        else:
+            if not self.isHidden():
+                self.setVisible(False)
+
+    def _update_list_height(self) -> None:
+        row_h = round(34 * self._scale)
+        cnt = max(1, min(7, self.lst_options.count()))
+        self.lst_options.setFixedHeight(min(240, max(84, cnt * row_h + 12)))
+
+    def _refresh_list(self) -> None:
+        query = self.txt_search.text().strip().lower()
+        current_id = str(self._combo.currentData() or "")
+        self.lst_options.blockSignals(True)
+        self.lst_options.clear()
+        selected_item: Optional[QListWidgetItem] = None
+        for opt_id, opt_name in self._all_options:
+            if query and query not in opt_name.lower() and query not in opt_id.lower():
+                continue
+            it = QListWidgetItem(opt_name)
+            it.setData(Qt.ItemDataRole.UserRole, opt_id)
+            it.setData(_ROLE_STATE, "selected" if opt_id == current_id else "")
+            el = self._repo.get(opt_id)
+            if el and el.source:
+                it.setToolTip(f"{opt_name} ({el.source})")
+            self.lst_options.addItem(it)
+            if opt_id == current_id:
+                selected_item = it
+        if selected_item is not None:
+            self.lst_options.setCurrentItem(selected_item)
+        elif self.lst_options.count() > 0:
+            self.lst_options.setCurrentRow(0)
+        self.lst_options.blockSignals(False)
+        self._update_list_height()
+        if not self.isHidden():
+            self._handle_preview(self.lst_options.currentItem())
+
+    def _handle_preview(self, current: Optional[QListWidgetItem], *_args) -> None:
+        if current is None or self._on_preview is None:
+            return
+        opt_id = str(current.data(Qt.ItemDataRole.UserRole) or "")
+        if opt_id:
+            self._on_preview(opt_id, current.text())
+
+    def _commit_highlighted(self) -> None:
+        cur = self.lst_options.currentItem()
+        if cur is None:
+            self.set_expanded(False)
+            return
+        opt_id = str(cur.data(Qt.ItemDataRole.UserRole) or "")
+        self.set_expanded(False)
+        if opt_id:
+            idx = self._combo.findData(opt_id)
+            if idx >= 0:
+                self._combo.setCurrentIndex(idx)
+
+    def _clear_selection(self) -> None:
+        self.set_expanded(False)
+        if self._combo.count() > 0:
+            self._combo.setCurrentIndex(0)

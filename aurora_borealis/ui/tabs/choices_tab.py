@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer
@@ -34,7 +35,8 @@ from ...engine import (
 )
 from ...models import ActiveSelection
 from ..icons import apply_button_icon
-from ..ui_helpers import configure_dropdown_combo, ensure_widgets_fit
+from ..ui_helpers import ensure_widgets_fit
+from ..widgets.catalog_selector import ChoiceCatalogCombo, ChoiceCatalogPanel
 
 
 class ChoicesTabMixin:
@@ -71,7 +73,7 @@ class ChoicesTabMixin:
         rl.addWidget(self.lst_feats_browser, 1)
         self.choice_desc_browser = QTextBrowser()
         self.choice_desc_browser.setOpenExternalLinks(True)
-        rl.addWidget(self.choice_desc_browser, 1)
+        rl.addWidget(self.choice_desc_browser, 2)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(sel_group)
@@ -131,6 +133,7 @@ class ChoicesTabMixin:
         for c in containers:
             c.setUpdatesEnabled(False)
 
+        self._active_choice_panel = None
         self._clear_layout(self.selections_layout)
         self._clear_layout(self.tab_race.choices_layout)
         self._clear_layout(self.tab_class.choices_layout)
@@ -143,15 +146,39 @@ class ChoicesTabMixin:
             filled = selection_filled_count(active_sel, self.state, eff_num)
             if not is_selection_optional(active_sel.rule) and filled < eff_num:
                 pending_total += eff_num - filled
-            self._add_selection_widget(active_sel, filled, eff_num, self.selections_layout)
+            self._add_selection_widget(
+                active_sel,
+                filled,
+                eff_num,
+                self.selections_layout,
+                target_browser=self.choice_desc_browser,
+            )
 
             src_el = self.repo.get(active_sel.source_element_id)
             if active_sel.source_element_id == self.state.race_id or (src_el and src_el.type in ("Race", "Sub Race", "Racial Trait")):
-                self._add_selection_widget(active_sel, filled, eff_num, self.tab_race.choices_layout)
+                self._add_selection_widget(
+                    active_sel,
+                    filled,
+                    eff_num,
+                    self.tab_race.choices_layout,
+                    target_browser=self.tab_race.desc_browser,
+                )
             elif active_sel.source_element_id in active_class_ids or (src_el and src_el.type in ("Class", "Archetype", "Class Feature", "Archetype Feature")):
-                self._add_selection_widget(active_sel, filled, eff_num, self.tab_class.choices_layout)
+                self._add_selection_widget(
+                    active_sel,
+                    filled,
+                    eff_num,
+                    self.tab_class.choices_layout,
+                    target_browser=self.tab_class.desc_browser,
+                )
             elif active_sel.source_element_id == self.state.background_id or (src_el and src_el.type in ("Background", "Background Feature")):
-                self._add_selection_widget(active_sel, filled, eff_num, self.tab_background.choices_layout)
+                self._add_selection_widget(
+                    active_sel,
+                    filled,
+                    eff_num,
+                    self.tab_background.choices_layout,
+                    target_browser=self.tab_background.desc_browser,
+                )
 
         for c in containers:
             ensure_widgets_fit(c)
@@ -174,12 +201,59 @@ class ChoicesTabMixin:
             self.btn_card_choices.setText("4. Choices && Feats\n\nAll required choices resolved")
             apply_button_icon(self.btn_card_choices, "check", theme=self.config.theme, size=18, fixed_color="#34d399")
 
+    def _on_choice_panel_expanding(self, panel: ChoiceCatalogPanel) -> None:
+        prev = getattr(self, "_active_choice_panel", None)
+        if prev is not None and prev is not panel:
+            try:
+                prev.set_expanded(False)
+            except RuntimeError:
+                pass
+        self._active_choice_panel = panel
+
+    def _preview_choice_option(
+        self,
+        opt_id: str,
+        opt_name: str,
+        target_browser: Optional[QTextBrowser],
+        rule_name: str = "",
+    ) -> None:
+        browser = target_browser or self.choice_desc_browser
+        if browser is None or not opt_id:
+            return
+        desc_el = self.repo.get(opt_id) or get_synthetic_asi_element(opt_id)
+        if desc_el is not None:
+            resolved = getattr(self.computed, "resolved_descriptions", {}).get(desc_el.id, "")
+            body = resolved or desc_el.description_html or desc_el.sheet_description or "<p>No description available.</p>"
+            prereq_html = (
+                f"<p style='color:#fbbf24;'><b>Prerequisite:</b> {html.escape(desc_el.prerequisite)}</p>"
+                if desc_el.prerequisite
+                else ""
+            )
+            browser.setHtml(
+                f"<h3>{html.escape(desc_el.name)}</h3>"
+                f"<p style='color:#7dd3fc;'>{html.escape(desc_el.type)} — {html.escape(desc_el.source)}</p>"
+                f"{prereq_html}{body}"
+            )
+            return
+
+        if opt_id == ASI_MODE_PLUS2_ID:
+            body = "<p>Increase one ability score of your choice by 2 (maximum 20).</p>"
+        elif opt_id == ASI_MODE_PLUS1_PLUS1_ID:
+            body = "<p>Increase two different ability scores of your choice by 1 each (maximum 20).</p>"
+        elif opt_id == ASI_MODE_FEAT_ID:
+            body = "<p>Forgo the Ability Score Improvement to gain a Feat of your choice.</p>"
+        else:
+            ctx = f"Choice: {html.escape(rule_name)}" if rule_name else "Character Choice Option"
+            body = f"<p>{ctx}</p>"
+        browser.setHtml(f"<h3>{html.escape(opt_name or opt_id)}</h3>{body}")
+
     def _add_selection_widget(
         self,
         active_sel: ActiveSelection,
         filled: int,
         eff_num: int,
         target_layout: QVBoxLayout,
+        target_browser: Optional[QTextBrowser] = None,
     ) -> None:
         is_opt = is_selection_optional(active_sel.rule)
         is_complete = filled >= eff_num or is_opt
@@ -234,9 +308,9 @@ class ChoicesTabMixin:
                         other_sel_ids.add(sv)
 
         is_distinct_asi = active_sel.rule.supports == "AURORA_ASI_DISTINCT"
+        preview_browser = target_browser or self.choice_desc_browser
         for slot_idx in range(eff_num):
-            cmb = QComboBox()
-            configure_dropdown_combo(cmb, max_visible=14)
+            cmb = ChoiceCatalogCombo()
             cmb.addItem("— Choose —", "")
             current_val = slot_vals[slot_idx]
             same_sel_other = {
@@ -270,6 +344,19 @@ class ChoicesTabMixin:
                 if idx >= 0:
                     cmb.setCurrentIndex(idx)
 
+            panel = ChoiceCatalogPanel(
+                cmb,
+                repo=self.repo,
+                theme=self.config.theme,
+                scale=self.config.ui_scale,
+                on_preview=lambda oid, oname, tb=preview_browser, rname=active_sel.rule.name: self._preview_choice_option(
+                    oid, oname, tb, rname
+                ),
+                on_before_expand=self._on_choice_panel_expanding,
+                parent=card,
+            )
+            cmb.attach_panel(panel)
+
             def make_handler(
                 skey: str,
                 sidx: int,
@@ -277,6 +364,8 @@ class ChoicesTabMixin:
                 combo_ref: QComboBox,
                 seed_vals: list[str],
                 distinct_asi: bool = is_distinct_asi,
+                tb_ref: Optional[QTextBrowser] = preview_browser,
+                rname_ref: str = active_sel.rule.name,
             ):
                 def _on_changed(_idx: int) -> None:
                     if self._updating:
@@ -306,9 +395,7 @@ class ChoicesTabMixin:
                             self.state.selections.pop(f"{skey}{sfx}", None)
                     self._mark_dirty()
                     if val:
-                        desc_el = self.repo.by_id.get(val) or get_synthetic_asi_element(val)
-                        if desc_el is not None:
-                            self._show_element_description(desc_el, self.choice_desc_browser)
+                        self._preview_choice_option(val, combo_ref.currentText(), tb_ref, rname_ref)
                     self._recalculate_and_refresh()
 
                 return _on_changed
@@ -317,6 +404,7 @@ class ChoicesTabMixin:
                 make_handler(active_sel.key, slot_idx, eff_num, cmb, slot_vals)
             )
             vbox.addWidget(cmb)
+            vbox.addWidget(panel)
 
         target_layout.addWidget(card)
 

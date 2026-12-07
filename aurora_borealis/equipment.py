@@ -17,6 +17,8 @@ COIN_TO_CP: dict[str, int] = {
     "pp": 1000,
 }
 
+STARTING_EQUIPMENT_NOTE_PREFIX = "Starting Equipment ("
+
 DEFAULT_CONTAINERS: list[dict] = [
     {"name": "On Person", "ignore_weight": False, "notes": "Worn or carried directly"},
     {"name": "Backpack", "ignore_weight": False, "notes": "Standard pack"},
@@ -333,16 +335,22 @@ def _match_class_key(class_name: str) -> str:
     return ""
 
 
-def _resolve_item_by_name(name: str, repo: ContentRepository) -> Optional[Element]:
+def _resolve_item_by_name(
+    name: str,
+    repo: ContentRepository,
+    ruleset: Optional[str] = None,
+) -> Optional[Element]:
     target = name.strip().lower()
-    for etype in ("Weapon", "Armor", "Item", "Magic Item"):
-        for el in repo.of_type(etype):
-            if el.name.strip().lower() == target:
-                return el
-    for etype in ("Weapon", "Armor", "Item", "Magic Item"):
-        for el in repo.of_type(etype):
-            if target in el.name.strip().lower():
-                return el
+    pools = [ruleset, None] if ruleset else [None]
+    for rs in pools:
+        for etype in ("Weapon", "Armor", "Item", "Magic Item"):
+            for el in repo.of_type(etype, ruleset=rs):
+                if el.name.strip().lower() == target:
+                    return el
+        for etype in ("Weapon", "Armor", "Item", "Magic Item"):
+            for el in repo.of_type(etype, ruleset=rs):
+                if target in el.name.strip().lower():
+                    return el
     return None
 
 
@@ -358,13 +366,15 @@ def build_starting_equipment(
     class_name: str,
     background_name: str,
     repo: ContentRepository,
+    *,
+    ruleset: Optional[str] = None,
 ) -> tuple[list[InventoryItem], int]:
     """Build standard starting equipment items and starting gold (gp) for class + background."""
     items: list[InventoryItem] = []
     ckey = _match_class_key(class_name)
     spec = CLASS_STARTING_EQUIPMENT.get(ckey, {})
     for item_name, qty in spec.get("items", []):
-        el = _resolve_item_by_name(item_name, repo)
+        el = _resolve_item_by_name(item_name, repo, ruleset=ruleset)
         if el is not None:
             items.append(
                 InventoryItem(
@@ -378,8 +388,9 @@ def build_starting_equipment(
                 )
             )
         else:
-            cat = "Armor" if "armor" in item_name.lower() or "shield" in item_name.lower() or "mail" in item_name.lower() else (
-                "Weapon" if any(w in item_name.lower() for w in ("sword", "axe", "bow", "dagger", "mace", "staff", "javelin", "dart", "rapier")) else "Item"
+            item_low = item_name.lower()
+            cat = "Armor" if "armor" in item_low or "shield" in item_low or "mail" in item_low else (
+                "Weapon" if any(w in item_low for w in ("sword", "axe", "bow", "crossbow", "dagger", "mace", "staff", "javelin", "dart", "rapier", "spear", "hammer")) else "Item"
             )
             items.append(
                 InventoryItem(
@@ -401,6 +412,41 @@ def build_starting_equipment(
             bg_gold = val
             break
     return items, bg_gold
+
+
+def sync_class_starting_equipment(
+    state: CharacterState,
+    class_name: str,
+    repo: ContentRepository,
+) -> list[InventoryItem]:
+    """Replace auto-added class starting gear in *state.inventory* with *class_name*'s package."""
+    state.inventory = [
+        it
+        for it in state.inventory
+        if not (it.notes or "").startswith(STARTING_EQUIPMENT_NOTE_PREFIX)
+    ]
+    clean_name = (class_name or "").strip()
+    if not clean_name:
+        return []
+    pkg_items, _bg_gold = build_starting_equipment(clean_name, "", repo, ruleset=state.ruleset)
+    if not pkg_items:
+        return []
+
+    existing_keys = {
+        (it.element_id.strip().lower() if it.element_id else it.name.strip().lower())
+        for it in state.inventory
+    }
+    tag = f"{STARTING_EQUIPMENT_NOTE_PREFIX}{clean_name})"
+    added: list[InventoryItem] = []
+    for it in pkg_items:
+        key = it.element_id.strip().lower() if it.element_id else it.name.strip().lower()
+        if key in existing_keys:
+            continue
+        existing_keys.add(key)
+        it.notes = tag
+        state.inventory.append(it)
+        added.append(it)
+    return added
 
 
 def roll_starting_gold(class_name: str, rng: Optional[random.Random] = None) -> int:
