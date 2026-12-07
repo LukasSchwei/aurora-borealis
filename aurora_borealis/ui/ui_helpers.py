@@ -202,6 +202,7 @@ _FIXED_BUTTON_OBJECT_NAMES = frozenset(
         "IconActionBtn",
         "SplitBtnArrow",
         "CreateCharPortraitBtn",
+        "DeathSaveBox",
     }
 )
 

@@ -55,6 +55,7 @@ def _write_sample_repo(base_dir: Path) -> None:
       <grant type="Proficiency" id="ID_PROFICIENCY_SAVINGTHROW_INTELLIGENCE" level="1" />
       <grant type="Proficiency" id="ID_PROFICIENCY_SAVINGTHROW_WISDOM" level="1" />
       <grant type="Class Feature" id="ID_CF_ARCANE_RECOVERY" level="1" />
+      <grant type="Class Feature" id="ID_CF_QUICK_STRIKE" level="1" />
     </rules>
   </element>
   <element name="Warlock" type="Class" source="PHB" id="ID_CLASS_WARLOCK">
@@ -67,6 +68,10 @@ def _write_sample_repo(base_dir: Path) -> None:
   <element name="Arcane Recovery" type="Class Feature" source="PHB" id="ID_CF_ARCANE_RECOVERY">
     <sheet action="Action" usage="1/Long Rest"><description>Recover spell slots on a short rest.</description></sheet>
     <description><p>Once per day during a short rest you recover slots.</p></description>
+  </element>
+  <element name="Quick Strike" type="Class Feature" source="PHB" id="ID_CF_QUICK_STRIKE">
+    <sheet action="Bonus Action" usage="At Will"><description>Make a nimble follow-up move as a bonus action.</description></sheet>
+    <description><p>As a bonus action you may take the Dash action.</p></description>
   </element>
   <element name="Fire Bolt" type="Spell" source="PHB" id="ID_SPL_FIRE_BOLT">
     <supports>Wizard</supports>
@@ -335,6 +340,14 @@ class TestUiNoOverlapsOrClipping(unittest.TestCase):
                                 charges=5,
                                 max_charges=5,
                             ),
+                            InventoryItem(
+                                element_id="",
+                                name="Arrows",
+                                quantity=20,
+                                equipped=False,
+                                weight=1.0,
+                                category="Ammunition",
+                            ),
                         ],
                     )
                     win._recalculate_and_refresh()
@@ -360,6 +373,14 @@ class TestUiNoOverlapsOrClipping(unittest.TestCase):
                                     if win.tbl_play_weapons.rowCount() > 0:
                                         win.tbl_play_weapons.selectRow(0)
                                     if win.tbl_play_actions.rowCount() > 0:
+                                        act_consumable = {}
+                                        for r_act in range(win.tbl_play_actions.rowCount()):
+                                            act_name = win.tbl_play_actions.item(r_act, 0).text()
+                                            act_consumable[act_name] = (
+                                                win.tbl_play_actions.cellWidget(r_act, 3) is not None
+                                            )
+                                        self.assertTrue(act_consumable.get("Arcane Recovery"))
+                                        self.assertFalse(act_consumable.get("Quick Strike"))
                                         win.tbl_play_actions.selectRow(0)
                                     act_sizes = win.play_actions_splitter.sizes()
                                     self.assertGreater(
@@ -367,9 +388,20 @@ class TestUiNoOverlapsOrClipping(unittest.TestCase):
                                         act_sizes[1] * 2,
                                         f"Expected wider Actions left pane at {scale}%: {act_sizes}",
                                     )
+                                elif si == 2:
+                                    inv_use_btns = {
+                                        win.tbl_play_inventory.item(r_inv, 0).text(): (
+                                            win.tbl_play_inventory.cellWidget(r_inv, 4) is not None
+                                        )
+                                        for r_inv in range(win.tbl_play_inventory.rowCount())
+                                    }
+                                    self.assertFalse(inv_use_btns.get("Dagger"))
+                                    self.assertFalse(inv_use_btns.get("Scale Mail"))
+                                    self.assertFalse(inv_use_btns.get("Staff of Fire"))
+                                    self.assertTrue(inv_use_btns.get("Arrows"))
                                 _flush(app)
                                 if si == 0:
-                                    # Single-row HP controls & prominent vital pills
+                                    # Single-row, full-height HP controls & equal-width prominent vital pills
                                     hp_row_btns = [
                                         win.btn_play_damage,
                                         win.btn_play_heal,
@@ -382,10 +414,21 @@ class TestUiNoOverlapsOrClipping(unittest.TestCase):
                                     self.assertEqual(len(hp_row_btns), 7)
                                     ys = [b.geometry().center().y() for b in hp_row_btns]
                                     self.assertLessEqual(max(ys) - min(ys), 4)
+                                    for b in hp_row_btns:
+                                        self.assertGreaterEqual(b.height(), 28)
                                     self.assertEqual(win.btn_play_init.objectName(), "PlayVitalRollBtn")
+                                    pill_widths = {p.width() for p in win.play_vital_pills}
+                                    self.assertEqual(len(win.play_vital_pills), 5)
+                                    self.assertEqual(len(pill_widths), 1, f"Vital widths differ: {pill_widths}")
                                     for vlbl in win.play_vital_vals.values():
                                         self.assertEqual(vlbl.objectName(), "PlayVitalValue")
                                         self.assertEqual(vlbl.parentWidget().objectName(), "PlayVitalPill")
+                                    self.assertEqual([b.text() for b in win.chk_play_ds_succ + win.chk_play_ds_fail], [""] * 6)
+                                    self.assertEqual([b.property("_aurora_ds_icon") for b in win.chk_play_ds_succ], ["check"] * 3)
+                                    self.assertEqual([b.property("_aurora_ds_icon") for b in win.chk_play_ds_fail], ["x"] * 3)
+                                    for b in win.chk_play_ds_succ + win.chk_play_ds_fail:
+                                        self.assertEqual(b.objectName(), "DeathSaveBox")
+                                        self.assertFalse(b.icon().isNull())
                                 issues.extend(_collect_layout_issues(f"{scale}%:Playing_sub{si}", win))
                         else:
                             issues.extend(_collect_layout_issues(f"{scale}%:Builder_t{ti}", win))

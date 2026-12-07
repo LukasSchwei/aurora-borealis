@@ -489,6 +489,8 @@ class MainWindow(
             for r in range(18):
                 self.tbl_skills.setRowHeight(r, row_h)
             self.tbl_skills.setFixedHeight(hdr_h + 18 * row_h + 2 * self.tbl_skills.frameWidth() + 2)
+        if hasattr(self, "_sync_play_vital_pill_widths") and hasattr(self, "play_vital_pills"):
+            self._sync_play_vital_pill_widths()
         if hasattr(self, "_layout_play_skills_table") and hasattr(self, "tbl_play_skills"):
             self._layout_play_skills_table()
         if hasattr(self, "_sync_playing_actions") and hasattr(self, "tbl_play_weapons"):

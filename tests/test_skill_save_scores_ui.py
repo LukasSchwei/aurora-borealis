@@ -104,15 +104,15 @@ class SkillAndSaveScoresUiTests(unittest.TestCase):
             self.assertEqual(win.tbl_saves.item(1, 2).text(), "16 (+3)")
             self.assertEqual(win.tbl_saves.item(1, 3).text(), "+9")
 
-            # Skills & Features tab: Skills 5 cols (Attr + score at col 1, Prof at col 2, Bonus at col 3, Passive at col 4)
+            # Skills & Features tab: Skills 5 cols (Attr + score at col 1, Prof at col 2, Base at col 3, Total at col 4)
             self.assertEqual(win.tbl_skills.rowCount(), 18)
             self.assertEqual(win.tbl_skills.columnCount(), 5)
             # Row 16 is Stealth (alphabetical in SKILLS)
             self.assertEqual(win.tbl_skills.item(16, 0).text(), "Stealth")
             self.assertEqual(win.tbl_skills.item(16, 1).text(), "DEX 16")
             self.assertEqual(win.tbl_skills.item(16, 2).text(), "◆ 2x")
-            self.assertEqual(win.tbl_skills.item(16, 3).text(), "+15")
-            self.assertEqual(win.tbl_skills.item(16, 4).text(), "25")
+            self.assertEqual(win.tbl_skills.item(16, 3).text(), "+3")
+            self.assertEqual(win.tbl_skills.item(16, 4).text(), "+15")
 
             # Override clicks still toggle save col 1 and skill col 2
             win._on_save_cell_clicked(2, 1)  # CON save
@@ -123,7 +123,8 @@ class SkillAndSaveScoresUiTests(unittest.TestCase):
             win._on_skill_cell_clicked(0, 2)  # Acrobatics -> Proficient
             _APP.processEvents()
             self.assertEqual(win.tbl_skills.item(0, 2).text(), "●")
-            self.assertEqual(win.tbl_skills.item(0, 3).text(), "+9")
+            self.assertEqual(win.tbl_skills.item(0, 3).text(), "+3")
+            self.assertEqual(win.tbl_skills.item(0, 4).text(), "+9")
 
             # Scaling preserves exact expected row height at 120%
             win.apply_scale(1.2, persist=False)
@@ -132,12 +133,13 @@ class SkillAndSaveScoresUiTests(unittest.TestCase):
             self.assertEqual(win.tbl_saves.verticalScrollBar().maximum(), 0)
             self.assertEqual(win.tbl_skills.verticalScrollBar().maximum(), 0)
 
-            # Playing tab: Saving Throw labels show ability score, Skills table has Passive column & unclipped +15 button
+            # Playing tab: Saving Throw labels show ability score, Skills table shows base / proficient mod & unclipped +15 button
             self.assertEqual(win.tbl_play_skills.columnCount(), 4)
             self.assertIn("(16)", win.play_save_labels["dexterity"].text())
             self.assertEqual(win.play_save_btns["dexterity"].text(), "+9")
             self.assertEqual(win.play_skill_btns["Stealth"].text(), "+15")
-            self.assertEqual(win.tbl_play_skills.item(16, 3).text(), "25")
+            self.assertEqual(win.tbl_play_skills.item(16, 3).text(), "+3 / +15")
+            self.assertEqual(win.tbl_play_skills.item(3, 3).text(), "+4")
             col2_w = win.tbl_play_skills.columnWidth(2)
             self.assertLess(win.play_skill_btns["Stealth"].minimumWidth(), col2_w)
             self.assertIn("Perc: 18", win.lbl_play_passives.text())

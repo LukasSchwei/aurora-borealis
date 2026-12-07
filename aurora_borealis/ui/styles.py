@@ -559,6 +559,20 @@ QPushButton#CompactCardBtn, QPushButton[compact="true"] {{
     border-radius: {px(10)};
     font-size: {pt(9.5)};
 }}
+QPushButton[hp_btn="true"] {{
+    padding: {px(6)} {px(10)};
+    border-radius: {px(14)};
+    font-size: {pt(10.0)};
+    font-weight: 700;
+    min-height: {px(30)};
+}}
+QPushButton#HpQuickBtn {{
+    padding: {px(6)} {px(8)};
+    border-radius: {px(13)};
+    font-size: {pt(10.0)};
+    font-weight: 700;
+    min-height: {px(30)};
+}}
 QPushButton#StepperBtn {{
     padding: 0px;
     font-size: {pt(13.0)};
@@ -774,13 +788,13 @@ QLabel#StatLabel {{
     background: transparent;
 }}
 QLabel#PlayVitalLabel {{
-    font-size: {pt(10.5)};
+    font-size: {pt(10.0)};
     font-weight: 600;
     color: {t["text_muted"]};
     background: transparent;
 }}
 QLabel#PlayVitalValue {{
-    font-size: {pt(20.5)};
+    font-size: {pt(19.5)};
     font-weight: 800;
     color: {t["accent"]};
     background: transparent;
@@ -925,14 +939,36 @@ QPushButton#PlayVitalRollBtn {{
     color: {t["accent"]};
     border: 1px solid {t["accent_border"]};
     border-radius: {px(9)};
-    padding: {px(2)} {px(10)};
-    font-size: {pt(15.5)};
+    padding: {px(2)} {px(8)};
+    font-size: {pt(15.0)};
     font-weight: 800;
     min-height: {px(28)};
 }}
 QPushButton#PlayVitalRollBtn:hover {{
     background-color: {t["accent_soft"]};
     border-color: {t["accent"]};
+}}
+QPushButton#DeathSaveBox {{
+    background-color: {t["input"]};
+    color: rgba(154, 160, 166, 0.55);
+    border: 1.5px solid {t["border"]};
+    border-radius: {px(5)};
+    min-width: {px(24)};
+    max-width: {px(24)};
+    min-height: {px(24)};
+    max-height: {px(24)};
+    padding: 0px;
+    font-size: {pt(11.0)};
+    font-weight: 700;
+}}
+QPushButton#DeathSaveBox:hover {{
+    border-color: {t["accent"]};
+    color: {t["text_muted"]};
+}}
+QPushButton#DeathSaveBox:checked {{
+    background-color: #22c55e;
+    border-color: #16a34a;
+    color: #000000;
 }}
 QPushButton#PlaySkillRollBtn {{
     background-color: {t["card_elev"]};
