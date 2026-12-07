@@ -528,7 +528,11 @@ class TestNewFeaturesSuite(unittest.TestCase):
                 )
             )
 
-            magic_weapons = repo.of_type("Magic Item")
+            magic_weapons = [
+                m
+                for m in repo.of_type("Magic Item")
+                if not m.id.startswith("ID_AURORA_SPELL_SCROLL_")
+            ]
             self.assertEqual(len(magic_weapons), 1)
             self.assertEqual(magic_weapons[0].setters.get("versatile"), "1d10")
             self.assertEqual(magic_weapons[0].setters.get("attunement"), "true")

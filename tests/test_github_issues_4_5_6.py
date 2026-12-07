@@ -368,7 +368,18 @@ class GitHubIssues456Tests(unittest.TestCase):
             win.cmb_equip_proficiency.setCurrentIndex(win.cmb_equip_proficiency.findData("usable"))
             self.assertEqual(
                 equip_names(),
-                {"Dagger", "Longsword", "+1 Longsword", "Thieves' Tools", "Hempen Rope (50 feet)"},
+                {
+                    "Dagger",
+                    "Longsword",
+                    "+1 Longsword",
+                    "Thieves' Tools",
+                    "Hempen Rope (50 feet)",
+                    "Spell Scroll: Bless",
+                    "Spell Scroll: Fire Bolt",
+                    "Spell Scroll: Fireball",
+                    "Spell Scroll: Magic Missile",
+                    "Spell Scroll: Sacred Flame",
+                },
             )
 
             win.cmb_equip_proficiency.setCurrentIndex(win.cmb_equip_proficiency.findData("not_proficient"))

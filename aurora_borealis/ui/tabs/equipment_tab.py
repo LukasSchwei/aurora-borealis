@@ -756,7 +756,8 @@ class EquipmentTabMixin:
             results.sort(key=lambda e: e.name.lower(), reverse=reverse)
 
         self.tbl_equip_catalog.setUpdatesEnabled(False)
-        shown = results[:300]
+        limit = 1500 if (sub_cat == "Scrolls" or query.strip()) else 300
+        shown = results[:limit]
         equip_sig = tuple((e.id, self._equip_sort_col, int(self._equip_sort_order.value)) for e in shown)
         if equip_sig != self._equip_catalog_sig:
             self._equip_catalog_sig = equip_sig

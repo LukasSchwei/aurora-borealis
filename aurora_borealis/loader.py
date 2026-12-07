@@ -6,6 +6,7 @@ import concurrent.futures
 import functools
 import gc
 import hashlib
+import html
 import os
 import pickle
 import re
@@ -28,7 +29,7 @@ from .models import (
 )
 from .paths import get_cache_dir
 
-_CACHE_SCHEMA_VERSION = 6
+_CACHE_SCHEMA_VERSION = 7
 _MIN_FILES_FOR_DEFAULT_CACHE = 20
 _PARALLEL_PARSE_THRESHOLD = 16
 
@@ -93,6 +94,126 @@ def is_55e_element(el: Element) -> bool:
 def element_edition(el: Element) -> str:
     """Return '5.5e' for 2024/5.5e elements and '5e' otherwise."""
     return "5.5e" if is_55e_element(el) else "5e"
+
+
+SPELL_SCROLL_ID_PREFIX = "ID_AURORA_SPELL_SCROLL_"
+
+_SPELL_SCROLL_TABLE: dict[int, tuple[str, int, int, int]] = {
+    0: ("Common", 13, 5, 30),
+    1: ("Common", 13, 5, 50),
+    2: ("Uncommon", 13, 5, 200),
+    3: ("Uncommon", 15, 7, 300),
+    4: ("Rare", 15, 7, 2000),
+    5: ("Rare", 17, 9, 3000),
+    6: ("Very Rare", 17, 9, 20000),
+    7: ("Very Rare", 18, 10, 25000),
+    8: ("Very Rare", 18, 10, 30000),
+    9: ("Legendary", 19, 11, 100000),
+}
+
+_EXISTING_SCROLL_NAME_RE = re.compile(
+    r"^spell scroll\s*(?:of\s+|:|\()\s*(.+?)\)?$",
+    re.IGNORECASE,
+)
+
+_STANDARD_SPELL_CLASSES_LOWER = {
+    "artificer",
+    "bard",
+    "cleric",
+    "druid",
+    "paladin",
+    "ranger",
+    "sorcerer",
+    "warlock",
+    "wizard",
+}
+
+
+def build_spell_scroll_element(spell: Element) -> Element:
+    """Synthesize a D&D 5e/5.5e Spell Scroll Magic Item element for *spell*."""
+    lvl = max(0, min(9, _parse_int(spell.setters.get("level"), 0)))
+    rarity, save_dc, atk_bonus, cost_gp = _SPELL_SCROLL_TABLE[lvl]
+    suffix = "st" if lvl == 1 else ("nd" if lvl == 2 else ("rd" if lvl == 3 else "th"))
+    lvl_label = "Cantrip" if lvl == 0 else f"{lvl}{suffix}-level"
+
+    supports: list[str] = ["Scroll", "Spell Scroll", "Consumable"]
+    seen_low = {s.lower() for s in supports}
+    for sup in spell.supports:
+        s_clean = sup.strip()
+        if s_clean and s_clean.lower() not in seen_low:
+            supports.append(s_clean)
+            seen_low.add(s_clean.lower())
+    if is_55e_element(spell) and "5.5e" not in seen_low:
+        supports.append("5.5e")
+
+    school = (spell.setters.get("school") or "").strip()
+    cast_time = (spell.setters.get("time") or "").strip()
+    sp_range = (spell.setters.get("range") or "").strip()
+    duration = (spell.setters.get("duration") or "").strip()
+    components = (spell.setters.get("components") or "").strip()
+    class_lists = [s.strip() for s in spell.supports if s.strip().lower() in _STANDARD_SPELL_CLASSES_LOWER]
+
+    meta_parts: list[str] = [
+        f"<b>Spell Level:</b> {html.escape(lvl_label)}"
+        + (f" ({html.escape(school)})" if school else ""),
+        f"<b>Save DC:</b> DC {save_dc}",
+        f"<b>Spell Attack Bonus:</b> +{atk_bonus}",
+    ]
+    if cast_time:
+        meta_parts.append(f"<b>Casting Time:</b> {html.escape(cast_time)}")
+    if sp_range:
+        meta_parts.append(f"<b>Range:</b> {html.escape(sp_range)}")
+    if components:
+        meta_parts.append(f"<b>Components:</b> {html.escape(components)}")
+    if duration:
+        meta_parts.append(f"<b>Duration:</b> {html.escape(duration)}")
+    if class_lists:
+        meta_parts.append(f"<b>Spell Lists:</b> {html.escape(', '.join(class_lists))}")
+
+    check_note = (
+        f" If the spell is on your class's spell list but of a higher level than you can normally cast, "
+        f"you must make an ability check using your spellcasting ability (DC {10 + lvl}) to determine "
+        f"whether you cast it successfully."
+        if lvl > 0
+        else ""
+    )
+    rules_p = (
+        f"<p>A <i>spell scroll</i> bears the words of <b>{html.escape(spell.name)}</b>, written in a "
+        f"mystical cipher. If the spell is on your class's spell list, you can read the scroll and cast its "
+        f"spell without providing any material components; once cast, the scroll crumbles into dust.{check_note}</p>"
+    )
+    spell_body = spell.description_html or spell.sheet_description or ""
+    body_block = f"<hr/>{spell_body}" if spell_body else ""
+    desc_html = (
+        f"<p><i>Scroll, {html.escape(rarity)}</i></p>"
+        f"<p>{' &nbsp;•&nbsp; '.join(meta_parts)}</p>"
+        f"{rules_p}"
+        f"{body_block}"
+    )
+
+    setters = {
+        "category": "Scroll",
+        "type": "Scroll",
+        "rarity": rarity,
+        "consumable": "true",
+        "cost": str(cost_gp),
+        "currency": "gp",
+        "weight": "0",
+        "spell_id": spell.id,
+        "spell_level": str(lvl),
+        "save_dc": str(save_dc),
+        "attack_bonus": f"+{atk_bonus}",
+    }
+    return Element(
+        id=f"{SPELL_SCROLL_ID_PREFIX}{spell.id}",
+        name=f"Spell Scroll: {spell.name}",
+        type="Magic Item",
+        source=spell.source,
+        supports=supports,
+        description_html=desc_html,
+        sheet_description=rules_p,
+        setters=setters,
+    )
 
 
 def filter_elements_for_ruleset(
@@ -387,6 +508,7 @@ class ContentRepository:
             self.by_type[etype] = elems
         if affected_types is None or "Spell" in types_to_sync:
             self._inherit_55e_spell_class_tags()
+            self._generate_spell_scrolls()
         self._keys_55e = {
             (el.type.lower(), canonical_edition_name(el.name))
             for elems in self.by_type.values()
@@ -440,6 +562,50 @@ class ContentRepository:
                     sp.supports.append(tag)
                     existing_low.add(tag.lower())
             self._index_element_metadata(sp)
+
+    def _generate_spell_scrolls(self) -> None:
+        """Synthesize a Spell Scroll Magic Item for every loaded Spell without duplicating existing ones."""
+        spells_by_id = self._type_by_id.get("Spell", {})
+        magic_items = self._type_by_id["Magic Item"]
+
+        stale_ids = [
+            eid
+            for eid in list(magic_items.keys())
+            if eid.startswith(SPELL_SCROLL_ID_PREFIX)
+            and eid[len(SPELL_SCROLL_ID_PREFIX) :] not in spells_by_id
+        ]
+        for stale_id in stale_ids:
+            magic_items.pop(stale_id, None)
+            self.by_id.pop(stale_id, None)
+            self._search_blobs.pop(stale_id, None)
+            self._support_tokens.pop(stale_id, None)
+
+        existing_scroll_keys: set[tuple[bool, str]] = set()
+        for el in magic_items.values():
+            if el.id.startswith(SPELL_SCROLL_ID_PREFIX):
+                continue
+            m = _EXISTING_SCROLL_NAME_RE.match((el.name or "").strip())
+            if m:
+                existing_scroll_keys.add((is_55e_element(el), canonical_edition_name(m.group(1))))
+
+        for sp in self.by_type.get("Spell", []):
+            key = (is_55e_element(sp), canonical_edition_name(sp.name))
+            synth_id = f"{SPELL_SCROLL_ID_PREFIX}{sp.id}"
+            if key in existing_scroll_keys:
+                if synth_id in magic_items:
+                    magic_items.pop(synth_id, None)
+                    self.by_id.pop(synth_id, None)
+                    self._search_blobs.pop(synth_id, None)
+                    self._support_tokens.pop(synth_id, None)
+                continue
+            scroll_el = build_spell_scroll_element(sp)
+            self.by_id[scroll_el.id] = scroll_el
+            magic_items[scroll_el.id] = scroll_el
+            self._index_element_metadata(scroll_el)
+
+        elems = list(magic_items.values())
+        elems.sort(key=lambda e: (e.name.lower(), e.id))
+        self.by_type["Magic Item"] = elems
 
     @staticmethod
     def _compute_element_metadata(el: Element) -> tuple[str, frozenset[str]]:
