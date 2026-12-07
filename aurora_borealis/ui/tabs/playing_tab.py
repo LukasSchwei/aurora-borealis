@@ -60,9 +60,16 @@ from ...engine import (
     manual_prepared_spell_ids,
     spell_school,
 )
-from ...models import ABILITIES, ABILITY_ABBR, SKILLS, ClassSpellcasting, Element
+from ...models import ABILITIES, ABILITY_ABBR, SKILLS, ClassSpellcasting, ComputedCharacter, Element
 from ...paths import get_assets_dir
-from ...pdf_export import _compute_weapon_attack_and_damage, _ordered_weapons
+from ...pdf_export import (
+    _compute_weapon_attack_and_damage,
+    _ordered_weapons,
+    abbreviate_damage_type,
+    full_damage_type,
+    is_pdf_clutter_feature,
+    weapon_range_text,
+)
 from ...rules_55e import WEAPON_MASTERY_DESCRIPTIONS, get_weapon_mastery
 from ..icons import apply_button_icon
 from ..ui_helpers import configure_dropdown_combo, ensure_widgets_fit, fit_button
@@ -115,6 +122,16 @@ _UPCAST_FLAT_RE = re.compile(
 )
 
 
+def _normalize_dice_expr(expr: str) -> str:
+    s = (expr or "").replace("−", "-").replace("–", "-").replace("—", "-")
+    s = re.sub(r"\s+", "", s.strip())
+    while any(seq in s for seq in ("++", "+-", "-+", "--")):
+        s = s.replace("++", "+").replace("+-", "-").replace("-+", "-").replace("--", "+")
+    if s and s[0] in ("+", "-") and "d" not in s.lower():
+        s = f"1d20{s}"
+    return s or "1d20"
+
+
 def roll_dice_expression(
     expr: str,
     mode: str = "normal",
@@ -122,9 +139,7 @@ def roll_dice_expression(
 ) -> dict:
     """Parse and roll a dice expression like '1d20+5', '2d6+3', or 'd8-1'."""
     gen = rng if rng is not None else random
-    cleaned = (expr or "").strip().replace(" ", "")
-    if not cleaned:
-        cleaned = "1d20"
+    cleaned = _normalize_dice_expr(expr)
     pos = 0
     terms: list[tuple[int, int, int]] = []  # (sign, count, sides) ; sides<=0 means flat mod
     while pos < len(cleaned):
@@ -152,6 +167,8 @@ def roll_dice_expression(
     detail_parts: list[str] = []
     raw_d20_detail = ""
     raw_d20: Optional[int] = None
+    raw_primary_die: Optional[int] = None
+    dice_term_count = sum(1 for _s, _cnt, sd in terms if sd > 0)
     total = 0
     nat_tag = ""
 
@@ -162,6 +179,7 @@ def roll_dice_expression(
                 r2 = gen.randint(1, 20)
                 chosen = max(r1, r2) if roll_mode == "adv" else min(r1, r2)
                 raw_d20 = chosen
+                raw_primary_die = chosen
                 total += sign * chosen
                 lbl = "Adv" if roll_mode == "adv" else "Dis"
                 token = f"[{lbl}: {r1}, {r2} → {chosen}]"
@@ -184,6 +202,8 @@ def roll_dice_expression(
                 prefix = "" if (idx == 0 and sign > 0) else ("+" if sign > 0 else "-")
                 token = f"{prefix}{rolls}"
                 detail_parts.append(token)
+                if dice_term_count == 1 and cnt == 1:
+                    raw_primary_die = rolls[0]
                 if cnt == 1 and sd == 20:
                     raw_d20 = rolls[0]
                     raw_d20_detail = f"[{rolls[0]}]"
@@ -206,17 +226,56 @@ def roll_dice_expression(
         "total": total,
         "display_total": display_total,
         "raw_d20": raw_d20,
+        "raw_primary_die": raw_primary_die,
         "detail": " ".join(detail_parts),
         "display_detail": display_detail,
         "nat": nat_tag,
     }
 
 
-def extract_first_dice_formula(html_text: str) -> str:
-    """Extract the first dice formula (e.g. '8d6') from spell/action HTML."""
+def _resolve_textual_dice_bonus(trailing: str, computed: Optional[ComputedCharacter]) -> int:
+    """Resolve trailing '+ your <ability/spellcasting/proficiency/level>' text into an integer."""
+    if computed is None or not trailing:
+        return 0
+    bonus = 0
+    for ab in ABILITIES:
+        if re.search(rf"\+\s*your\s+{ab}\s+modifier\b", trailing, re.IGNORECASE):
+            bonus += int(computed.ability_modifiers.get(ab, 0))
+    if re.search(r"\+\s*your\s+spellcasting\s+(?:ability\s+)?modifier\b", trailing, re.IGNORECASE):
+        sc = computed.spellcasting
+        if sc is not None and sc.ability:
+            ab_key = sc.ability.strip().lower()
+            if ab_key not in computed.ability_modifiers:
+                ab_key = next((k for k, v in ABILITY_ABBR.items() if v.lower() == ab_key), ab_key)
+            bonus += int(computed.ability_modifiers.get(ab_key, 0))
+    if re.search(r"\+\s*your\s+proficiency\s+bonus\b", trailing, re.IGNORECASE):
+        bonus += int(computed.proficiency_bonus or 0)
+    if re.search(r"\+\s*your\s+(?:[a-z]+\s+)?level\b", trailing, re.IGNORECASE):
+        bonus += int(computed.total_level or 0)
+    return bonus
+
+
+def extract_first_dice_formula(
+    html_text: str,
+    computed: Optional[ComputedCharacter] = None,
+) -> str:
+    """Extract the first dice formula (e.g. '8d6' or '1d8+3') from spell/action HTML."""
     plain = html.unescape(_HTML_TAG_RE.sub(" ", html_text or ""))
     m = _DICE_IN_TEXT_RE.search(plain)
-    return m.group(1).replace(" ", "") if m else ""
+    if not m:
+        return ""
+    base = _normalize_dice_expr(m.group(1))
+    if computed is not None:
+        tail = plain[m.end() : m.end() + 90].split(".")[0]
+        extra = _resolve_textual_dice_bonus(tail, computed)
+        if extra:
+            terms = _parse_formula_terms(base)
+            if terms:
+                terms.append([extra, 0])
+                formatted = _format_formula_terms(terms)
+                if formatted:
+                    return formatted
+    return base
 
 
 def _parse_step_word(raw_step: Optional[str]) -> int:
@@ -273,9 +332,10 @@ def compute_upcast_spell_formula(
     html_text: str,
     base_level: int,
     cast_level: int,
+    computed: Optional[ComputedCharacter] = None,
 ) -> str:
     """Return the base or upcast-scaled dice formula for a spell description."""
-    base_formula = extract_first_dice_formula(html_text)
+    base_formula = extract_first_dice_formula(html_text, computed=computed)
     if not base_formula:
         return ""
     if base_level <= 0 or cast_level <= base_level:
@@ -776,8 +836,8 @@ class _RollPopupToast(QFrame):
         self.lbl_expr.setText(" • ".join(p for p in expr_parts if p))
         self.lbl_detail.setText(shown_detail)
         sides = detect_primary_die_sides(str(res.get("expression", "")))
-        raw_d20 = res.get("raw_d20")
-        die_value = int(raw_d20) if raw_d20 is not None else shown_total
+        raw_die = res.get("raw_d20") if res.get("raw_d20") is not None else res.get("raw_primary_die")
+        die_value = int(raw_die) if raw_die is not None else shown_total
         win = self.window()
         cfg = getattr(win, "config", None)
         is_light = bool(cfg and str(getattr(cfg, "theme", "dark")).lower() == "light")
@@ -977,6 +1037,89 @@ class ShortRestDialog(QDialog):
 
     def selected_hit_dice(self) -> dict[str, int]:
         return {k: spn.value() for k, spn in self._spins.items() if spn.value() > 0}
+
+
+_NON_IMPORTANT_ACTION_NAMES: frozenset[str] = frozenset({
+    "guardian",
+    "infiltrator",
+    "armor model",
+    "armor model: guardian",
+    "armor model: infiltrator",
+    "guardian armor",
+    "infiltrator armor",
+    "arcane armor",
+    "spellcasting",
+    "pact magic",
+    "cantrips",
+    "ritual casting",
+    "the right tool for the job",
+    "tool expertise",
+    "tools of the trade",
+    "magic item adept",
+    "magic item savant",
+    "magic item master",
+    "infuse item",
+    "infuse items",
+    "replicate magic item",
+    "extra attack",
+    "expertise",
+    "jack of all trades",
+    "ability score improvement",
+    "weapon mastery",
+    "darkvision",
+    "superior darkvision",
+    "fey ancestry",
+    "trance",
+    "keen senses",
+    "dwarven resilience",
+    "stonecunning",
+    "artificer specialist",
+    "armorer",
+    "alchemist",
+    "artillerist",
+    "battle smith",
+    "fighting style",
+})
+
+_ACTIVE_DESC_PATTERNS = re.compile(
+    r"(?:as an action|as a bonus action|as a reaction|use your reaction|"
+    r"once per turn|short rest|long rest|per day|dawn|charges?|"
+    r"proficiency bonus times|you can use this feature|"
+    r"bonus action(?:,| you| to)|reaction(?:,| when| to))",
+    re.IGNORECASE,
+)
+
+
+def is_important_action_entry(ent: dict, src_el: Optional[Element]) -> bool:
+    """Return True if an action/feature entry represents an active combat action or usable resource."""
+    name_l = re.sub(r"\s+", " ", (ent.get("name") or "").strip().lower())
+    if not name_l or name_l in _NON_IMPORTANT_ACTION_NAMES:
+        return False
+    if src_el is not None and is_pdf_clutter_feature(src_el):
+        return False
+    cat = ent.get("category", "")
+    kind = ent.get("kind", "")
+    if cat in ("Archetype", "Background Feature") and kind != "action":
+        return False
+
+    act_l = (ent.get("action") or "").strip().lower()
+    usg_l = (ent.get("usage") or "").strip().lower()
+    has_limited_usage = bool(
+        usg_l
+        and usg_l not in ("at will", "passive", "passive / trait", "—", "-")
+        and any(k in usg_l for k in ("/", "rest", "day", "turn", "charge", "point", "use", "short", "long"))
+    )
+    has_combat_timing = any(k in act_l for k in ("action", "bonus", "reaction", "attack", "free"))
+
+    plain_desc = html.unescape(_HTML_TAG_RE.sub(" ", ent.get("description") or "")).strip()
+    has_active_desc = bool(_ACTIVE_DESC_PATTERNS.search(plain_desc))
+
+    if kind == "action":
+        if has_combat_timing or has_limited_usage:
+            return True
+        return has_active_desc
+
+    return has_limited_usage or has_active_desc
 
 
 class PlayingTabMixin:
@@ -1604,14 +1747,16 @@ class PlayingTabMixin:
 
         wpn_box = QGroupBox("Weapon Attacks")
         wl = QVBoxLayout(wpn_box)
-        self.tbl_play_weapons = QTableWidget(0, 4)
-        self.tbl_play_weapons.setHorizontalHeaderLabels(["Weapon", "Notes / Mastery", "To Hit", "Damage"])
+        self.tbl_play_weapons = QTableWidget(0, 5)
+        self.tbl_play_weapons.setObjectName("CompactScoreTable")
+        self.tbl_play_weapons.setHorizontalHeaderLabels(["Weapon", "Range", "Notes", "To Hit", "Damage"])
         wh = self.tbl_play_weapons.horizontalHeader()
-        wh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        wh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        wh.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        wh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self.tbl_play_weapons.setColumnWidth(2, 84)
+        wh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        wh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        wh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        wh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        wh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_play_weapons.setColumnWidth(3, 68)
         self.tbl_play_weapons.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tbl_play_weapons.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tbl_play_weapons.verticalHeader().setVisible(False)
@@ -1628,16 +1773,19 @@ class PlayingTabMixin:
         self.txt_play_action_search.setPlaceholderText("Filter actions & features…")
         self.txt_play_action_search.textChanged.connect(self._sync_playing_actions)
         self.cmb_play_action_filter = QComboBox()
-        self.cmb_play_action_filter.addItem("All Actions & Features", "all")
-        self.cmb_play_action_filter.addItem("Combat Actions", "actions")
+        self.cmb_play_action_filter.addItem("Important Actions", "important")
+        self.cmb_play_action_filter.addItem("Combat Actions Only", "actions")
         self.cmb_play_action_filter.addItem("Class & Subclass", "class")
         self.cmb_play_action_filter.addItem("Race & Feats", "race_feat")
+        self.cmb_play_action_filter.addItem("All Features & Traits", "all")
+        configure_dropdown_combo(self.cmb_play_action_filter, max_visible=8)
         self.cmb_play_action_filter.currentIndexChanged.connect(self._sync_playing_actions)
         act_flt.addWidget(self.txt_play_action_search, 2)
         act_flt.addWidget(self.cmb_play_action_filter, 1)
         al.addLayout(act_flt)
 
         self.tbl_play_actions = QTableWidget(0, 4)
+        self.tbl_play_actions.setObjectName("CompactScoreTable")
         self.tbl_play_actions.setHorizontalHeaderLabels(["Action / Feature", "Timing", "Usage", "Uses Used"])
         ah = self.tbl_play_actions.horizontalHeader()
         ah.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -2041,9 +2189,11 @@ class PlayingTabMixin:
         for ab in ABILITIES:
             ab_tot = c.ability_totals[ab]
             ab_mod = c.ability_modifiers[ab]
-            self.play_ab_btns[ab].setText(_fmt_mod(ab_mod))
+            eff_ab_mod = ab_mod + c.exhaustion_d20_penalty
+            self.play_ab_btns[ab].setText(_fmt_mod(eff_ab_mod))
+            exh_note = f" (Exhaustion {c.exhaustion_d20_penalty})" if c.exhaustion_d20_penalty else ""
             self.play_ab_btns[ab].setToolTip(
-                f"Roll {ab.title()} check ({ab_tot}, {_fmt_mod(ab_mod)})"
+                f"Roll {ab.title()} check ({ab_tot}, {_fmt_mod(eff_ab_mod)}){exh_note}"
             )
             fit_button(self.play_ab_btns[ab])
             self.play_ab_scores[ab].setText(f"Score {ab_tot}")
@@ -2152,15 +2302,16 @@ class PlayingTabMixin:
 
         self.play_slots_box.setVisible(True)
         self.btn_play_spell_attack.setEnabled(True)
+        exh_pen = int(getattr(self.computed, "exhaustion_d20_penalty", 0) or 0)
         if len(sc.casters) > 1:
             hdr = " / ".join(
                 f"{ca.source_class_name}: DC {ca.save_dc}, {_fmt_mod(ca.attack_bonus)}"
                 for ca in sc.casters
             )
-            self.btn_play_spell_attack.setText(f"Attack {_fmt_mod(sc.attack_bonus)}")
+            self.btn_play_spell_attack.setText(f"Attack {_fmt_mod(sc.attack_bonus + exh_pen)}")
         else:
             hdr = f"{sc.caster_name} ({sc.ability})  •  Save DC {sc.save_dc}  •  Attack {_fmt_mod(sc.attack_bonus)}"
-            self.btn_play_spell_attack.setText(f"Spell Attack {_fmt_mod(sc.attack_bonus)}")
+            self.btn_play_spell_attack.setText(f"Spell Attack {_fmt_mod(sc.attack_bonus + exh_pen)}")
         fit_button(self.btn_play_spell_attack)
         self.lbl_play_spell_summary.setText(hdr)
 
@@ -2654,17 +2805,36 @@ class PlayingTabMixin:
         if self._play_selected_spell_id:
             self._quick_add_play_spell(self._play_selected_spell_id)
 
+    @staticmethod
+    def _clear_table_cell_widgets(tbl: QTableWidget, cols: tuple[int, ...]) -> None:
+        for r in range(tbl.rowCount()):
+            for c in cols:
+                w = tbl.cellWidget(r, c)
+                if w is not None:
+                    tbl.removeCellWidget(r, c)
+                    w.hide()
+                    w.setParent(None)
+                    w.deleteLater()
+
     def _sync_playing_actions(self) -> None:
         if not hasattr(self, "tbl_play_weapons"):
             return
         c = self.computed
         weapons = [w for w in _ordered_weapons(self.state) if w.equipped] or _ordered_weapons(self.state)
         self.tbl_play_weapons.setUpdatesEnabled(False)
+        self._clear_table_cell_widgets(self.tbl_play_weapons, (3, 4))
+        self.tbl_play_weapons.setRowCount(0)
         self.tbl_play_weapons.setRowCount(len(weapons))
         row_h = max(32, round(32 * self.config.ui_scale))
+        exh_pen = int(getattr(c, "exhaustion_d20_penalty", 0) or 0)
+        max_dmg_btn_w = max(84, round(84 * self.config.ui_scale))
         for r_idx, wpn in enumerate(weapons):
             el = self.repo.get(wpn.element_id)
             atk_b, dmg_s, dmg_t = _compute_weapon_attack_and_damage(wpn, el, c, self.repo)
+            eff_atk = atk_b + exh_pen
+            rng_txt = weapon_range_text(wpn, el)
+            dmg_full = full_damage_type(dmg_t, el)
+            dmg_short = abbreviate_damage_type(dmg_full, el)
             eq_tag = " [Eq]" if wpn.equipped else ""
             name_it = QTableWidgetItem(f"{wpn.name}{eq_tag}")
             name_it.setData(
@@ -2673,41 +2843,66 @@ class PlayingTabMixin:
                     "kind": "weapon",
                     "name": wpn.name,
                     "element_id": wpn.element_id,
-                    "atk": atk_b,
+                    "atk": eff_atk,
                     "dmg": dmg_s,
-                    "dmg_type": dmg_t,
+                    "dmg_type": dmg_short,
+                    "dmg_type_short": dmg_short,
+                    "dmg_type_full": dmg_full,
+                    "range": rng_txt,
                     "enchantment": wpn.enchantment,
                     "notes": wpn.notes,
                     "equipped": wpn.equipped,
                 },
             )
             self.tbl_play_weapons.setItem(r_idx, 0, name_it)
-            notes_parts = [p for p in (wpn.enchantment, wpn.notes) if p]
-            self.tbl_play_weapons.setItem(r_idx, 1, QTableWidgetItem(" • ".join(notes_parts) or "—"))
+            rng_it = QTableWidgetItem(rng_txt)
+            rng_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.tbl_play_weapons.setItem(r_idx, 1, rng_it)
 
-            btn_atk = QPushButton(_fmt_mod(atk_b))
+            notes_parts = [p for p in (wpn.enchantment, wpn.notes) if p]
+            if self.state.ruleset == "5.5e":
+                m_prop = get_weapon_mastery(wpn.name)
+                if m_prop and m_prop not in " ".join(notes_parts):
+                    notes_parts.append(f"Mastery: {m_prop}")
+            self.tbl_play_weapons.setItem(r_idx, 2, QTableWidgetItem(" • ".join(notes_parts) or "—"))
+
+            btn_atk = QPushButton(_fmt_mod(eff_atk))
             btn_atk.setObjectName("PlayRollBtn")
+            btn_atk.setToolTip(
+                f"Roll {wpn.name} Attack ({_fmt_mod(eff_atk)})"
+                + (f" • Range {rng_txt}" if rng_txt else "")
+                + (f" • Exhaustion {exh_pen}" if exh_pen else "")
+            )
             btn_atk.clicked.connect(
-                lambda _=False, wn=wpn.name, ab=atk_b: self._roll_and_log(
+                lambda _=False, wn=wpn.name, ab=eff_atk: self._roll_and_log(
                     f"{wn} Attack", f"1d20{_fmt_mod(ab)}"
                 )
             )
             fit_button(btn_atk)
-            self.tbl_play_weapons.setCellWidget(r_idx, 2, btn_atk)
+            self.tbl_play_weapons.setCellWidget(r_idx, 3, btn_atk)
 
             dmg_expr = dmg_s or "1"
-            btn_dmg = QPushButton(f"{dmg_expr} {dmg_t}".strip())
+            dmg_btn_lbl = f"{dmg_expr} {dmg_short}".strip()
+            btn_dmg = QPushButton(dmg_btn_lbl)
             btn_dmg.setObjectName("CompactCardBtn")
+            btn_dmg.setToolTip(
+                f"Roll {wpn.name} Damage ({dmg_expr}"
+                + (f" {dmg_full}" if dmg_full else "")
+                + ")"
+            )
             btn_dmg.clicked.connect(
-                lambda _=False, wn=wpn.name, de=dmg_expr, dt=dmg_t: self._roll_and_log(
+                lambda _=False, wn=wpn.name, de=dmg_expr, dt=dmg_full: self._roll_and_log(
                     f"{wn} Damage{' (' + dt + ')' if dt else ''}",
                     de,
                     ignore_adv=True,
                 )
             )
             fit_button(btn_dmg)
-            self.tbl_play_weapons.setCellWidget(r_idx, 3, btn_dmg)
+            max_dmg_btn_w = max(max_dmg_btn_w, btn_dmg.minimumWidth() + 12)
+            self.tbl_play_weapons.setCellWidget(r_idx, 4, btn_dmg)
             self.tbl_play_weapons.setRowHeight(r_idx, row_h)
+        self.tbl_play_weapons.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.tbl_play_weapons.setColumnWidth(4, max_dmg_btn_w)
         self.tbl_play_weapons.setUpdatesEnabled(True)
 
         # Build unified Actions & Features list
@@ -2769,14 +2964,18 @@ class PlayingTabMixin:
             )
 
         q = self.txt_play_action_search.text().strip().lower() if hasattr(self, "txt_play_action_search") else ""
-        flt_mode = self.cmb_play_action_filter.currentData() if hasattr(self, "cmb_play_action_filter") else "all"
+        flt_mode = self.cmb_play_action_filter.currentData() if hasattr(self, "cmb_play_action_filter") else "important"
         filtered_entries: list[dict] = []
         for ent in entries:
-            if flt_mode == "actions" and ent["kind"] != "action":
+            if flt_mode == "important":
+                src_el = self.repo.get(ent["source_element_id"]) if ent.get("source_element_id") else None
+                if not is_important_action_entry(ent, src_el):
+                    continue
+            elif flt_mode == "actions" and ent["kind"] != "action":
                 continue
-            if flt_mode == "class" and ent["category"] not in ("Class Feature", "Archetype", "Archetype Feature"):
+            elif flt_mode == "class" and ent["category"] not in ("Class Feature", "Archetype", "Archetype Feature"):
                 continue
-            if flt_mode == "race_feat" and ent["category"] not in ("Racial Trait", "Background Feature", "Feat"):
+            elif flt_mode == "race_feat" and ent["category"] not in ("Racial Trait", "Background Feature", "Feat"):
                 continue
             if q and q not in ent["name"].lower() and q not in ent["action"].lower() and q not in ent["category"].lower():
                 continue
@@ -2785,6 +2984,8 @@ class PlayingTabMixin:
         prev_key = getattr(self, "_play_selected_action_key", "")
         sel_row = -1
         self.tbl_play_actions.setUpdatesEnabled(False)
+        self._clear_table_cell_widgets(self.tbl_play_actions, (3,))
+        self.tbl_play_actions.setRowCount(0)
         self.tbl_play_actions.setRowCount(len(filtered_entries))
         for r_idx, ent in enumerate(filtered_entries):
             fkey = ent["key"]
@@ -2877,12 +3078,22 @@ class PlayingTabMixin:
         self._play_selected_action_key = f"wpn::{data['name']}"
         self._play_selected_action_track_key = ""
         el = self.repo.get(data.get("element_id", "")) if data.get("element_id") else None
-        dmg_str = f"{data.get('dmg') or '1'} {data.get('dmg_type') or ''}".strip()
+        dmg_expr = str(data.get("dmg") or "1").strip()
+        dmg_full = str(data.get("dmg_type_full") or full_damage_type(str(data.get("dmg_type") or ""), el)).strip()
+        dmg_str = f"{dmg_expr} {dmg_full}".strip()
+        rng_txt = str(data.get("range") or "").strip() or "5 ft"
         self.lbl_play_action_title.setText(data["name"])
         self.lbl_play_action_sub.setText(
-            f"Weapon Attack  •  To Hit {_fmt_mod(data['atk'])}  •  Damage {dmg_str}"
+            f"Weapon Attack  •  Range {rng_txt}  •  To Hit {_fmt_mod(data['atk'])}  •  Damage {dmg_str}"
         )
-        parts: list[str] = []
+        summary_bits = [
+            f"<b>Range:</b> {html.escape(rng_txt)}",
+            f"<b>To Hit:</b> {html.escape(_fmt_mod(data['atk']))}",
+            f"<b>Damage:</b> {html.escape(dmg_str)}",
+        ]
+        if el is not None and el.setters.get("properties"):
+            summary_bits.append(f"<b>Properties:</b> {html.escape(el.setters['properties'])}")
+        parts: list[str] = [f"<p>{' &nbsp;•&nbsp; '.join(summary_bits)}</p>"]
         if data.get("enchantment"):
             parts.append(f"<p><b>Enchantment:</b> {html.escape(data['enchantment'])}</p>")
         if data.get("notes"):
@@ -2900,11 +3111,11 @@ class PlayingTabMixin:
                 parts.append(body)
         full_html = "".join(parts) or "<p>Standard weapon attack.</p>"
         self.play_action_desc.setHtml(full_html)
-        formula = str(data.get("dmg") or "").strip() or extract_first_dice_formula(full_html)
+        formula = str(data.get("dmg") or "").strip() or extract_first_dice_formula(full_html, computed=self.computed)
         self.btn_play_action_roll_dice.setEnabled(bool(formula))
         self.btn_play_action_roll_dice.setText(f"Roll {formula}" if formula else "Roll Dice")
         self.btn_play_action_roll_dice.setProperty("_formula", formula)
-        self.btn_play_action_roll_dice.setProperty("_label", f"{data['name']} Damage")
+        self.btn_play_action_roll_dice.setProperty("_label", f"{data['name']} Damage{' (' + dmg_full + ')' if dmg_full else ''}")
         _apply_roll_button_die(self.btn_play_action_roll_dice, formula, _active_ui_theme(self.btn_play_action_roll_dice))
         fit_button(self.btn_play_action_roll_dice)
         self.btn_play_action_use.setEnabled(False)
@@ -2938,7 +3149,7 @@ class PlayingTabMixin:
         body = data.get("description") or "<p>No description available.</p>"
         self.play_action_desc.setHtml(body)
 
-        formula = extract_first_dice_formula(body)
+        formula = extract_first_dice_formula(body, computed=self.computed)
         self.btn_play_action_roll_dice.setEnabled(bool(formula))
         self.btn_play_action_roll_dice.setText(f"Roll {formula}" if formula else "Roll Dice")
         self.btn_play_action_roll_dice.setProperty("_formula", formula)
@@ -2990,6 +3201,8 @@ class PlayingTabMixin:
         sel_row = -1
         row_h = max(32, round(32 * self.config.ui_scale))
         self.tbl_play_inventory.setUpdatesEnabled(False)
+        self._clear_table_cell_widgets(self.tbl_play_inventory, (3, 4))
+        self.tbl_play_inventory.setRowCount(0)
         self.tbl_play_inventory.setRowCount(len(visible))
         for r_idx, (orig_idx, inv) in enumerate(visible):
             if orig_idx == prev_sel:
@@ -3108,14 +3321,24 @@ class PlayingTabMixin:
             meta_lines.append(f"<b>Charges:</b> {inv.charges} / {inv.max_charges}")
         if inv.container and inv.container != "On Person":
             meta_lines.append(f"<b>Container:</b> {html.escape(inv.container)}")
-        if el is not None:
+        if inv.category == "Weapon":
+            atk_b, wpn_dmg, dmg_t = _compute_weapon_attack_and_damage(inv, el, self.computed, self.repo)
+            rng_txt = weapon_range_text(inv, el)
+            dmg_full = full_damage_type(dmg_t, el)
+            meta_lines.append(f"<b>Range:</b> {html.escape(rng_txt)}")
+            meta_lines.append(f"<b>To Hit:</b> {html.escape(_fmt_mod(atk_b))}")
+            if wpn_dmg:
+                meta_lines.append(f"<b>Damage:</b> {html.escape(wpn_dmg)} {html.escape(dmg_full)}".strip())
+        elif el is not None:
             if el.setters.get("armorClass"):
                 meta_lines.append(f"<b>Armor Class:</b> {html.escape(el.setters['armorClass'])}")
             if el.setters.get("damage"):
-                dmg_type = el.setters.get("damage_type", "")
+                dmg_full = full_damage_type(el.setters.get("damage_type", ""), el)
                 meta_lines.append(
-                    f"<b>Damage:</b> {html.escape(el.setters['damage'])} {html.escape(dmg_type)}".strip()
+                    f"<b>Damage:</b> {html.escape(el.setters['damage'])} {html.escape(dmg_full)}".strip()
                 )
+        if el is not None and inv.category == "Weapon" and el.setters.get("armorClass"):
+            meta_lines.append(f"<b>Armor Class:</b> {html.escape(el.setters['armorClass'])}")
         if self.state.ruleset == "5.5e":
             m_prop = get_weapon_mastery(inv.name)
             if m_prop:
@@ -3138,12 +3361,15 @@ class PlayingTabMixin:
         self.play_item_desc.setHtml(full_html)
 
         formula = ""
-        if el is not None and el.setters.get("damage"):
+        if inv.category == "Weapon":
+            _atk_b, wpn_dmg, _dt = _compute_weapon_attack_and_damage(inv, el, self.computed, self.repo)
+            formula = wpn_dmg
+        if not formula and el is not None and el.setters.get("damage"):
             formula = str(el.setters.get("damage") or "").strip()
             if inv.magic_bonus:
                 formula = f"{formula}+{inv.magic_bonus}"
         if not formula:
-            formula = extract_first_dice_formula(full_html)
+            formula = extract_first_dice_formula(full_html, computed=self.computed)
         self.btn_play_item_roll.setEnabled(bool(formula))
         self.btn_play_item_roll.setText(f"Roll {formula}" if formula else "Roll Dice")
         self.btn_play_item_roll.setProperty("_formula", formula)
@@ -3562,7 +3788,7 @@ class PlayingTabMixin:
             or el.sheet_description
             or ""
         )
-        formula = compute_upcast_spell_formula(body, base_lvl, cast_lvl)
+        formula = compute_upcast_spell_formula(body, base_lvl, cast_lvl, computed=self.computed)
         self.btn_play_roll_spell_dmg.setEnabled(bool(formula))
         self.btn_play_roll_spell_dmg.setText(f"Roll {formula}" if formula else "Roll Dice")
         self.btn_play_roll_spell_dmg.setProperty("_formula", formula)
@@ -3791,7 +4017,7 @@ class PlayingTabMixin:
         self._roll_and_log("Initiative", f"1d20{_fmt_mod(self.computed.initiative)}")
 
     def _roll_play_ability(self, ability: str) -> None:
-        mod = self.computed.ability_modifiers.get(ability, 0) - self.computed.exhaustion_d20_penalty
+        mod = self.computed.ability_modifiers.get(ability, 0) + self.computed.exhaustion_d20_penalty
         self._roll_and_log(f"{ability.title()} Check", f"1d20{_fmt_mod(mod)}")
 
     def _roll_play_save(self, ability: str, label: Optional[str] = None) -> None:
@@ -3808,7 +4034,7 @@ class PlayingTabMixin:
         sc = self.computed.spellcasting
         if not sc:
             return
-        atk = sc.attack_bonus - self.computed.exhaustion_d20_penalty
+        atk = sc.attack_bonus + self.computed.exhaustion_d20_penalty
         self._roll_and_log("Spell Attack", f"1d20{_fmt_mod(atk)}")
 
     def _filter_play_skills(self, text: str) -> None:

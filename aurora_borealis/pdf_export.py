@@ -1353,6 +1353,235 @@ def _overlay_5e_appearance(
             _overlay_pdf_pypdf(filled_pdf, overlay_pdf, output_path)
 
 
+_FULL_DAMAGE_TYPES: dict[str, str] = {
+    "p": "Piercing",
+    "pierc": "Piercing",
+    "pierc.": "Piercing",
+    "piercing": "Piercing",
+    "s": "Slashing",
+    "slash": "Slashing",
+    "slash.": "Slashing",
+    "slashing": "Slashing",
+    "b": "Bludgeoning",
+    "bludg": "Bludgeoning",
+    "bludg.": "Bludgeoning",
+    "bludgeoning": "Bludgeoning",
+    "a": "Acid",
+    "acid": "Acid",
+    "c": "Cold",
+    "cold": "Cold",
+    "f": "Fire",
+    "fire": "Fire",
+    "fo": "Force",
+    "force": "Force",
+    "l": "Lightning",
+    "lightn": "Lightning",
+    "lightning": "Lightning",
+    "n": "Necrotic",
+    "necrot": "Necrotic",
+    "necrotic": "Necrotic",
+    "po": "Poison",
+    "poison": "Poison",
+    "ps": "Psychic",
+    "psych": "Psychic",
+    "psychic": "Psychic",
+    "r": "Radiant",
+    "radian": "Radiant",
+    "radiant": "Radiant",
+    "t": "Thunder",
+    "thund": "Thunder",
+    "thunder": "Thunder",
+}
+
+_SHORT_DAMAGE_CODES: dict[str, str] = {
+    "piercing": "P",
+    "slashing": "S",
+    "bludgeoning": "B",
+    "acid": "A",
+    "cold": "C",
+    "fire": "F",
+    "force": "Fo",
+    "lightning": "L",
+    "necrotic": "N",
+    "poison": "Po",
+    "psychic": "Ps",
+    "radiant": "R",
+    "thunder": "T",
+}
+
+_STANDARD_RANGED_WEAPON_RANGES: dict[str, str] = {
+    "lightning launcher": "90/300 ft",
+    "heavy crossbow": "100/400 ft",
+    "light crossbow": "80/320 ft",
+    "hand crossbow": "30/120 ft",
+    "longbow": "150/600 ft",
+    "shortbow": "80/320 ft",
+    "sling": "30/120 ft",
+    "blowgun": "25/100 ft",
+    "dart": "20/60 ft",
+    "net": "5/15 ft",
+    "pistol": "30/90 ft",
+    "musket": "40/120 ft",
+    "revolver": "40/120 ft",
+    "shotgun": "30/90 ft",
+    "hunting rifle": "80/240 ft",
+    "automatic rifle": "80/240 ft",
+    "laser pistol": "40/120 ft",
+    "laser rifle": "100/300 ft",
+    "antimatter rifle": "120/360 ft",
+}
+
+_STANDARD_THROWN_MELEE_RANGES: dict[str, str] = {
+    "light hammer": "5 ft (20/60)",
+    "handaxe": "5 ft (20/60)",
+    "trident": "5 ft (20/60)",
+    "javelin": "5 ft (30/120)",
+    "dagger": "5 ft (20/60)",
+    "spear": "5 ft (20/60)",
+}
+
+_STANDARD_REACH_WEAPONS: tuple[str, ...] = ("glaive", "halberd", "lance", "pike", "whip")
+_STANDARD_FINESSE_WEAPONS: tuple[str, ...] = ("dagger", "rapier", "scimitar", "shortsword", "whip", "dart")
+_STANDARD_RANGED_KEYWORDS: tuple[str, ...] = (
+    "crossbow",
+    "shortbow",
+    "longbow",
+    "bow",
+    "sling",
+    "blowgun",
+    "dart",
+    "net",
+    "pistol",
+    "musket",
+    "firearm",
+    "revolver",
+    "shotgun",
+    "rifle",
+    "lightning launcher",
+)
+
+
+def full_damage_type(raw_type: str, el: Optional[Element] = None) -> str:
+    """Resolve the full capitalized damage type name (e.g. 'Piercing', 'Thunder')."""
+    cand = (raw_type or "").strip().lower()
+    if cand in _FULL_DAMAGE_TYPES:
+        return _FULL_DAMAGE_TYPES[cand]
+    if el is not None:
+        st_dt = (el.setters.get("damage_type") or "").strip().lower()
+        if st_dt in _FULL_DAMAGE_TYPES:
+            return _FULL_DAMAGE_TYPES[st_dt]
+        for sup in getattr(el, "supports", ()) or ():
+            sup_l = sup.strip().lower()
+            if sup_l.startswith("id_internal_damage_type_"):
+                key = sup_l[len("id_internal_damage_type_") :].strip()
+                if key in _FULL_DAMAGE_TYPES:
+                    return _FULL_DAMAGE_TYPES[key]
+        raw_dmg = (el.setters.get("damage") or "").lower()
+        for word, full_name in _FULL_DAMAGE_TYPES.items():
+            if len(word) >= 4 and not word.endswith(".") and re.search(rf"\b{re.escape(word)}\b", raw_dmg):
+                return full_name
+        desc_plain = re.sub(r"<[^>]+>", " ", el.description_html or el.sheet_description or "").lower()
+        m_desc = re.search(
+            r"\b(piercing|slashing|bludgeoning|acid|cold|fire|force|lightning|necrotic|poison|psychic|radiant|thunder)\s+damage\b",
+            desc_plain,
+        )
+        if m_desc:
+            return _FULL_DAMAGE_TYPES[m_desc.group(1)]
+    cleaned = cand.rstrip(".")
+    return cleaned.title() if cleaned else ""
+
+
+def abbreviate_damage_type(raw_type: str, el: Optional[Element] = None) -> str:
+    """Return a compact damage-type badge (e.g. 'P', 'S', 'B', 'T', 'Fo')."""
+    full = full_damage_type(raw_type, el)
+    if not full:
+        return ""
+    low = full.lower()
+    if low in _SHORT_DAMAGE_CODES:
+        return _SHORT_DAMAGE_CODES[low]
+    return full[:2].title()
+
+
+def _normalize_range_ft(raw_range: str) -> str:
+    s = re.sub(r"\s+", " ", (raw_range or "").strip())
+    if not s:
+        return ""
+    s = re.sub(r"\bfeet\b|\bfoot\b|\bft\.?", "ft", s, flags=re.IGNORECASE).strip()
+    if re.fullmatch(r"\d+(?:\s*/\s*\d+)?", s):
+        return f"{s.replace(' ', '')} ft"
+    return s
+
+
+def weapon_range_text(wpn, el: Optional[Element]) -> str:
+    """Return concise weapon range / reach (e.g. '5 ft', '10 ft', '5 ft (20/60)', '80/320 ft')."""
+    explicit = _normalize_range_ft(el.setters.get("range", "") if el is not None else "")
+    name_l = f"{getattr(wpn, 'name', '')} {el.name if el else ''}".lower()
+    props_l = " ".join(
+        [
+            el.setters.get("properties", "") if el else "",
+            el.setters.get("category", "") if el else "",
+            el.setters.get("type", "") if el else "",
+            *(el.supports if el else []),
+        ]
+    ).lower()
+
+    is_ranged_kw = (
+        ("ranged" in props_l and "melee" not in props_l)
+        or any(re.search(rf"\b{re.escape(k)}\b", name_l) for k in _STANDARD_RANGED_KEYWORDS)
+    )
+    has_reach = "reach" in props_l or any(re.search(rf"\b{re.escape(k)}\b", name_l) for k in _STANDARD_REACH_WEAPONS)
+    base_reach = "10 ft" if has_reach else "5 ft"
+
+    if explicit:
+        if "thrown" in props_l and not is_ranged_kw and "/" in explicit:
+            nums = re.search(r"(\d+\s*/\s*\d+)", explicit)
+            if nums:
+                return f"{base_reach} ({nums.group(1).replace(' ', '')})"
+        return explicit
+
+    desc_plain = re.sub(r"<[^>]+>", " ", (el.description_html or el.sheet_description) if el else "")
+    thrown_m = re.search(r"thrown\s*\(\s*(?:range\s*)?(\d+\s*/\s*\d+)\s*(?:ft\.?|feet)?\s*\)", f"{props_l} {desc_plain}", re.IGNORECASE)
+    if thrown_m:
+        rng_pair = thrown_m.group(1).replace(" ", "")
+        return f"{rng_pair} ft" if is_ranged_kw else f"{base_reach} ({rng_pair})"
+    range_m = re.search(r"\brange\s+(\d+\s*/\s*\d+)\s*(?:ft\.?|feet)?", f"{props_l} {desc_plain}", re.IGNORECASE)
+    if range_m:
+        return f"{range_m.group(1).replace(' ', '')} ft"
+
+    for key, val in _STANDARD_RANGED_WEAPON_RANGES.items():
+        if re.search(rf"\b{re.escape(key)}\b", name_l):
+            return val
+    for key, val in _STANDARD_THROWN_MELEE_RANGES.items():
+        if re.search(rf"\b{re.escape(key)}\b", name_l):
+            return val
+    return base_reach
+
+
+def _format_weapon_damage_formula(raw_dmg: str, dmg_mod: int) -> str:
+    """Parse base damage formula (e.g. '1d8', '1d8+1', '1') and add dmg_mod cleanly."""
+    s = (raw_dmg or "").strip()
+    if not s:
+        return ""
+    m = re.match(r"^\s*(\d*[dD]\d+)(?:\s*([+-]\s*\d+))?", s)
+    if m:
+        dice_part = m.group(1).lower()
+        base_flat = int(m.group(2).replace(" ", "")) if m.group(2) else 0
+        net_mod = base_flat + dmg_mod
+        if net_mod > 0:
+            return f"{dice_part}+{net_mod}"
+        if net_mod < 0:
+            return f"{dice_part}{net_mod}"
+        return dice_part
+    m_flat = re.match(r"^\s*([+-]?\d+)\b", s)
+    if m_flat:
+        return str(max(1, int(m_flat.group(1)) + dmg_mod))
+    if dmg_mod > 0:
+        return f"{s}+{dmg_mod}"
+    if dmg_mod < 0:
+        return f"{s}{dmg_mod}"
+    return s
+
+
 def _compute_weapon_attack_and_damage(
     wpn,
     el,
@@ -1365,13 +1594,26 @@ def _compute_weapon_attack_and_damage(
     props_blob = " ".join(
         [
             el.name if el else wpn.name,
+            wpn.name or "",
             *(el.supports if el else []),
             el.setters.get("properties", "") if el else "",
             el.setters.get("category", "") if el else "",
+            el.setters.get("type", "") if el else "",
+            el.setters.get("range", "") if el else "",
         ]
     ).lower()
-    is_finesse = "finesse" in props_blob
-    is_ranged = "ranged" in props_blob and "melee" not in props_blob
+    is_finesse = "finesse" in props_blob or any(
+        re.search(rf"\b{re.escape(k)}\b", props_blob) for k in _STANDARD_FINESSE_WEAPONS
+    )
+    has_ranged_range = bool(el and "/" in (el.setters.get("range") or "") and "thrown" not in props_blob and "melee" not in props_blob)
+    is_ranged = (
+        ("ranged" in props_blob and "melee" not in props_blob)
+        or has_ranged_range
+        or (
+            "melee" not in props_blob
+            and any(re.search(rf"\b{re.escape(k)}\b", props_blob) for k in _STANDARD_RANGED_KEYWORDS)
+        )
+    )
     if is_finesse:
         atk_mod = max(str_mod, dex_mod)
     elif is_ranged:
@@ -1381,7 +1623,12 @@ def _compute_weapon_attack_and_damage(
 
     from .engine import _element_enhancement_bonus
 
-    eff_magic = max(int(wpn.magic_bonus or 0), _element_enhancement_bonus(el))
+    enh_text_match = re.search(
+        r"(?:^|[\s(])([+]\s*[123])(?=$|[\s)])",
+        f"{wpn.name} {getattr(wpn, 'enchantment', '')}".strip(),
+    )
+    text_magic = int(enh_text_match.group(1).replace(" ", "")) if enh_text_match else 0
+    eff_magic = max(int(wpn.magic_bonus or 0), _element_enhancement_bonus(el), text_magic)
 
     granted_els = getattr(computed, "granted_elements", ()) or ()
     has_battle_ready = any(
@@ -1392,6 +1639,10 @@ def _compute_weapon_attack_and_damage(
         k in (ge.name or "").lower() or k in (ge.id or "").lower()
         for ge in granted_els
         for k in ("armor model", "arcane armor", "thunder gauntlets", "lightning launcher")
+    )
+    has_archery = any(
+        "archery" in (ge.name or "").lower() or "fighting_style_archery" in (ge.id or "").lower()
+        for ge in granted_els
     )
     int_mod = computed.ability_modifiers["intelligence"]
     is_magic_weapon = (
@@ -1410,26 +1661,19 @@ def _compute_weapon_attack_and_damage(
 
     prof = is_equipment_proficient(el, computed, repo) if el is not None else None
     pb_add = computed.proficiency_bonus if prof is not False else 0
-    atk_bonus = atk_mod + pb_add + eff_magic
+    archery_add = 2 if (is_ranged and has_archery) else 0
+    atk_bonus = atk_mod + pb_add + eff_magic + archery_add
 
     dmg = el.setters.get("damage", "") if el else ""
-    dmg_type = (el.setters.get("damage_type", "") if el else "").lower()
+    dmg_type_full = full_damage_type(el.setters.get("damage_type", "") if el else "", el)
     short_type = {
         "piercing": "pierc.",
         "bludgeoning": "bludg.",
         "slashing": "slash.",
-    }.get(dmg_type, dmg_type[:6])
+    }.get(dmg_type_full.lower(), dmg_type_full.lower()[:6])
 
     dmg_mod = atk_mod + eff_magic
-    if dmg:
-        if dmg_mod > 0:
-            dmg_str = f"{dmg}+{dmg_mod}"
-        elif dmg_mod < 0:
-            dmg_str = f"{dmg}{dmg_mod}"
-        else:
-            dmg_str = dmg
-    else:
-        dmg_str = ""
+    dmg_str = _format_weapon_damage_formula(dmg, dmg_mod)
     return atk_bonus, dmg_str, short_type
 
 
