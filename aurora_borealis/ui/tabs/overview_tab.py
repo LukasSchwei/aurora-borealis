@@ -660,21 +660,36 @@ class OverviewTabMixin:
 
         # Skills, Senses & Defenses
         if hasattr(self, "lbl_ov_skills"):
+            passives_line = (
+                f"<b>Passives:</b> Perception {c.passive_perception} &nbsp;•&nbsp; "
+                f"Investigation {c.passive_investigation} &nbsp;•&nbsp; "
+                f"Insight {c.passive_insight}"
+            )
             prof_skills = [
                 (name, sk)
                 for name, sk in c.skills.items()
                 if sk.proficient or sk.expertise
             ]
             if prof_skills:
-                sk_chips = [
+                prof_chips = [
                     f"{'◆' if sk.expertise else '●'} <b>{html.escape(name)}</b> {_fmt_mod(sk.bonus)}"
                     for name, sk in prof_skills
                 ]
-                self.lbl_ov_skills.setText("<b>Proficient Skills:</b><br/>" + " &nbsp;•&nbsp; ".join(sk_chips))
+                prof_line = "<b>Proficient Skills:</b> " + " &nbsp;•&nbsp; ".join(prof_chips)
             else:
-                self.lbl_ov_skills.setText(
-                    "<b>Proficient Skills:</b> <span style='color:#9aa0a6;'>None selected yet</span>"
-                )
+                prof_line = "<b>Proficient Skills:</b> <span style='color:#9aa0a6;'>None selected yet</span>"
+
+            all_chips: list[str] = []
+            for name, sk in c.skills.items():
+                mod_txt = _fmt_mod(sk.bonus)
+                if sk.expertise:
+                    all_chips.append(f"◆ <b>{html.escape(name)}</b> {mod_txt}")
+                elif sk.proficient:
+                    all_chips.append(f"● <b>{html.escape(name)}</b> {mod_txt}")
+                else:
+                    all_chips.append(f"{html.escape(name)} {mod_txt}")
+            all_line = "<b>All Skills:</b> " + " &nbsp;•&nbsp; ".join(all_chips)
+            self.lbl_ov_skills.setText(f"{passives_line}<br/>{prof_line}<br/>{all_line}")
 
             sd_parts: list[str] = []
             if c.senses:

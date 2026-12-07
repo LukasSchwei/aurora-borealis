@@ -690,6 +690,12 @@ QHeaderView::section {{
 QTableWidget::item {{
     padding: 0px {px(8)};
 }}
+QTableWidget#CompactScoreTable::item {{
+    padding: 0px {px(4)};
+}}
+QTableWidget#CompactScoreTable QHeaderView::section {{
+    padding: {px(3)} {px(4)};
+}}
 QListWidget::item {{
     padding: {px(4)} {px(8)};
     border-radius: {px(6)};

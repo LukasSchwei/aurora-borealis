@@ -1233,11 +1233,12 @@ class PlayingTabMixin:
         body_split = QSplitter(Qt.Orientation.Horizontal)
 
         left_scroll = QScrollArea()
+        self.play_left_scroll = left_scroll
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.Shape.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        left_scroll.setMinimumWidth(265)
-        left_scroll.setMaximumWidth(330)
+        left_scroll.setMinimumWidth(315)
+        left_scroll.setMaximumWidth(410)
         left_host = QWidget()
         left_l = QVBoxLayout(left_host)
         left_l.setContentsMargins(0, 0, 6, 0)
@@ -1286,7 +1287,7 @@ class PlayingTabMixin:
             rl = QHBoxLayout(row_w)
             rl.setContentsMargins(2, 1, 2, 1)
             rl.setSpacing(4)
-            lbl_s = QLabel(f"○ {ABILITY_ABBR[ab]}")
+            lbl_s = QLabel(f"○ {ABILITY_ABBR[ab]} (10)")
             btn_s = QPushButton("+0")
             btn_s.setObjectName("PlayRollBtn")
             btn_s.clicked.connect(lambda _=False, a=ab: self._roll_play_save(a))
@@ -1306,14 +1307,17 @@ class PlayingTabMixin:
         self.txt_play_skill_search.textChanged.connect(self._filter_play_skills)
         sk_l.addWidget(self.txt_play_skill_search)
 
-        self.tbl_play_skills = QTableWidget(len(SKILLS), 3)
-        self.tbl_play_skills.setHorizontalHeaderLabels(["Skill", "Attr", "Roll"])
+        self.tbl_play_skills = QTableWidget(len(SKILLS), 4)
+        self.tbl_play_skills.setObjectName("CompactScoreTable")
+        self.tbl_play_skills.setHorizontalHeaderLabels(["Skill", "Attr", "Roll", "Pass."])
         sk_hdr = self.tbl_play_skills.horizontalHeader()
         sk_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         sk_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         sk_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        sk_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         self.tbl_play_skills.setColumnWidth(1, 44)
-        self.tbl_play_skills.setColumnWidth(2, 48)
+        self.tbl_play_skills.setColumnWidth(2, 52)
+        self.tbl_play_skills.setColumnWidth(3, 44)
         self.tbl_play_skills.verticalHeader().setVisible(False)
         self.tbl_play_skills.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tbl_play_skills.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -1335,9 +1339,16 @@ class PlayingTabMixin:
             cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             cl.addWidget(rb)
             self.tbl_play_skills.setCellWidget(r_idx, 2, cell_w)
+            pass_it = QTableWidgetItem("10")
+            pass_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.tbl_play_skills.setItem(r_idx, 3, pass_it)
             self.play_skill_btns[sk_name] = rb
         self._layout_play_skills_table()
         sk_l.addWidget(self.tbl_play_skills)
+        self.lbl_play_passives = QLabel("Passives — Perc: 10 • Inv: 10 • Ins: 10")
+        self.lbl_play_passives.setObjectName("AccentText")
+        self.lbl_play_passives.setWordWrap(True)
+        sk_l.addWidget(self.lbl_play_passives)
         left_l.addWidget(skill_box)
         left_l.addStretch()
 
@@ -1354,7 +1365,7 @@ class PlayingTabMixin:
         self.play_right_tabs.addTab(self._build_play_features_subtab(), "Features && Notes")
 
         body_split.addWidget(self.play_right_tabs)
-        body_split.setSizes([285, 1080])
+        body_split.setSizes([340, 1025])
         outer.addWidget(body_split, 1)
 
         # Floating bottom-right Roll & Action Popup Toast
@@ -2028,30 +2039,72 @@ class PlayingTabMixin:
     def _sync_playing_left_column(self) -> None:
         c = self.computed
         for ab in ABILITIES:
-            self.play_ab_btns[ab].setText(_fmt_mod(c.ability_modifiers[ab]))
+            ab_tot = c.ability_totals[ab]
+            ab_mod = c.ability_modifiers[ab]
+            self.play_ab_btns[ab].setText(_fmt_mod(ab_mod))
+            self.play_ab_btns[ab].setToolTip(
+                f"Roll {ab.title()} check ({ab_tot}, {_fmt_mod(ab_mod)})"
+            )
             fit_button(self.play_ab_btns[ab])
-            self.play_ab_scores[ab].setText(f"Score {c.ability_totals[ab]}")
+            self.play_ab_scores[ab].setText(f"Score {ab_tot}")
             sv = c.saving_throws[ab]
             mark = "●" if sv.proficient else "○"
-            self.play_save_labels[ab].setText(f"{mark} {ABILITY_ABBR[ab]}")
+            save_tip = (
+                f"Roll {ab.title()} save ({_fmt_mod(sv.bonus)}) • "
+                f"Score {ab_tot} ({_fmt_mod(ab_mod)})"
+                + (" • Proficient" if sv.proficient else "")
+            )
+            self.play_save_labels[ab].setText(f"{mark} {ABILITY_ABBR[ab]} ({ab_tot})")
+            self.play_save_labels[ab].setToolTip(save_tip)
             self.play_save_btns[ab].setText(_fmt_mod(sv.bonus))
+            self.play_save_btns[ab].setToolTip(save_tip)
             fit_button(self.play_save_btns[ab])
 
         for r_idx, (sk_name, _sk_ab) in enumerate(SKILLS):
             sk = c.skills[sk_name]
             mark = "◆" if sk.expertise else ("●" if sk.proficient else "○")
+            passive = 10 + sk.bonus
+            ab_tot = c.ability_totals[sk.ability]
+            ab_mod = c.ability_modifiers[sk.ability]
+            skill_tip = (
+                f"Roll {sk_name} ({_fmt_mod(sk.bonus)}) • "
+                f"{ABILITY_ABBR[sk.ability]} {ab_tot} ({_fmt_mod(ab_mod)}) • "
+                f"Passive {passive}"
+            )
             it0 = self.tbl_play_skills.item(r_idx, 0)
             if it0 is not None:
                 it0.setText(f"{mark} {sk_name}")
+                it0.setToolTip(skill_tip)
+            it1 = self.tbl_play_skills.item(r_idx, 1)
+            if it1 is not None:
+                it1.setText(f"{ABILITY_ABBR[sk.ability]}")
+                it1.setToolTip(skill_tip)
+            it3 = self.tbl_play_skills.item(r_idx, 3)
+            if it3 is not None:
+                it3.setText(str(passive))
+                it3.setToolTip(skill_tip)
             self.play_skill_btns[sk_name].setText(_fmt_mod(sk.bonus))
+            self.play_skill_btns[sk_name].setToolTip(skill_tip)
             fit_button(self.play_skill_btns[sk_name])
+        if hasattr(self, "lbl_play_passives"):
+            self.lbl_play_passives.setText(
+                f"Passives — Perc: {c.passive_perception} • "
+                f"Inv: {c.passive_investigation} • "
+                f"Ins: {c.passive_insight}"
+            )
         self._layout_play_skills_table()
 
     def _layout_play_skills_table(self) -> None:
+        s = max(0.8, min(1.2, float(getattr(self.config, "ui_scale", 1.0))))
+        if hasattr(self, "play_left_scroll"):
+            self.play_left_scroll.setMinimumWidth(round(315 * s))
+            self.play_left_scroll.setMaximumWidth(round(410 * s))
         max_w = max((b.minimumWidth() for b in self.play_skill_btns.values()), default=38)
         max_h = max((b.sizeHint().height() for b in self.play_skill_btns.values()), default=20)
-        self.tbl_play_skills.setColumnWidth(2, max(44, max_w + 8))
-        row_h = max(24, round(24 * self.config.ui_scale), max_h + 4)
+        self.tbl_play_skills.setColumnWidth(1, max(42, round(44 * s)))
+        self.tbl_play_skills.setColumnWidth(2, max(52, max_w + 14))
+        self.tbl_play_skills.setColumnWidth(3, max(42, round(44 * s)))
+        row_h = max(24, round(24 * s), max_h + 4)
         self.tbl_play_skills.verticalHeader().setDefaultSectionSize(row_h)
         for r_idx in range(len(SKILLS)):
             self.tbl_play_skills.setRowHeight(r_idx, row_h)

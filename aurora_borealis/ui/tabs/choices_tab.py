@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer
@@ -33,10 +34,234 @@ from ...engine import (
     is_synthetic_asi_id,
     selection_filled_count,
 )
-from ...models import ActiveSelection
+from ...loader import ContentRepository
+from ...models import ABILITIES, ABILITY_ABBR, SKILLS, SKILL_ID_MAP, ActiveSelection, ComputedCharacter
 from ..icons import apply_button_icon
 from ..ui_helpers import ensure_widgets_fit
 from ..widgets.catalog_selector import ChoiceCatalogCombo, ChoiceCatalogPanel
+from ..widgets.item_icons import _fmt_mod
+
+_SKILL_BY_LOWER: dict[str, tuple[str, str]] = {name.lower(): (name, ab) for name, ab in SKILLS}
+_SKILL_BY_ID: dict[str, tuple[str, str]] = {
+    sid: (name, ab) for (name, ab), sid in ((pair, SKILL_ID_MAP[pair[0]]) for pair in SKILLS)
+}
+_ABILITY_SET = frozenset(ABILITIES)
+
+
+def _match_skill_option(opt_id: str, opt_name: str, repo: Optional[ContentRepository]) -> Optional[tuple[str, str]]:
+    if opt_id in _SKILL_BY_ID:
+        return _SKILL_BY_ID[opt_id]
+    oid_up = (opt_id or "").strip().upper()
+    if oid_up.startswith("ID_INTERNAL_EXPERTISE_SKILL_"):
+        raw = oid_up[len("ID_INTERNAL_EXPERTISE_SKILL_") :].replace("_", " ").lower()
+        if raw in _SKILL_BY_LOWER:
+            return _SKILL_BY_LOWER[raw]
+    if oid_up.startswith("ID_PROFICIENCY_SKILL_"):
+        raw = oid_up[len("ID_PROFICIENCY_SKILL_") :].replace("_", " ").lower()
+        if raw in _SKILL_BY_LOWER:
+            return _SKILL_BY_LOWER[raw]
+
+    el = repo.get(opt_id) if repo is not None and opt_id else None
+    candidates = [opt_name or ""]
+    if el is not None and el.name:
+        candidates.append(el.name)
+    for cand in candidates:
+        low = cand.strip().lower()
+        if low in _SKILL_BY_LOWER:
+            return _SKILL_BY_LOWER[low]
+        m = re.match(r"^(?:skill|expertise|skill expertise)\s*\((.+)\)$", low)
+        if m and m.group(1).strip() in _SKILL_BY_LOWER:
+            return _SKILL_BY_LOWER[m.group(1).strip()]
+        m = re.match(r"^(.+?)\s+expertise$", low)
+        if m and m.group(1).strip() in _SKILL_BY_LOWER:
+            return _SKILL_BY_LOWER[m.group(1).strip()]
+    return None
+
+
+def _is_expertise_option(opt_id: str, opt_name: str, repo: Optional[ContentRepository]) -> bool:
+    if "expertise" in (opt_id or "").lower() or "expertise" in (opt_name or "").lower():
+        return True
+    el = repo.get(opt_id) if repo is not None and opt_id else None
+    if el is not None and "expertise" in (el.name or "").lower():
+        return True
+    return False
+
+
+def _match_saving_throw_option(opt_id: str, opt_name: str, repo: Optional[ContentRepository]) -> Optional[str]:
+    oid_up = (opt_id or "").strip().upper()
+    if oid_up.startswith("ID_PROFICIENCY_SAVINGTHROW_"):
+        ab = oid_up[len("ID_PROFICIENCY_SAVINGTHROW_") :].lower()
+        if ab in _ABILITY_SET:
+            return ab
+    el = repo.get(opt_id) if repo is not None and opt_id else None
+    candidates = [opt_name or ""]
+    if el is not None and el.name:
+        candidates.append(el.name)
+    for cand in candidates:
+        low = cand.strip().lower()
+        if "saving throw" in low or "save" in low:
+            for ab in ABILITIES:
+                if re.search(rf"\b{ab}\b", low):
+                    return ab
+    return None
+
+
+def _match_asi_deltas(opt_id: str) -> list[tuple[str, int]]:
+    oid_up = (opt_id or "").strip().upper()
+    if oid_up.startswith("ID_AURORA_ASI_PLUS2_"):
+        ab = oid_up[len("ID_AURORA_ASI_PLUS2_") :].lower()
+        if ab in _ABILITY_SET:
+            return [(ab, 2)]
+    if oid_up.startswith("ID_AURORA_ASI_PLUS1_"):
+        tail = oid_up[len("ID_AURORA_ASI_PLUS1_") :].lower()
+        if tail in _ABILITY_SET:
+            return [(tail, 1)]
+        parts = tail.split("_")
+        if len(parts) == 2 and parts[0] in _ABILITY_SET and parts[1] in _ABILITY_SET:
+            return [(parts[0], 1), (parts[1], 1)]
+    return []
+
+
+def format_choice_option_label(
+    opt_id: str,
+    opt_name: str,
+    computed: Optional[ComputedCharacter],
+    repo: Optional[ContentRepository],
+    *,
+    is_selected: bool = False,
+    asi_cap: int = 20,
+) -> str:
+    """Append current and projected score/bonus info to skill, save, and ASI choices."""
+    if computed is None or not opt_id:
+        return opt_name
+
+    pb = computed.proficiency_bonus
+    asi_deltas = _match_asi_deltas(opt_id)
+    if asi_deltas:
+        if len(asi_deltas) == 1:
+            ab, delta = asi_deltas[0]
+            cur_s = computed.ability_totals.get(ab, 10)
+            cur_m = computed.ability_modifiers.get(ab, 0)
+            if is_selected:
+                return f"{opt_name}  (Current {cur_s}, {_fmt_mod(cur_m)})"
+            new_s = min(asi_cap, cur_s + delta)
+            new_m = (new_s - 10) // 2
+            return f"{opt_name}  ({cur_s} → {new_s}, {_fmt_mod(cur_m)} → {_fmt_mod(new_m)})"
+        parts = []
+        for ab, delta in asi_deltas:
+            cur_s = computed.ability_totals.get(ab, 10)
+            if is_selected:
+                parts.append(f"{ABILITY_ABBR[ab]} {cur_s}")
+            else:
+                new_s = min(asi_cap, cur_s + delta)
+                parts.append(f"{ABILITY_ABBR[ab]} {cur_s}→{new_s}")
+        return f"{opt_name}  ({', '.join(parts)})"
+
+    sk_match = _match_skill_option(opt_id, opt_name, repo)
+    if sk_match is not None:
+        sk_name, ab = sk_match
+        sk = computed.skills.get(sk_name)
+        if sk is not None:
+            abbr = ABILITY_ABBR[ab]
+            ab_tot = computed.ability_totals.get(ab, 10)
+            cur = sk.bonus
+            if _is_expertise_option(opt_id, opt_name, repo):
+                if sk.expertise or is_selected:
+                    return f"{opt_name}  ({abbr} {ab_tot} • {_fmt_mod(cur)})"
+                delta = pb if sk.proficient else 2 * pb
+                return f"{opt_name}  ({abbr} {ab_tot} • {_fmt_mod(cur)} → {_fmt_mod(cur + delta)})"
+            if sk.proficient or is_selected:
+                return f"{opt_name}  ({abbr} {ab_tot} • {_fmt_mod(cur)})"
+            return f"{opt_name}  ({abbr} {ab_tot} • {_fmt_mod(cur)} → {_fmt_mod(cur + pb)})"
+
+    save_ab = _match_saving_throw_option(opt_id, opt_name, repo)
+    if save_ab is not None:
+        sv = computed.saving_throws.get(save_ab)
+        if sv is not None:
+            ab_tot = computed.ability_totals.get(save_ab, 10)
+            cur = sv.bonus
+            if sv.proficient or is_selected:
+                return f"{opt_name}  (Score {ab_tot} • {_fmt_mod(cur)})"
+            return f"{opt_name}  (Score {ab_tot} • {_fmt_mod(cur)} → {_fmt_mod(cur + pb)})"
+
+    return opt_name
+
+
+def build_choice_score_banner_html(
+    opt_id: str,
+    opt_name: str,
+    computed: Optional[ComputedCharacter],
+    repo: Optional[ContentRepository],
+    *,
+    asi_cap: int = 20,
+) -> str:
+    """Return an HTML score/bonus summary block for skill, save, or ASI choice options."""
+    if computed is None or not opt_id:
+        return ""
+
+    pb = computed.proficiency_bonus
+    asi_deltas = _match_asi_deltas(opt_id)
+    if asi_deltas:
+        rows = []
+        for ab, delta in asi_deltas:
+            cur_s = computed.ability_totals.get(ab, 10)
+            cur_m = computed.ability_modifiers.get(ab, 0)
+            new_s = min(asi_cap, cur_s + delta)
+            new_m = (new_s - 10) // 2
+            rows.append(
+                f"<b>{ab.title()} ({ABILITY_ABBR[ab]}):</b> "
+                f"Current {cur_s} ({_fmt_mod(cur_m)}) &rarr; "
+                f"After +{delta}: <b>{new_s} ({_fmt_mod(new_m)})</b> (cap {asi_cap})"
+            )
+        return (
+            "<div style='padding:6px 10px; margin:6px 0; border-left:3px solid #34d399; "
+            "background:rgba(52,211,153,0.10); border-radius:6px;'>"
+            + "<br/>".join(rows)
+            + "</div>"
+        )
+
+    sk_match = _match_skill_option(opt_id, opt_name, repo)
+    if sk_match is not None:
+        sk_name, ab = sk_match
+        sk = computed.skills.get(sk_name)
+        if sk is not None:
+            ab_tot = computed.ability_totals.get(ab, 10)
+            ab_mod = computed.ability_modifiers.get(ab, 0)
+            cur = sk.bonus
+            is_exp = _is_expertise_option(opt_id, opt_name, repo)
+            if is_exp:
+                proj = cur if sk.expertise else cur + (pb if sk.proficient else 2 * pb)
+                role_lbl = "With Expertise"
+            else:
+                proj = cur if sk.proficient else cur + pb
+                role_lbl = "With Proficiency"
+            return (
+                "<div style='padding:6px 10px; margin:6px 0; border-left:3px solid #34d399; "
+                "background:rgba(52,211,153,0.10); border-radius:6px;'>"
+                f"<b>{html.escape(sk_name)}</b> ({ab.title()} {ab_tot}, {_fmt_mod(ab_mod)})<br/>"
+                f"Current Bonus: <b>{_fmt_mod(cur)}</b> (Passive {10 + cur}) &nbsp;|&nbsp; "
+                f"{role_lbl}: <b>{_fmt_mod(proj)}</b> (Passive {10 + proj})"
+                "</div>"
+            )
+
+    save_ab = _match_saving_throw_option(opt_id, opt_name, repo)
+    if save_ab is not None:
+        sv = computed.saving_throws.get(save_ab)
+        if sv is not None:
+            ab_tot = computed.ability_totals.get(save_ab, 10)
+            ab_mod = computed.ability_modifiers.get(save_ab, 0)
+            cur = sv.bonus
+            proj = cur if sv.proficient else cur + pb
+            return (
+                "<div style='padding:6px 10px; margin:6px 0; border-left:3px solid #34d399; "
+                "background:rgba(52,211,153,0.10); border-radius:6px;'>"
+                f"<b>{save_ab.title()} Saving Throw</b> (Score {ab_tot}, {_fmt_mod(ab_mod)})<br/>"
+                f"Current Save: <b>{_fmt_mod(cur)}</b> &nbsp;|&nbsp; "
+                f"With Proficiency: <b>{_fmt_mod(proj)}</b>"
+                "</div>"
+            )
+
+    return ""
 
 
 class ChoicesTabMixin:
@@ -111,6 +336,15 @@ class ChoicesTabMixin:
                 for s in self.computed.active_selections
             ),
             tuple(sorted(e.id for e in self.computed.granted_elements if e.type not in ("Level", "Grants", "Support"))),
+            tuple(self.computed.ability_totals.get(ab, 10) for ab in ABILITIES),
+            tuple(
+                (self.computed.saving_throws[ab].bonus, self.computed.saving_throws[ab].proficient)
+                for ab in ABILITIES
+            ),
+            tuple(
+                (sk_name, sk.bonus, sk.proficient, sk.expertise)
+                for sk_name, sk in self.computed.skills.items()
+            ),
             len(self.repo.by_id),
         )
         if choices_sig == self._choices_sig:
@@ -220,6 +454,14 @@ class ChoicesTabMixin:
         browser = target_browser or self.choice_desc_browser
         if browser is None or not opt_id:
             return
+        asi_cap = 30 if self.state.has_override("override_asi_cap") else 20
+        score_banner = build_choice_score_banner_html(
+            opt_id,
+            opt_name,
+            self.computed,
+            self.repo,
+            asi_cap=asi_cap,
+        )
         desc_el = self.repo.get(opt_id) or get_synthetic_asi_element(opt_id)
         if desc_el is not None:
             resolved = getattr(self.computed, "resolved_descriptions", {}).get(desc_el.id, "")
@@ -232,7 +474,7 @@ class ChoicesTabMixin:
             browser.setHtml(
                 f"<h3>{html.escape(desc_el.name)}</h3>"
                 f"<p style='color:#7dd3fc;'>{html.escape(desc_el.type)} — {html.escape(desc_el.source)}</p>"
-                f"{prereq_html}{body}"
+                f"{score_banner}{prereq_html}{body}"
             )
             return
 
@@ -245,7 +487,7 @@ class ChoicesTabMixin:
         else:
             ctx = f"Choice: {html.escape(rule_name)}" if rule_name else "Character Choice Option"
             body = f"<p>{ctx}</p>"
-        browser.setHtml(f"<h3>{html.escape(opt_name or opt_id)}</h3>{body}")
+        browser.setHtml(f"<h3>{html.escape(opt_name or opt_id)}</h3>{score_banner}{body}")
 
     def _add_selection_widget(
         self,
@@ -324,6 +566,7 @@ class ChoicesTabMixin:
                 taken_ids |= other_sel_ids
             taken_ids.discard(current_val)
 
+            asi_cap = 30 if self.state.has_override("override_asi_cap") else 20
             seen_opts: set[str] = set()
             for opt_id, opt_name in active_sel.options:
                 if opt_id in seen_opts:
@@ -334,12 +577,28 @@ class ChoicesTabMixin:
                 elif opt_id in taken_ids:
                     continue
                 seen_opts.add(opt_id)
-                cmb.addItem(opt_name, opt_id)
+                disp_name = format_choice_option_label(
+                    opt_id,
+                    opt_name,
+                    self.computed,
+                    self.repo,
+                    is_selected=(opt_id == current_val),
+                    asi_cap=asi_cap,
+                )
+                cmb.addItem(disp_name, opt_id)
             if current_val:
                 idx = cmb.findData(current_val)
                 if idx < 0:
                     legacy_el = self.repo.get(current_val) or get_synthetic_asi_element(current_val)
-                    cmb.addItem(legacy_el.name if legacy_el else current_val, current_val)
+                    legacy_name = format_choice_option_label(
+                        current_val,
+                        legacy_el.name if legacy_el else current_val,
+                        self.computed,
+                        self.repo,
+                        is_selected=True,
+                        asi_cap=asi_cap,
+                    )
+                    cmb.addItem(legacy_name, current_val)
                     idx = cmb.findData(current_val)
                 if idx >= 0:
                     cmb.setCurrentIndex(idx)

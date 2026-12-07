@@ -452,12 +452,15 @@ class MainWindow(
 
         row_h = max(22, round(22 * s))
         hdr_h = max(24, round(24 * s))
+        if hasattr(self, "skills_left_scroll"):
+            self.skills_left_scroll.setMinimumWidth(round(445 * s))
         if hasattr(self, "tbl_saves"):
             sh = self.tbl_saves.horizontalHeader()
             sh.setMinimumHeight(hdr_h)
             sh.setFixedHeight(hdr_h)
-            self.tbl_saves.setColumnWidth(1, round(58 * s))
-            self.tbl_saves.setColumnWidth(2, round(68 * s))
+            self.tbl_saves.setColumnWidth(1, round(46 * s))
+            self.tbl_saves.setColumnWidth(2, round(72 * s))
+            self.tbl_saves.setColumnWidth(3, round(58 * s))
             vh = self.tbl_saves.verticalHeader()
             vh.setMinimumSectionSize(row_h)
             vh.setDefaultSectionSize(row_h)
@@ -468,15 +471,18 @@ class MainWindow(
             kh = self.tbl_skills.horizontalHeader()
             kh.setMinimumHeight(hdr_h)
             kh.setFixedHeight(hdr_h)
-            self.tbl_skills.setColumnWidth(1, round(54 * s))
-            self.tbl_skills.setColumnWidth(2, round(66 * s))
-            self.tbl_skills.setColumnWidth(3, round(68 * s))
+            self.tbl_skills.setColumnWidth(1, round(72 * s))
+            self.tbl_skills.setColumnWidth(2, round(54 * s))
+            self.tbl_skills.setColumnWidth(3, round(56 * s))
+            self.tbl_skills.setColumnWidth(4, round(60 * s))
             kvh = self.tbl_skills.verticalHeader()
             kvh.setMinimumSectionSize(row_h)
             kvh.setDefaultSectionSize(row_h)
             for r in range(18):
                 self.tbl_skills.setRowHeight(r, row_h)
             self.tbl_skills.setFixedHeight(hdr_h + 18 * row_h + 2 * self.tbl_skills.frameWidth() + 2)
+        if hasattr(self, "_layout_play_skills_table") and hasattr(self, "tbl_play_skills"):
+            self._layout_play_skills_table()
 
         if hasattr(self, "tbl_spell_catalog"):
             self.tbl_spell_catalog.verticalHeader().setDefaultSectionSize(max(30, round(34 * s)))

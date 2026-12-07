@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSplitter,
     QTableWidget,
@@ -73,16 +74,19 @@ class SkillsFeaturesTabMixin:
         saves_group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         saves_layout = QVBoxLayout(saves_group)
         saves_layout.setContentsMargins(6, 6, 6, 6)
-        self.tbl_saves = QTableWidget(6, 3)
-        self.tbl_saves.setHorizontalHeaderLabels(["Ability", "Prof", "Bonus"])
+        self.tbl_saves = QTableWidget(6, 4)
+        self.tbl_saves.setObjectName("CompactScoreTable")
+        self.tbl_saves.setHorizontalHeaderLabels(["Ability", "Prof", "Score", "Bonus"])
         saves_hdr = self.tbl_saves.horizontalHeader()
         saves_hdr.setMinimumHeight(header_h)
         saves_hdr.setFixedHeight(header_h)
         saves_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         saves_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         saves_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        self.tbl_saves.setColumnWidth(1, 48)
-        self.tbl_saves.setColumnWidth(2, 58)
+        saves_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.tbl_saves.setColumnWidth(1, 46)
+        self.tbl_saves.setColumnWidth(2, 72)
+        self.tbl_saves.setColumnWidth(3, 58)
         self.tbl_saves.verticalHeader().setVisible(False)
         self.tbl_saves.verticalHeader().setMinimumSectionSize(row_h)
         self.tbl_saves.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
@@ -102,8 +106,9 @@ class SkillsFeaturesTabMixin:
         skills_group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         skills_layout = QVBoxLayout(skills_group)
         skills_layout.setContentsMargins(6, 6, 6, 6)
-        self.tbl_skills = QTableWidget(18, 4)
-        self.tbl_skills.setHorizontalHeaderLabels(["Skill", "Attr", "Prof", "Bonus"])
+        self.tbl_skills = QTableWidget(18, 5)
+        self.tbl_skills.setObjectName("CompactScoreTable")
+        self.tbl_skills.setHorizontalHeaderLabels(["Skill", "Attr", "Prof", "Bonus", "Passive"])
         skills_hdr = self.tbl_skills.horizontalHeader()
         skills_hdr.setMinimumHeight(header_h)
         skills_hdr.setFixedHeight(header_h)
@@ -111,9 +116,11 @@ class SkillsFeaturesTabMixin:
         skills_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         skills_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         skills_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        self.tbl_skills.setColumnWidth(1, 48)
-        self.tbl_skills.setColumnWidth(2, 56)
-        self.tbl_skills.setColumnWidth(3, 58)
+        skills_hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.tbl_skills.setColumnWidth(1, 72)
+        self.tbl_skills.setColumnWidth(2, 54)
+        self.tbl_skills.setColumnWidth(3, 56)
+        self.tbl_skills.setColumnWidth(4, 60)
         self.tbl_skills.verticalHeader().setVisible(False)
         self.tbl_skills.verticalHeader().setMinimumSectionSize(row_h)
         self.tbl_skills.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
@@ -134,6 +141,14 @@ class SkillsFeaturesTabMixin:
         self.lbl_passives_summary.setWordWrap(True)
         left_layout.addWidget(self.lbl_passives_summary)
         left_layout.addStretch()
+
+        self.skills_left_scroll = QScrollArea()
+        self.skills_left_scroll.setWidgetResizable(True)
+        self.skills_left_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.skills_left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.skills_left_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.skills_left_scroll.setMinimumWidth(445)
+        self.skills_left_scroll.setWidget(left)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
@@ -237,9 +252,9 @@ class SkillsFeaturesTabMixin:
         right_layout.addWidget(self.tab6_right_tabs)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.addWidget(left)
+        splitter.addWidget(self.skills_left_scroll)
         splitter.addWidget(right)
-        splitter.setSizes([460, 620])
+        splitter.setSizes([500, 580])
         layout.addWidget(splitter)
         return tab
 
@@ -249,30 +264,68 @@ class SkillsFeaturesTabMixin:
 
         for row, ab in enumerate(ABILITIES):
             sv = self.computed.saving_throws[ab]
+            tot = self.computed.ability_totals[ab]
+            mod = self.computed.ability_modifiers[ab]
+            save_tip = (
+                f"{ab.capitalize()} Score {tot} ({_fmt_mod(mod)}) • Save {_fmt_mod(sv.bonus)}"
+                + (" (Proficient)" if sv.proficient else "")
+            )
+            ab_it = QTableWidgetItem(ab.capitalize())
+            ab_it.setToolTip(save_tip)
             prof_it = QTableWidgetItem("●" if sv.proficient else "○")
             prof_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             if ov_profs:
                 prof_it.setToolTip("Click to toggle Saving Throw proficiency override")
+            else:
+                prof_it.setToolTip(save_tip)
+            score_it = QTableWidgetItem(f"{tot} ({_fmt_mod(mod)})")
+            score_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            score_it.setToolTip(save_tip)
             bonus_it = QTableWidgetItem(_fmt_mod(sv.bonus))
             bonus_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.tbl_saves.setItem(row, 0, QTableWidgetItem(ab.capitalize()))
+            bonus_font = bonus_it.font()
+            bonus_font.setBold(True)
+            bonus_it.setFont(bonus_font)
+            bonus_it.setToolTip(save_tip)
+            self.tbl_saves.setItem(row, 0, ab_it)
             self.tbl_saves.setItem(row, 1, prof_it)
-            self.tbl_saves.setItem(row, 2, bonus_it)
+            self.tbl_saves.setItem(row, 2, score_it)
+            self.tbl_saves.setItem(row, 3, bonus_it)
 
         for row, (skill_name, sk) in enumerate(self.computed.skills.items()):
-            mark = "◆ (2x)" if sk.expertise else ("●" if sk.proficient else "○")
-            attr_it = QTableWidgetItem(ABILITY_ABBR[sk.ability])
+            mark = "◆ 2x" if sk.expertise else ("●" if sk.proficient else "○")
+            ab_tot = self.computed.ability_totals[sk.ability]
+            ab_mod = self.computed.ability_modifiers[sk.ability]
+            passive = 10 + sk.bonus
+            skill_tip = (
+                f"{skill_name} ({sk.ability.capitalize()} {ab_tot}, {_fmt_mod(ab_mod)}) • "
+                f"Bonus {_fmt_mod(sk.bonus)} • Passive {passive}"
+            )
+            sk_it = QTableWidgetItem(skill_name)
+            sk_it.setToolTip(skill_tip)
+            attr_it = QTableWidgetItem(f"{ABILITY_ABBR[sk.ability]} {ab_tot}")
             attr_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            attr_it.setToolTip(skill_tip)
             prof_it = QTableWidgetItem(mark)
             prof_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             if ov_profs:
                 prof_it.setToolTip("Click to cycle manual override: None → Proficient → Expertise")
+            else:
+                prof_it.setToolTip(skill_tip)
             bonus_it = QTableWidgetItem(_fmt_mod(sk.bonus))
             bonus_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.tbl_skills.setItem(row, 0, QTableWidgetItem(skill_name))
+            bonus_font = bonus_it.font()
+            bonus_font.setBold(True)
+            bonus_it.setFont(bonus_font)
+            bonus_it.setToolTip(skill_tip)
+            passive_it = QTableWidgetItem(str(passive))
+            passive_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            passive_it.setToolTip(skill_tip)
+            self.tbl_skills.setItem(row, 0, sk_it)
             self.tbl_skills.setItem(row, 1, attr_it)
             self.tbl_skills.setItem(row, 2, prof_it)
             self.tbl_skills.setItem(row, 3, bonus_it)
+            self.tbl_skills.setItem(row, 4, passive_it)
 
         c = self.computed
         if hasattr(self, "lbl_passives_summary"):

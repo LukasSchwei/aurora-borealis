@@ -42,6 +42,7 @@ from ..engine import (
     RulesEngine,
     check_multiclass_prerequisites,
     effective_selection_slot_count,
+    get_synthetic_asi_element,
     is_asi_select_rule,
     is_selection_optional,
     is_spell_always_prepared,
@@ -60,6 +61,7 @@ from ..level_up import (
 from ..loader import ContentRepository
 from ..models import ABILITIES, ABILITY_ABBR, ActiveSelection, CharacterState, ClassSpellcasting, ComputedCharacter, Element
 from .icons import apply_button_icon, refresh_themed_icons
+from .tabs.choices_tab import build_choice_score_banner_html, format_choice_option_label
 from .ui_helpers import configure_dropdown_combo, ensure_widgets_fit, fit_button, install_global_wheel_filter
 from .widgets.catalog_selector import ChoiceCatalogCombo, ChoiceCatalogPanel
 
@@ -686,7 +688,15 @@ class LevelUpWizardDialog(QDialog):
     def _preview_wizard_choice_option(self, opt_id: str, opt_name: str, rule_name: str = "") -> None:
         if not opt_id:
             return
-        el = self.repo.get(opt_id)
+        asi_cap = 30 if self._draft_state.has_override("override_asi_cap") else 20
+        score_banner = build_choice_score_banner_html(
+            opt_id,
+            opt_name,
+            self._draft_comp,
+            self.repo,
+            asi_cap=asi_cap,
+        )
+        el = self.repo.get(opt_id) or get_synthetic_asi_element(opt_id)
         if el is not None:
             body = el.description_html or el.sheet_description or "<p>No description available.</p>"
             prereq_html = (
@@ -697,11 +707,11 @@ class LevelUpWizardDialog(QDialog):
             self.feat_desc_browser.setHtml(
                 f"<h3>{html.escape(el.name)}</h3>"
                 f"<p style='color:#7dd3fc;'>{html.escape(el.type)} — {html.escape(el.source)}</p>"
-                f"{prereq_html}{body}"
+                f"{score_banner}{prereq_html}{body}"
             )
         else:
             ctx = f"Choice: {html.escape(rule_name)}" if rule_name else "Character Choice Option"
-            self.feat_desc_browser.setHtml(f"<h3>{html.escape(opt_name or opt_id)}</h3><p>{ctx}</p>")
+            self.feat_desc_browser.setHtml(f"<h3>{html.escape(opt_name or opt_id)}</h3>{score_banner}<p>{ctx}</p>")
 
     def _render_selection_card(self, active_sel: ActiveSelection, target_layout: QVBoxLayout) -> None:
         eff_num = effective_selection_slot_count(active_sel, self._draft_state, self._draft_comp)
@@ -756,12 +766,21 @@ class LevelUpWizardDialog(QDialog):
                 taken |= all_granted
                 taken |= other_sel_ids
             taken.discard(cur_val)
+            asi_cap = 30 if self._draft_state.has_override("override_asi_cap") else 20
             seen: set[str] = set()
             for opt_id, opt_name in active_sel.options:
                 if (not is_synthetic_asi_id(opt_id) and opt_id in taken) or opt_id in seen:
                     continue
                 seen.add(opt_id)
-                cmb.addItem(opt_name, opt_id)
+                disp_name = format_choice_option_label(
+                    opt_id,
+                    opt_name,
+                    self._draft_comp,
+                    self.repo,
+                    is_selected=(opt_id == cur_val),
+                    asi_cap=asi_cap,
+                )
+                cmb.addItem(disp_name, opt_id)
             if cur_val:
                 idx = cmb.findData(cur_val)
                 if idx >= 0:
