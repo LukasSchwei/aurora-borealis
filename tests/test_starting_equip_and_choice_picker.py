@@ -120,15 +120,33 @@ class StartingEquipAndChoicePickerTests(unittest.TestCase):
                 InventoryItem(element_id="ID_MANUAL_POTION", name="Potion of Healing", quantity=2, custom=True)
             )
 
-            # Select Fighter -> adds Fighter starting equipment
+            # Select Fighter -> adds Fighter starting equipment AND default Fighter package gold (11 gp)
             win.select_class_by_id("ID_TEST_CLASS_FIGHTER")
             inv_names = {it.name for it in win.state.inventory}
             self.assertIn("Chain Mail", inv_names)
             self.assertIn("Shield", inv_names)
             self.assertIn("Longsword", inv_names)
+            self.assertIn("Dungeoneer's Pack", inv_names)
             self.assertIn("Potion of Healing", inv_names)
+            self.assertEqual(win.state.currency.get("gp"), 11)
             fighter_auto = [it for it in win.state.inventory if it.notes == f"{STARTING_EQUIPMENT_NOTE_PREFIX}Fighter)"]
             self.assertGreaterEqual(len(fighter_auto), 5)
+
+            # Opening Dungeoneer's Pack in Equipment tab unpacks its contents into Backpack & removes pack
+            pack_row = next(
+                r for r in range(win.tbl_inventory.rowCount())
+                if win.tbl_inventory.item(r, 0).text() == "Dungeoneer's Pack"
+            )
+            win.tbl_inventory.selectRow(pack_row)
+            win._on_inventory_preview(pack_row, 0)
+            self.assertFalse(win.btn_open_pack.isHidden())
+            self.assertIn("Crowbar", win.equip_desc_browser.toHtml())
+            win._open_selected_inventory_pack()
+            inv_after_open = {it.name for it in win.state.inventory}
+            self.assertNotIn("Dungeoneer's Pack", inv_after_open)
+            self.assertIn("Crowbar", inv_after_open)
+            self.assertIn("Torch", inv_after_open)
+            self.assertIn("Hempen Rope (50 feet)", inv_after_open)
 
             # Re-selecting same class or adding a multiclass does NOT duplicate or add secondary class gear
             count_before = len(win.state.inventory)
@@ -137,7 +155,7 @@ class StartingEquipAndChoicePickerTests(unittest.TestCase):
             win.add_multiclass("ID_TEST_CLASS_CLERIC", 1)
             self.assertEqual(len(win.state.inventory), count_before)
 
-            # Switching primary class Fighter -> Artificer swaps auto-added starting gear cleanly
+            # Switching primary class Fighter -> Artificer swaps auto-added starting gear & starting gp cleanly
             win.select_class_by_id("ID_TEST_CLASS_ARTIFICER")
             inv_names_art = {it.name for it in win.state.inventory}
             self.assertIn("Studded Leather Armor", inv_names_art)
@@ -145,10 +163,15 @@ class StartingEquipAndChoicePickerTests(unittest.TestCase):
             self.assertIn("Potion of Healing", inv_names_art)
             self.assertNotIn("Chain Mail", inv_names_art)
             self.assertNotIn("Longsword", inv_names_art)
+            self.assertEqual(win.state.currency.get("gp"), 16)
 
-            # Clearing class removes auto-added starting gear while keeping manual items
+            # Clearing class removes auto-added starting gear & class gold while keeping manual & unpacked items
             win.select_class_by_id("")
-            self.assertEqual([it.name for it in win.state.inventory], ["Potion of Healing"])
+            remaining_names = {it.name for it in win.state.inventory}
+            self.assertIn("Potion of Healing", remaining_names)
+            self.assertIn("Crowbar", remaining_names)
+            self.assertNotIn("Thieves' Tools", remaining_names)
+            self.assertEqual(win.state.currency.get("gp"), 0)
 
             win._dirty = False
             win.current_file = p / "dummy.dnd5e"

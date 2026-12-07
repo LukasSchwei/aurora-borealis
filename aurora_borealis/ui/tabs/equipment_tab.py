@@ -36,6 +36,9 @@ from ...equipment import (
     element_cost_cp,
     format_cp,
     get_character_containers,
+    get_equipment_pack_contents,
+    is_equipment_pack,
+    unpack_equipment_pack,
 )
 from ...models import Element, InventoryItem
 from ...rules_55e import WEAPON_MASTERY_TABLE, get_weapon_mastery
@@ -244,11 +247,17 @@ class EquipmentTabMixin:
         inv_layout.addWidget(self.tbl_inventory)
 
         inv_btns = QHBoxLayout()
+        self.btn_open_pack = QPushButton("Open Pack")
+        self.btn_open_pack.setObjectName("PrimaryBtn")
+        self.btn_open_pack.clicked.connect(self._open_selected_inventory_pack)
+        fit_button(self.btn_open_pack)
+        self.btn_open_pack.setVisible(False)
         self.btn_edit_inventory = QPushButton("Edit Item / Container")
         self.btn_edit_inventory.clicked.connect(self._edit_selected_inventory_item)
         btn_rem_eq = QPushButton("Remove Selected Item")
         btn_rem_eq.setObjectName("DangerBtn")
         btn_rem_eq.clicked.connect(self._remove_selected_inventory)
+        inv_btns.addWidget(self.btn_open_pack)
         inv_btns.addWidget(self.btn_edit_inventory)
         inv_btns.addWidget(btn_rem_eq)
         inv_layout.addLayout(inv_btns)
@@ -506,6 +515,7 @@ class EquipmentTabMixin:
         self.tbl_inventory.setUpdatesEnabled(True)
         if inv_sb is not None:
             inv_sb.setValue(min(prev_inv_scroll, inv_sb.maximum()))
+        self._update_open_pack_button()
         self._refresh_equip_catalog()
 
     def _add_weapon_mastery(self) -> None:
@@ -587,10 +597,15 @@ class EquipmentTabMixin:
             meta_html = ("<p>" + " &bull; ".join(meta_lines) + "</p>") if meta_lines else ""
             resolved = getattr(getattr(self, "computed", None), "resolved_descriptions", {}).get(el.id, "")
             body = resolved or el.description_html or el.sheet_description or "<p>No description available.</p>"
+            pack_items = get_equipment_pack_contents(inv.name if inv is not None else el.name)
+            pack_html = ""
+            if pack_items:
+                lis = "".join(f"<li>{html.escape(n)} (&times;{q})</li>" for n, q in pack_items)
+                pack_html = f"<p><b>Pack Contents:</b></p><ul>{lis}</ul>"
             return (
                 f"<h3>{html.escape(title)}</h3>"
                 f"<p style='color:#7dd3fc;'>{html.escape(el.type)} — {html.escape(el.source)}{html.escape(extra)}</p>"
-                f"{meta_html}{body}"
+                f"{meta_html}{pack_html}{body}"
             )
 
         if inv is not None:
@@ -604,6 +619,10 @@ class EquipmentTabMixin:
             if inv.attuned:
                 meta_parts.append("Attuned")
             extra_lines: list[str] = []
+            pack_items = get_equipment_pack_contents(inv.name)
+            if pack_items:
+                lis = "".join(f"<li>{html.escape(n)} (&times;{q})</li>" for n, q in pack_items)
+                extra_lines.append(f"<p><b>Pack Contents:</b></p><ul>{lis}</ul>")
             if inv.max_charges > 0 or inv.charges > 0:
                 extra_lines.append(f"<p><b>Charges:</b> {inv.charges} / {inv.max_charges or inv.charges}</p>")
             if inv.magic_bonus:
@@ -619,9 +638,38 @@ class EquipmentTabMixin:
             )
         return "<p>No description available.</p>"
 
+    def _update_open_pack_button(self, orig_idx: Optional[int] = None) -> None:
+        if not hasattr(self, "btn_open_pack"):
+            return
+        if orig_idx is None:
+            row = self.tbl_inventory.currentRow()
+            if 0 <= row < self.tbl_inventory.rowCount():
+                name_it = self.tbl_inventory.item(row, 0)
+                orig_idx = name_it.data(Qt.ItemDataRole.UserRole) if name_it else row
+        is_pack = (
+            isinstance(orig_idx, int)
+            and 0 <= orig_idx < len(self.state.inventory)
+            and is_equipment_pack(self.state.inventory[orig_idx])
+        )
+        self.btn_open_pack.setVisible(is_pack)
+
+    def _open_selected_inventory_pack(self) -> None:
+        row = self.tbl_inventory.currentRow()
+        if row < 0 or row >= self.tbl_inventory.rowCount():
+            return
+        name_it = self.tbl_inventory.item(row, 0)
+        orig_idx = name_it.data(Qt.ItemDataRole.UserRole) if name_it else row
+        if isinstance(orig_idx, int) and 0 <= orig_idx < len(self.state.inventory):
+            unpacked = unpack_equipment_pack(self.state, orig_idx, self.repo)
+            if unpacked:
+                self._mark_dirty()
+                self._recalculate_and_refresh()
+
     def _show_inventory_item_details(self, orig_idx: int) -> None:
         if not (0 <= orig_idx < len(self.state.inventory)):
+            self._update_open_pack_button(-1)
             return
+        self._update_open_pack_button(orig_idx)
         inv = self.state.inventory[orig_idx]
         el = self.repo.get(inv.element_id) if inv.element_id else None
         self.equip_desc_browser.setHtml(self._render_item_details_html(el, inv))

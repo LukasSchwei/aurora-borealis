@@ -369,8 +369,14 @@ class TestUiNoOverlapsOrClipping(unittest.TestCase):
                                 _flush(app)
                                 if si == 0 and win.tbl_play_spells.rowCount() > 0:
                                     win.tbl_play_spells.selectRow(0)
-                                elif si == 1:
+                                if si == 1:
                                     if win.tbl_play_weapons.rowCount() > 0:
+                                        atk_btn = win.tbl_play_weapons.cellWidget(0, 3)
+                                        dmg_btn = win.tbl_play_weapons.cellWidget(0, 4)
+                                        self.assertIsNotNone(atk_btn)
+                                        self.assertIsNotNone(dmg_btn)
+                                        self.assertEqual(atk_btn.objectName(), "PlayTableRollBtn")
+                                        self.assertEqual(dmg_btn.objectName(), "PlayTableDmgBtn")
                                         win.tbl_play_weapons.selectRow(0)
                                     if win.tbl_play_actions.rowCount() > 0:
                                         act_consumable = {}
@@ -426,8 +432,13 @@ class TestUiNoOverlapsOrClipping(unittest.TestCase):
                                     self.assertEqual([b.text() for b in win.chk_play_ds_succ + win.chk_play_ds_fail], [""] * 6)
                                     self.assertEqual([b.property("_aurora_ds_icon") for b in win.chk_play_ds_succ], ["check"] * 3)
                                     self.assertEqual([b.property("_aurora_ds_icon") for b in win.chk_play_ds_fail], ["x"] * 3)
-                                    for b in win.chk_play_ds_succ + win.chk_play_ds_fail:
+                                    for b in win.chk_play_ds_succ:
                                         self.assertEqual(b.objectName(), "DeathSaveBox")
+                                        self.assertEqual(b.property("ds_kind"), "succ")
+                                        self.assertFalse(b.icon().isNull())
+                                    for b in win.chk_play_ds_fail:
+                                        self.assertEqual(b.objectName(), "DeathSaveBox")
+                                        self.assertEqual(b.property("ds_kind"), "fail")
                                         self.assertFalse(b.icon().isNull())
                                 issues.extend(_collect_layout_issues(f"{scale}%:Playing_sub{si}", win))
                         else:

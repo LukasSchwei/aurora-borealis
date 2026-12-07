@@ -538,9 +538,13 @@ class PlayingTabAndPerfTests(unittest.TestCase):
                 self.assertEqual(win.state.expended_spell_slots, {})
                 self.assertFalse(win.play_conc_banner.isHidden())
 
-                # Cast Fireball (Lv 3): spends Lv 3 slot
+                # Cast Fireball (Lv 3): spends Lv 3 slot and automatically rolls 8d6 spell damage
                 self.assertTrue(win._cast_spell_by_id("ID_SPL_FIREBALL"))
                 self.assertEqual(win.state.expended_spell_slots.get(3), 1)
+                self.assertFalse(win.play_roll_popup.dice_anim.isHidden())
+                self.assertEqual(win.play_roll_popup.dice_anim._sides, 6)
+                self.assertIn("Fireball", win._play_roll_history[0])
+                self.assertIn("8d6", win._play_roll_history[0])
 
                 # Cast Hex using Pact Magic: replaces concentration and spends 1 Pact slot
                 self.assertTrue(win._cast_spell_by_id("ID_SPL_HEX", use_pact=True))
@@ -574,12 +578,14 @@ class PlayingTabAndPerfTests(unittest.TestCase):
                 self.assertIn("Magic Missile", win.lbl_play_spell_title.text())
                 win._set_play_spell_view_mode("spellbook")
 
-                # Short Rest default (short_rest_use_hit_dice=False) -> Half Max HP
+                # Short Rest default (short_rest_use_hit_dice=False) -> Half Max HP & clears temp HP
                 win.state.current_hp = 5
+                win.state.temp_hp = 12
                 expected_half = max(1, max_hp // 2)
                 healed_half = win._perform_short_rest()
                 self.assertEqual(healed_half, expected_half)
                 self.assertEqual(win.state.current_hp, min(max_hp, 5 + expected_half))
+                self.assertEqual(win.state.temp_hp, 0)
                 self.assertEqual(win.state.expended_pact_slots, 0)
                 self.assertEqual(win.state.expended_spell_slots.get(3), 1)
                 self.assertEqual(win.state.custom_trackers[0]["used"], 0)

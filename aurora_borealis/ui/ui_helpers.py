@@ -203,6 +203,7 @@ _FIXED_BUTTON_OBJECT_NAMES = frozenset(
         "SplitBtnArrow",
         "CreateCharPortraitBtn",
         "DeathSaveBox",
+        "TableStepperBtn",
     }
 )
 

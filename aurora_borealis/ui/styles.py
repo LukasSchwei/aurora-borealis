@@ -559,19 +559,44 @@ QPushButton#CompactCardBtn, QPushButton[compact="true"] {{
     border-radius: {px(10)};
     font-size: {pt(9.5)};
 }}
+QTableWidget QPushButton#CompactCardBtn {{
+    min-width: {px(24)};
+    padding: {px(2)} {px(7)};
+    border-radius: {px(7)};
+    font-size: {pt(9.0)};
+    min-height: {px(20)};
+    max-height: {px(24)};
+}}
 QPushButton[hp_btn="true"] {{
-    padding: {px(6)} {px(10)};
+    min-width: {px(28)};
+    padding: {px(5)} {px(10)};
     border-radius: {px(14)};
     font-size: {pt(10.0)};
     font-weight: 700;
-    min-height: {px(30)};
+    min-height: {px(28)};
 }}
 QPushButton#HpQuickBtn {{
-    padding: {px(6)} {px(8)};
+    min-width: {px(22)};
+    padding: {px(5)} {px(6)};
     border-radius: {px(13)};
     font-size: {pt(10.0)};
     font-weight: 700;
-    min-height: {px(30)};
+    min-height: {px(28)};
+}}
+QPushButton#TableStepperBtn {{
+    padding: 0px;
+    font-size: {pt(11.0)};
+    font-weight: bold;
+    border-radius: {px(10)};
+    min-width: {px(21)};
+    max-width: {px(21)};
+    min-height: {px(21)};
+    max-height: {px(21)};
+}}
+QPushButton#TableStepperBtn:disabled {{
+    color: {t["text_dim"]};
+    border-color: {t["border_subtle"]};
+    background-color: {t["surface"]};
 }}
 QPushButton#StepperBtn {{
     padding: 0px;
@@ -788,7 +813,7 @@ QLabel#StatLabel {{
     background: transparent;
 }}
 QLabel#PlayVitalLabel {{
-    font-size: {pt(10.0)};
+    font-size: {pt(9.2)};
     font-weight: 600;
     color: {t["text_muted"]};
     background: transparent;
@@ -970,6 +995,43 @@ QPushButton#DeathSaveBox:checked {{
     border-color: #16a34a;
     color: #000000;
 }}
+QPushButton#DeathSaveBox[ds_kind="fail"]:checked {{
+    background-color: #ef4444;
+    border-color: #dc2626;
+    color: #000000;
+}}
+QPushButton#PlayTableRollBtn {{
+    background-color: {t["card_elev"]};
+    color: {t["accent"]};
+    border: 1px solid {t["accent_border"]};
+    border-radius: {px(6)};
+    padding: {px(1)} {px(6)};
+    font-size: {pt(9.0)};
+    font-weight: 700;
+    min-width: {px(24)};
+    min-height: {px(20)};
+    max-height: {px(22)};
+}}
+QPushButton#PlayTableRollBtn:hover {{
+    background-color: {t["accent_soft"]};
+    border-color: {t["accent"]};
+}}
+QPushButton#PlayTableDmgBtn {{
+    background-color: {t["btn_bg"]};
+    color: {t["text"]};
+    border: 1px solid {t["border"]};
+    border-radius: {px(6)};
+    padding: {px(1)} {px(6)};
+    font-size: {pt(9.0)};
+    font-weight: 600;
+    min-width: {px(24)};
+    min-height: {px(20)};
+    max-height: {px(22)};
+}}
+QPushButton#PlayTableDmgBtn:hover {{
+    background-color: {t["btn_hover"]};
+    border-color: {t["accent"]};
+}}
 QPushButton#PlaySkillRollBtn {{
     background-color: {t["card_elev"]};
     color: {t["accent"]};
@@ -1052,10 +1114,13 @@ QPushButton#CastSpellBtn {{
     background-color: {t["accent_soft"]};
     color: {t["accent"]};
     border: 1px solid {t["accent_border"]};
-    border-radius: {px(10)};
-    padding: {px(3)} {px(10)};
+    border-radius: {px(7)};
+    padding: {px(1)} {px(7)};
+    font-size: {pt(9.0)};
     font-weight: 700;
-    min-height: {px(24)};
+    min-width: {px(28)};
+    min-height: {px(20)};
+    max-height: {px(22)};
 }}
 QPushButton#CastSpellBtn:hover {{
     background-color: {t["accent"]};

@@ -41,6 +41,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Dungeoneer's Pack", 1),
         ],
         "gold_dice": (5, 4, 10),
+        "package_gp": 16,
     },
     "barbarian": {
         "items": [
@@ -50,6 +51,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Explorer's Pack", 1),
         ],
         "gold_dice": (2, 4, 10),
+        "package_gp": 15,
     },
     "bard": {
         "items": [
@@ -60,6 +62,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Diplomat's Pack", 1),
         ],
         "gold_dice": (5, 4, 10),
+        "package_gp": 19,
     },
     "cleric": {
         "items": [
@@ -72,6 +75,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Priest's Pack", 1),
         ],
         "gold_dice": (5, 4, 10),
+        "package_gp": 10,
     },
     "druid": {
         "items": [
@@ -82,6 +86,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Explorer's Pack", 1),
         ],
         "gold_dice": (2, 4, 10),
+        "package_gp": 10,
     },
     "fighter": {
         "items": [
@@ -93,6 +98,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Dungeoneer's Pack", 1),
         ],
         "gold_dice": (5, 4, 10),
+        "package_gp": 11,
     },
     "monk": {
         "items": [
@@ -101,6 +107,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Explorer's Pack", 1),
         ],
         "gold_dice": (5, 4, 1),
+        "package_gp": 11,
     },
     "paladin": {
         "items": [
@@ -112,6 +119,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Priest's Pack", 1),
         ],
         "gold_dice": (5, 4, 10),
+        "package_gp": 10,
     },
     "ranger": {
         "items": [
@@ -122,6 +130,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Explorer's Pack", 1),
         ],
         "gold_dice": (5, 4, 10),
+        "package_gp": 10,
     },
     "rogue": {
         "items": [
@@ -134,6 +143,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Burglar's Pack", 1),
         ],
         "gold_dice": (4, 4, 10),
+        "package_gp": 10,
     },
     "sorcerer": {
         "items": [
@@ -144,6 +154,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Dungeoneer's Pack", 1),
         ],
         "gold_dice": (3, 4, 10),
+        "package_gp": 28,
     },
     "warlock": {
         "items": [
@@ -155,6 +166,7 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Scholar's Pack", 1),
         ],
         "gold_dice": (4, 4, 10),
+        "package_gp": 15,
     },
     "wizard": {
         "items": [
@@ -164,7 +176,104 @@ CLASS_STARTING_EQUIPMENT: dict[str, dict] = {
             ("Scholar's Pack", 1),
         ],
         "gold_dice": (4, 4, 10),
+        "package_gp": 10,
     },
+}
+
+EQUIPMENT_PACK_CONTENTS: dict[str, list[tuple[str, int]]] = {
+    "burglar's pack": [
+        ("Backpack", 1),
+        ("Ball Bearings", 1),
+        ("String (10 feet)", 1),
+        ("Bell", 1),
+        ("Candle", 5),
+        ("Crowbar", 1),
+        ("Hammer", 1),
+        ("Piton", 10),
+        ("Hooded Lantern", 1),
+        ("Oil (flask)", 2),
+        ("Rations (1 day)", 5),
+        ("Tinderbox", 1),
+        ("Waterskin", 1),
+        ("Hempen Rope (50 feet)", 1),
+    ],
+    "diplomat's pack": [
+        ("Chest", 1),
+        ("Map or Scroll Case", 2),
+        ("Fine Clothes", 1),
+        ("Ink (1 ounce bottle)", 1),
+        ("Ink Pen", 1),
+        ("Lamp", 1),
+        ("Oil (flask)", 2),
+        ("Paper (one sheet)", 5),
+        ("Perfume (vial)", 1),
+        ("Sealing Wax", 1),
+        ("Soap", 1),
+    ],
+    "dungeoneer's pack": [
+        ("Backpack", 1),
+        ("Crowbar", 1),
+        ("Hammer", 1),
+        ("Piton", 10),
+        ("Torch", 10),
+        ("Tinderbox", 1),
+        ("Rations (1 day)", 10),
+        ("Waterskin", 1),
+        ("Hempen Rope (50 feet)", 1),
+    ],
+    "entertainer's pack": [
+        ("Backpack", 1),
+        ("Bedroll", 1),
+        ("Costume Clothes", 2),
+        ("Candle", 5),
+        ("Rations (1 day)", 5),
+        ("Waterskin", 1),
+        ("Disguise Kit", 1),
+    ],
+    "explorer's pack": [
+        ("Backpack", 1),
+        ("Bedroll", 1),
+        ("Mess Kit", 1),
+        ("Tinderbox", 1),
+        ("Torch", 10),
+        ("Rations (1 day)", 10),
+        ("Waterskin", 1),
+        ("Hempen Rope (50 feet)", 1),
+    ],
+    "monster hunter's pack": [
+        ("Chest", 1),
+        ("Crowbar", 1),
+        ("Hammer", 1),
+        ("Wooden Stake", 3),
+        ("Holy Symbol", 1),
+        ("Holy Water (flask)", 1),
+        ("Manacles", 1),
+        ("Steel Mirror", 1),
+        ("Oil (flask)", 1),
+        ("Tinderbox", 1),
+        ("Torch", 3),
+    ],
+    "priest's pack": [
+        ("Backpack", 1),
+        ("Blanket", 1),
+        ("Candle", 10),
+        ("Tinderbox", 1),
+        ("Alms Box", 1),
+        ("Incense", 2),
+        ("Censer", 1),
+        ("Vestments", 1),
+        ("Rations (1 day)", 2),
+        ("Waterskin", 1),
+    ],
+    "scholar's pack": [
+        ("Backpack", 1),
+        ("Book", 1),
+        ("Ink (1 ounce bottle)", 1),
+        ("Ink Pen", 1),
+        ("Parchment (one sheet)", 10),
+        ("Little Bag of Sand", 1),
+        ("Small Knife", 1),
+    ],
 }
 
 BACKGROUND_STARTING_GOLD: dict[str, int] = {
@@ -414,21 +523,120 @@ def build_starting_equipment(
     return items, bg_gold
 
 
+def class_starting_package_gp(class_name: str) -> int:
+    """Return default starting gold (gp) bundled with *class_name*'s starting equipment package."""
+    ckey = _match_class_key(class_name)
+    return int(CLASS_STARTING_EQUIPMENT.get(ckey, {}).get("package_gp", 0))
+
+
+def match_equipment_pack_key(item_or_name: object) -> str:
+    """Return normalized key in EQUIPMENT_PACK_CONTENTS if *item_or_name* is an equipment pack."""
+    raw = getattr(item_or_name, "name", item_or_name)
+    low = re.sub(r"\s+", " ", str(raw or "").replace("\u2019", "'").strip().lower())
+    for key in EQUIPMENT_PACK_CONTENTS:
+        if key in low:
+            return key
+    return ""
+
+
+def is_equipment_pack(item_or_name: object) -> bool:
+    """Return True if *item_or_name* is an unpackable adventuring pack (Dungeoneer's, Explorer's, etc.)."""
+    return bool(match_equipment_pack_key(item_or_name))
+
+
+def get_equipment_pack_contents(item_or_name: object) -> list[tuple[str, int]]:
+    """Return the `(item_name, qty)` contents list for a known equipment pack."""
+    key = match_equipment_pack_key(item_or_name)
+    return list(EQUIPMENT_PACK_CONTENTS.get(key, []))
+
+
+def unpack_equipment_pack(
+    state: CharacterState,
+    inv_index: int,
+    repo: ContentRepository,
+) -> list[InventoryItem]:
+    """Open 1 pack at *inv_index*, decrementing/removing the pack and adding its contents."""
+    if not (0 <= inv_index < len(state.inventory)):
+        return []
+    pack_inv = state.inventory[inv_index]
+    contents = get_equipment_pack_contents(pack_inv.name)
+    if not contents:
+        return []
+
+    if int(pack_inv.quantity or 1) > 1:
+        pack_inv.quantity = int(pack_inv.quantity) - 1
+    else:
+        state.inventory.pop(inv_index)
+
+    unpacked: list[InventoryItem] = []
+    for item_name, qty in contents:
+        el = _resolve_item_by_name(item_name, repo, ruleset=state.ruleset)
+        resolved_name = el.name if el is not None else item_name
+        resolved_id = el.id if el is not None else ""
+        weight = _parse_weight_lb(el)
+        cat = el.type if el is not None else "Item"
+        low = resolved_name.lower()
+        dest_container = "On Person" if ("backpack" in low or "chest" in low) else "Backpack"
+
+        merged = None
+        for existing in state.inventory:
+            same_id = bool(resolved_id and existing.element_id == resolved_id)
+            same_name = existing.name.strip().lower() == resolved_name.strip().lower()
+            if (same_id or same_name) and (existing.container or "On Person") == dest_container:
+                merged = existing
+                break
+        if merged is not None:
+            merged.quantity = int(merged.quantity or 0) + qty
+            unpacked.append(merged)
+        else:
+            new_item = InventoryItem(
+                element_id=resolved_id,
+                name=resolved_name,
+                quantity=qty,
+                equipped=False,
+                weight=weight,
+                category=cat,
+                container=dest_container,
+                custom=(el is None),
+            )
+            state.inventory.append(new_item)
+            unpacked.append(new_item)
+    return unpacked
+
+
 def sync_class_starting_equipment(
     state: CharacterState,
     class_name: str,
     repo: ContentRepository,
 ) -> list[InventoryItem]:
-    """Replace auto-added class starting gear in *state.inventory* with *class_name*'s package."""
+    """Replace auto-added class starting gear and starting gold with *class_name*'s package."""
+    old_class_name = ""
+    for it in state.inventory:
+        note = str(it.notes or "")
+        if note.startswith(STARTING_EQUIPMENT_NOTE_PREFIX) and note.endswith(")"):
+            old_class_name = note[len(STARTING_EQUIPMENT_NOTE_PREFIX) : -1].strip()
+            break
+
     state.inventory = [
         it
         for it in state.inventory
         if not (it.notes or "").startswith(STARTING_EQUIPMENT_NOTE_PREFIX)
     ]
+
+    old_gp = class_starting_package_gp(old_class_name) if old_class_name else 0
     clean_name = (class_name or "").strip()
+    new_gp = class_starting_package_gp(clean_name) if clean_name else 0
+    cur_gp = int(state.currency.get("gp", 0) or 0)
+    if old_gp > 0 and cur_gp == old_gp:
+        state.currency["gp"] = new_gp
+    elif old_gp == 0 and cur_gp == 0 and new_gp > 0:
+        state.currency["gp"] = new_gp
+    elif old_gp > 0 and new_gp != old_gp and cur_gp >= old_gp:
+        state.currency["gp"] = max(0, cur_gp - old_gp + new_gp)
+
     if not clean_name:
         return []
-    pkg_items, _bg_gold = build_starting_equipment(clean_name, "", repo, ruleset=state.ruleset)
+    pkg_items, _ = build_starting_equipment(clean_name, "", repo, ruleset=state.ruleset)
     if not pkg_items:
         return []
 
