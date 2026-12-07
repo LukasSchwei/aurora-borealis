@@ -8,6 +8,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -35,6 +36,7 @@ from ...engine import (
 )
 from ...models import ABILITY_ABBR, ClassSpellcasting, Element
 from ..dialogs import SpellSwapDialog
+from ..ui_helpers import clear_table_cell_widgets
 from ..widgets.item_icons import (
     _fmt_mod,
     _spell_level_icon,
@@ -81,7 +83,8 @@ class SpellsTabMixin:
         f_row.addWidget(self.cmb_spell_level, 1)
         cat_layout.addLayout(f_row)
 
-        f_row2 = QHBoxLayout()
+        f_grid2 = QGridLayout()
+        f_grid2.setSpacing(6)
         self.cmb_spell_class = QComboBox()
         self.cmb_spell_class.addItem("All Classes", "")
         for cname in self.repo.available_spell_classes():
@@ -112,11 +115,13 @@ class SpellsTabMixin:
         self.cmb_spell_proficiency.addItem("Class List (Any Level)", "class_list")
         self.cmb_spell_proficiency.addItem("Not Castable", "not_castable")
         self.cmb_spell_proficiency.currentIndexChanged.connect(self._refresh_spell_catalog)
-        f_row2.addWidget(self.cmb_spell_class, 1)
-        f_row2.addWidget(self.cmb_spell_school, 1)
-        f_row2.addWidget(self.cmb_spell_prop, 1)
-        f_row2.addWidget(self.cmb_spell_proficiency, 1)
-        cat_layout.addLayout(f_row2)
+        f_grid2.addWidget(self.cmb_spell_class, 0, 0)
+        f_grid2.addWidget(self.cmb_spell_school, 0, 1)
+        f_grid2.addWidget(self.cmb_spell_prop, 1, 0)
+        f_grid2.addWidget(self.cmb_spell_proficiency, 1, 1)
+        f_grid2.setColumnStretch(0, 1)
+        f_grid2.setColumnStretch(1, 1)
+        cat_layout.addLayout(f_grid2)
 
         self.tbl_spell_catalog = QTableWidget(0, 4)
         self.tbl_spell_catalog.setHorizontalHeaderLabels(["Name", "Level", "School", "R / C"])
@@ -427,6 +432,8 @@ class SpellsTabMixin:
         sp_sb = self.tbl_spells.verticalScrollBar()
         prev_sp_scroll = sp_sb.value() if sp_sb is not None else 0
         self.tbl_spells.setUpdatesEnabled(False)
+        clear_table_cell_widgets(self.tbl_spells, (5,))
+        self.tbl_spells.setRowCount(0)
         self.tbl_spells.setRowCount(len(row_entries))
         restored_row = -1
 

@@ -55,7 +55,8 @@ from .tabs.spells_tab import SpellsTabMixin
 from .ui_helpers import (
     apply_widget_stylesheet, configure_dropdown_combo, ensure_widgets_fit,
     fit_button, install_global_wheel_filter, refit_buttons,
-    refresh_spinbox_margins, set_global_ui_scale, suspend_style_events,
+    refresh_spinbox_margins, rescale_table_cell_widget_rows, set_global_ui_scale,
+    suspend_style_events,
 )
 from .widgets.catalog_selector import ChoiceCatalogPanel, _CatalogSelectorTab
 from .widgets.hub_bar import build_builder_top_bar, build_hub_tab_bar
@@ -453,7 +454,14 @@ class MainWindow(
         row_h = max(22, round(22 * s))
         hdr_h = max(24, round(24 * s))
         if hasattr(self, "skills_left_scroll"):
-            self.skills_left_scroll.setMinimumWidth(round(445 * s))
+            self.skills_left_scroll.setMinimumWidth(round(415 * s))
+        if hasattr(self, "skills_splitter"):
+            lw = max(round(435 * s), 445)
+            self.skills_splitter.setSizes([lw, max(500, 1040 - lw)])
+        if hasattr(self, "tab_bar_scroll") and self.tab_bar_scroll.widget() is not None:
+            tw = self.tab_bar_scroll.widget()
+            tw.ensurePolished()
+            self.tab_bar_scroll.setFixedHeight(max(round(44 * s), tw.sizeHint().height() + 6))
         if hasattr(self, "tbl_saves"):
             sh = self.tbl_saves.horizontalHeader()
             sh.setMinimumHeight(hdr_h)
@@ -483,6 +491,10 @@ class MainWindow(
             self.tbl_skills.setFixedHeight(hdr_h + 18 * row_h + 2 * self.tbl_skills.frameWidth() + 2)
         if hasattr(self, "_layout_play_skills_table") and hasattr(self, "tbl_play_skills"):
             self._layout_play_skills_table()
+        if hasattr(self, "_sync_playing_actions") and hasattr(self, "tbl_play_weapons"):
+            self._sync_playing_actions()
+        if hasattr(self, "_sync_playing_inventory") and hasattr(self, "tbl_play_inventory"):
+            self._sync_playing_inventory()
 
         if hasattr(self, "tbl_spell_catalog"):
             self.tbl_spell_catalog.verticalHeader().setDefaultSectionSize(max(30, round(34 * s)))
@@ -496,35 +508,12 @@ class MainWindow(
             self.tbl_equip_catalog.setColumnWidth(3, round(78 * s))
             self.tbl_equip_catalog.setColumnWidth(4, round(88 * s))
         if hasattr(self, "tbl_inventory"):
-            inv_h = max(42, round(42 * s))
-            col2_w = max(96, round(96 * s))
-            for r in range(self.tbl_inventory.rowCount()):
-                cw = self.tbl_inventory.cellWidget(r, 2)
-                if cw is not None:
-                    cw.setMinimumWidth(max(84, round(84 * s)))
-                    cw.ensurePolished()
-                    cw.updateGeometry()
-                    inv_h = max(inv_h, cw.sizeHint().height() + 6)
-                    col2_w = max(col2_w, cw.sizeHint().width() + 8)
-            inv_vh = self.tbl_inventory.verticalHeader()
-            inv_vh.setMinimumSectionSize(inv_h)
-            inv_vh.setDefaultSectionSize(inv_h)
-            self.tbl_inventory.setColumnWidth(2, col2_w)
-            for r in range(self.tbl_inventory.rowCount()):
-                self.tbl_inventory.setRowHeight(r, inv_h)
+            rescale_table_cell_widget_rows(
+                self.tbl_inventory, 2, max(42, round(42 * s)),
+                min_col_w=max(96, round(96 * s)), cell_min_w=max(84, round(84 * s)),
+            )
         if hasattr(self, "tbl_spells"):
-            sp_h = max(34, round(34 * s))
-            for r in range(self.tbl_spells.rowCount()):
-                cw = self.tbl_spells.cellWidget(r, 5)
-                if cw is not None:
-                    cw.ensurePolished()
-                    cw.updateGeometry()
-                    sp_h = max(sp_h, cw.sizeHint().height() + 6)
-            sp_vh = self.tbl_spells.verticalHeader()
-            sp_vh.setMinimumSectionSize(sp_h)
-            sp_vh.setDefaultSectionSize(sp_h)
-            for r in range(self.tbl_spells.rowCount()):
-                self.tbl_spells.setRowHeight(r, sp_h)
+            rescale_table_cell_widget_rows(self.tbl_spells, 5, max(34, round(34 * s)))
         if hasattr(self, "tbl_hp_rolls"):
             self.tbl_hp_rolls.setColumnWidth(0, round(50 * s))
             self.tbl_hp_rolls.setColumnWidth(2, round(62 * s))

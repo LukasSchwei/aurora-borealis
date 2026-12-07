@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from ..loader import ContentRepository
 from ..models import CharacterState, ComputedCharacter
 from ..planner import generate_default_plan, summarize_build_plan
-from .ui_helpers import ensure_widgets_fit
+from .ui_helpers import clear_table_cell_widgets, ensure_widgets_fit
 
 
 class BuildPlannerDialog(QDialog):
@@ -85,15 +85,38 @@ class BuildPlannerDialog(QDialog):
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        self._sync_row_heights()
+
+    def _sync_row_heights(self) -> None:
+        row_h = max(40, self.fontMetrics().height() + 24)
+        for r in range(self.tbl_plan.rowCount()):
+            for c in (1, 2):
+                w = self.tbl_plan.cellWidget(r, c)
+                if w is not None:
+                    w.ensurePolished()
+                    w.updateGeometry()
+                    row_h = max(
+                        row_h,
+                        w.sizeHint().height() + 6,
+                        w.minimumSizeHint().height() + 6,
+                    )
+        vh = self.tbl_plan.verticalHeader()
+        vh.setMinimumSectionSize(row_h)
+        vh.setDefaultSectionSize(row_h)
+        for r in range(self.tbl_plan.rowCount()):
+            self.tbl_plan.setRowHeight(r, row_h)
+
     def _populate_plan_table(self) -> None:
         self._populating = True
         classes = self.state.normalized_classes()
         all_classes = self.repo.of_type("Class", ruleset=self.state.ruleset)
         subclasses = self.repo.of_type("Archetype", ruleset=self.state.ruleset)
-        row_h = 40
         col1_w = 170
         col2_w = 190
         try:
+            clear_table_cell_widgets(self.tbl_plan, (1, 2))
             for r in range(20):
                 entry = self._plan[r]
                 lvl = r + 1
@@ -118,9 +141,10 @@ class BuildPlannerDialog(QDialog):
                 cmb_cls.currentIndexChanged.connect(
                     lambda _i, row=r, c=cmb_cls: self._on_class_combo(row, c)
                 )
-                row_h = max(row_h, cmb_cls.sizeHint().height() + 6)
-                col1_w = max(col1_w, min(260, cmb_cls.sizeHint().width() + 12))
                 self.tbl_plan.setCellWidget(r, 1, cmb_cls)
+                cmb_cls.ensurePolished()
+                cmb_cls.updateGeometry()
+                col1_w = max(col1_w, min(260, cmb_cls.sizeHint().width() + 12))
 
                 cmb_sub = QComboBox()
                 cmb_sub.addItem("—", "")
@@ -134,20 +158,17 @@ class BuildPlannerDialog(QDialog):
                 cmb_sub.currentIndexChanged.connect(
                     lambda _i, row=r, c=cmb_sub: self._on_subclass_combo(row, c)
                 )
-                row_h = max(row_h, cmb_sub.sizeHint().height() + 6)
-                col2_w = max(col2_w, min(280, cmb_sub.sizeHint().width() + 12))
                 self.tbl_plan.setCellWidget(r, 2, cmb_sub)
+                cmb_sub.ensurePolished()
+                cmb_sub.updateGeometry()
+                col2_w = max(col2_w, min(280, cmb_sub.sizeHint().width() + 12))
 
                 self.tbl_plan.setItem(r, 3, QTableWidgetItem(str(entry.get("asi_or_feat") or "")))
                 self.tbl_plan.setItem(r, 4, QTableWidgetItem(str(entry.get("notes") or "")))
 
-            vh = self.tbl_plan.verticalHeader()
-            vh.setMinimumSectionSize(row_h)
-            vh.setDefaultSectionSize(row_h)
-            for r in range(20):
-                self.tbl_plan.setRowHeight(r, row_h)
             self.tbl_plan.setColumnWidth(1, col1_w)
             self.tbl_plan.setColumnWidth(2, col2_w)
+            self._sync_row_heights()
         finally:
             self._populating = False
 

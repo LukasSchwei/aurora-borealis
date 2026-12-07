@@ -147,7 +147,7 @@ class SkillsFeaturesTabMixin:
         self.skills_left_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.skills_left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.skills_left_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.skills_left_scroll.setMinimumWidth(445)
+        self.skills_left_scroll.setMinimumWidth(415)
         self.skills_left_scroll.setWidget(left)
 
         right = QWidget()
@@ -252,9 +252,10 @@ class SkillsFeaturesTabMixin:
         right_layout.addWidget(self.tab6_right_tabs)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.skills_splitter = splitter
         splitter.addWidget(self.skills_left_scroll)
         splitter.addWidget(right)
-        splitter.setSizes([500, 580])
+        splitter.setSizes([455, 585])
         layout.addWidget(splitter)
         return tab
 

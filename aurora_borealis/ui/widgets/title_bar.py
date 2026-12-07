@@ -291,7 +291,10 @@ class _WindowTitleBar(QFrame):
         self.cmb_scale_stage.blockSignals(True)
         self.cmb_scale_stage.setCurrentIndex(idx)
         self.cmb_scale_stage.blockSignals(False)
-        self.cmb_scale_stage.setFixedWidth(max(134, round(150 * s)))
+        self.cmb_scale_stage.ensurePolished()
+        self.cmb_scale_stage.setFixedWidth(
+            max(150, round(166 * s), self.cmb_scale_stage.sizeHint().width() + 8)
+        )
         self.btn_scale_minus.setEnabled(idx > 0)
         self.btn_scale_plus.setEnabled(idx < len(UI_ZOOM_STAGES) - 1)
 

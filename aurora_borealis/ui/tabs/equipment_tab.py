@@ -9,6 +9,8 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -16,6 +18,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -42,6 +46,7 @@ from ..dialogs import (
     StartingEquipmentDialog,
 )
 from ..icons import apply_button_icon
+from ..ui_helpers import clear_table_cell_widgets, fit_button
 from ..widgets.item_icons import (
     _equip_rarity_icon,
     _equip_type_icon,
@@ -151,7 +156,8 @@ class EquipmentTabMixin:
         self.tbl_equip_catalog.cellDoubleClicked.connect(lambda _r, _c: self._add_selected_equipment())
         cat_layout.addWidget(self.tbl_equip_catalog)
 
-        eq_btn_row = QHBoxLayout()
+        eq_btn_grid = QGridLayout()
+        eq_btn_grid.setSpacing(6)
         btn_add_eq = QPushButton("Add to Inventory")
         btn_add_eq.setObjectName("PrimaryBtn")
         btn_add_eq.clicked.connect(self._add_selected_equipment)
@@ -160,27 +166,37 @@ class EquipmentTabMixin:
         self.btn_magic_gear = QPushButton("Magic / Infused")
         apply_button_icon(self.btn_magic_gear, "sparkles", size=15)
         self.btn_magic_gear.clicked.connect(self._open_magic_gear_dialog)
-        eq_btn_row.addWidget(btn_add_eq)
-        eq_btn_row.addWidget(self.btn_buy_equip)
-        eq_btn_row.addWidget(self.btn_magic_gear)
-        cat_layout.addLayout(eq_btn_row)
-
-        eq_btn_row2 = QHBoxLayout()
         self.btn_custom_item = QPushButton("+ Custom Item")
         self.btn_custom_item.clicked.connect(self._add_custom_item_dialog)
         self.btn_starting_equip = QPushButton("Starting Equipment")
         self.btn_starting_equip.clicked.connect(self._open_starting_equipment_dialog)
         self.btn_manage_containers = QPushButton("Containers")
         self.btn_manage_containers.clicked.connect(self._open_containers_dialog)
-        eq_btn_row2.addWidget(self.btn_custom_item)
-        eq_btn_row2.addWidget(self.btn_starting_equip)
-        eq_btn_row2.addWidget(self.btn_manage_containers)
-        eq_btn_row2.addStretch()
-        cat_layout.addLayout(eq_btn_row2)
+        for btn in (
+            btn_add_eq,
+            self.btn_buy_equip,
+            self.btn_magic_gear,
+            self.btn_custom_item,
+            self.btn_starting_equip,
+            self.btn_manage_containers,
+        ):
+            fit_button(btn)
+        eq_btn_grid.addWidget(btn_add_eq, 0, 0)
+        eq_btn_grid.addWidget(self.btn_buy_equip, 0, 1)
+        eq_btn_grid.addWidget(self.btn_magic_gear, 1, 0)
+        eq_btn_grid.addWidget(self.btn_custom_item, 1, 1)
+        eq_btn_grid.addWidget(self.btn_starting_equip, 2, 0)
+        eq_btn_grid.addWidget(self.btn_manage_containers, 2, 1)
+        cat_layout.addLayout(eq_btn_grid)
 
+        right_eq_scroll = QScrollArea()
+        right_eq_scroll.setWidgetResizable(True)
+        right_eq_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        right_eq_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         right_eq = QWidget()
         right_eq_l = QVBoxLayout(right_eq)
-        right_eq_l.setContentsMargins(0, 0, 0, 0)
+        right_eq_l.setContentsMargins(0, 0, 4, 0)
+        right_eq_l.setSpacing(8)
 
         inv_box = QGroupBox("Character Inventory")
         inv_layout = QVBoxLayout(inv_box)
@@ -202,6 +218,7 @@ class EquipmentTabMixin:
 
         # Keep columns 0..5 exact for backwards test compatibility; add Container & Notes at 6..7
         self.tbl_inventory = QTableWidget(0, 8)
+        self.tbl_inventory.setMinimumHeight(180)
         self.tbl_inventory.setHorizontalHeaderLabels(
             ["Item", "Type", "Qty", "Equipped", "Attuned", "Weight", "Container", "Notes / Charges"]
         )
@@ -239,9 +256,11 @@ class EquipmentTabMixin:
         eq_desc_box = QGroupBox("Item Details")
         eq_dl = QVBoxLayout(eq_desc_box)
         self.equip_desc_browser = QTextBrowser()
+        self.equip_desc_browser.setMinimumHeight(110)
         eq_dl.addWidget(self.equip_desc_browser)
 
         self.mastery_55e_group = QGroupBox("5.5e Weapon Masteries")
+        self.mastery_55e_group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         m55_l = QVBoxLayout(self.mastery_55e_group)
         m55_top = QHBoxLayout()
         self.lbl_mastery_limit = QLabel("Masteries: 0 / 0")
@@ -254,8 +273,10 @@ class EquipmentTabMixin:
             self.cmb_mastery_weapon.addItem(f"{wname.title()} ({mprop})", wname.title())
         self.btn_add_mastery = QPushButton("+ Add Mastery")
         self.btn_add_mastery.clicked.connect(self._add_weapon_mastery)
+        fit_button(self.btn_add_mastery)
         self.btn_rem_mastery = QPushButton("Remove")
         self.btn_rem_mastery.clicked.connect(self._remove_weapon_mastery)
+        fit_button(self.btn_rem_mastery)
         m55_pick.addWidget(self.cmb_mastery_weapon, 1)
         m55_pick.addWidget(self.btn_add_mastery)
         m55_pick.addWidget(self.btn_rem_mastery)
@@ -268,9 +289,10 @@ class EquipmentTabMixin:
         right_eq_l.addWidget(inv_box, 2)
         right_eq_l.addWidget(self.mastery_55e_group)
         right_eq_l.addWidget(eq_desc_box, 1)
+        right_eq_scroll.setWidget(right_eq)
 
         splitter.addWidget(cat_box)
-        splitter.addWidget(right_eq)
+        splitter.addWidget(right_eq_scroll)
         splitter.setSizes([490, 490])
         layout.addWidget(splitter, 1)
         return tab
@@ -378,6 +400,8 @@ class EquipmentTabMixin:
         inv_sb = self.tbl_inventory.verticalScrollBar()
         prev_inv_scroll = inv_sb.value() if inv_sb is not None else 0
         self.tbl_inventory.setUpdatesEnabled(False)
+        clear_table_cell_widgets(self.tbl_inventory, (2, 3, 4))
+        self.tbl_inventory.setRowCount(0)
         self.tbl_inventory.setRowCount(len(visible_items))
         inv_row_h = max(42, round(42 * self.config.ui_scale))
         col2_w = max(96, round(96 * self.config.ui_scale))

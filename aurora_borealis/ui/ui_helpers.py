@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from typing import Iterator, Optional
+from typing import Iterable, Iterator, Optional
 
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QWheelEvent
@@ -296,3 +296,65 @@ def ensure_widgets_fit(root: QWidget, include_buttons: bool = True) -> None:
 
     for sp in root.findChildren(QSplitter):
         sp.setChildrenCollapsible(False)
+
+
+def clear_table_cell_widgets(tbl: QTableWidget, cols: Iterable[int]) -> None:
+    """Safely remove and delete cell widgets so repopulating rows leaves no orphan widgets at (0, 0)."""
+    col_list = tuple(cols)
+    for r in range(tbl.rowCount()):
+        for c in col_list:
+            w = tbl.cellWidget(r, c)
+            if w is not None:
+                tbl.removeCellWidget(r, c)
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+
+
+def clear_layout_widgets(layout) -> None:
+    """Safely remove and delete all widgets inside a QLayout without leaving stale children visible."""
+    if layout is None:
+        return
+    while layout.count():
+        it = layout.takeAt(0)
+        if it is None:
+            continue
+        w = it.widget()
+        if w is not None:
+            w.hide()
+            w.setParent(None)
+            w.deleteLater()
+        sub = it.layout()
+        if sub is not None:
+            clear_layout_widgets(sub)
+
+
+def rescale_table_cell_widget_rows(
+    tbl: QTableWidget,
+    col: int,
+    min_row_h: int,
+    *,
+    min_col_w: int = 0,
+    cell_min_w: int = 0,
+) -> None:
+    """Re-polish cell widgets in *col* and expand row heights (and optional column width) to fit."""
+    row_h = min_row_h
+    col_w = min_col_w
+    for r in range(tbl.rowCount()):
+        cw = tbl.cellWidget(r, col)
+        if cw is None:
+            continue
+        if cell_min_w > 0:
+            cw.setMinimumWidth(cell_min_w)
+        cw.ensurePolished()
+        cw.updateGeometry()
+        row_h = max(row_h, cw.sizeHint().height() + 6)
+        if min_col_w > 0:
+            col_w = max(col_w, cw.sizeHint().width() + 8)
+    vh = tbl.verticalHeader()
+    vh.setMinimumSectionSize(row_h)
+    vh.setDefaultSectionSize(row_h)
+    if min_col_w > 0:
+        tbl.setColumnWidth(col, col_w)
+    for r in range(tbl.rowCount()):
+        tbl.setRowHeight(r, row_h)

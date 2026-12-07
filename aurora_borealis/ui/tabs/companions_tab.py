@@ -30,24 +30,34 @@ from ...companions import (
     save_dndcomp,
 )
 from ...paths import get_os_downloads_dir
+from ..ui_helpers import configure_dropdown_combo, fit_button
 
 
 class CompanionsTabMixin:
     def _build_companions_subtab(self) -> QWidget:
         comp_w = QWidget()
         cw_l = QVBoxLayout(comp_w)
-        cmp_top = QHBoxLayout()
+        cmp_top = QVBoxLayout()
+        cmp_top.setSpacing(6)
         self.cmb_companion_tpl = QComboBox()
         for k, tpl in COMPANION_TEMPLATES.items():
             self.cmb_companion_tpl.addItem(tpl["name"], k)
+        configure_dropdown_combo(self.cmb_companion_tpl, max_visible=12)
+        cmp_top.addWidget(self.cmb_companion_tpl)
+
+        cmp_add_row = QHBoxLayout()
+        cmp_add_row.setSpacing(6)
         self.btn_add_companion = QPushButton("+ Add Companion")
         self.btn_add_companion.setObjectName("PrimaryBtn")
         self.btn_add_companion.clicked.connect(self._add_companion_from_template)
         self.btn_import_companion = QPushButton("Import .dndcomp")
         self.btn_import_companion.clicked.connect(self._import_companion_to_character)
-        cmp_top.addWidget(self.cmb_companion_tpl, 1)
-        cmp_top.addWidget(self.btn_add_companion)
-        cmp_top.addWidget(self.btn_import_companion)
+        fit_button(self.btn_add_companion)
+        fit_button(self.btn_import_companion)
+        cmp_add_row.addWidget(self.btn_add_companion)
+        cmp_add_row.addWidget(self.btn_import_companion)
+        cmp_add_row.addStretch()
+        cmp_top.addLayout(cmp_add_row)
         cw_l.addLayout(cmp_top)
 
         self.lst_char_companions = QListWidget()

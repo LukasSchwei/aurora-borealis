@@ -29,6 +29,7 @@ from ...animal_forms import (
     render_animal_form_html,
 )
 from ..dialogs import CustomAnimalFormDialog
+from ..ui_helpers import fit_button
 
 
 class AnimalFormsTabMixin:
@@ -68,6 +69,7 @@ class AnimalFormsTabMixin:
         af_split.addWidget(self.tbl_animal_forms)
 
         af_btns = QHBoxLayout()
+        af_btns.setSpacing(6)
         self.btn_add_animal_form = QPushButton("+ Add Known Form")
         self.btn_add_animal_form.setObjectName("PrimaryBtn")
         self.btn_add_animal_form.clicked.connect(self._add_selected_animal_form)
@@ -75,17 +77,31 @@ class AnimalFormsTabMixin:
         self.btn_rem_animal_form.clicked.connect(self._remove_selected_animal_form)
         self.btn_toggle_active_form = QPushButton("Activate / Revert Wild Shape")
         self.btn_toggle_active_form.clicked.connect(self._toggle_active_animal_form)
-        af_btns.addWidget(self.btn_add_animal_form)
-        af_btns.addWidget(self.btn_rem_animal_form)
-        af_btns.addWidget(self.btn_toggle_active_form)
-        af_btns.addStretch()
-        fw_l.addLayout(af_btns)
-
-        af_custom_btns = QHBoxLayout()
         self.btn_custom_animal_form = QPushButton("+ Custom Form")
         self.btn_custom_animal_form.clicked.connect(self._create_custom_animal_form)
         self.btn_edit_custom_animal_form = QPushButton("Edit Custom")
         self.btn_edit_custom_animal_form.clicked.connect(self._edit_selected_custom_animal_form)
+        for btn in (
+            self.btn_add_animal_form,
+            self.btn_rem_animal_form,
+            self.btn_toggle_active_form,
+            self.btn_custom_animal_form,
+            self.btn_edit_custom_animal_form,
+        ):
+            fit_button(btn)
+        af_btns.addWidget(self.btn_add_animal_form)
+        af_btns.addWidget(self.btn_rem_animal_form)
+        af_btns.addStretch()
+        fw_l.addLayout(af_btns)
+
+        af_btns2 = QHBoxLayout()
+        af_btns2.setSpacing(6)
+        af_btns2.addWidget(self.btn_toggle_active_form)
+        af_btns2.addStretch()
+        fw_l.addLayout(af_btns2)
+
+        af_custom_btns = QHBoxLayout()
+        af_custom_btns.setSpacing(6)
         af_custom_btns.addWidget(self.btn_custom_animal_form)
         af_custom_btns.addWidget(self.btn_edit_custom_animal_form)
         af_custom_btns.addStretch()

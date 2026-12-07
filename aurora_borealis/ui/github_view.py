@@ -34,7 +34,7 @@ from ..github_importer import (
 )
 from ..paths import get_os_downloads_dir
 from .icons import apply_button_icon, refresh_themed_icons
-from .ui_helpers import ensure_widgets_fit, fit_button
+from .ui_helpers import clear_table_cell_widgets, ensure_widgets_fit, fit_button
 
 
 class GitHubWorker(QThread):
@@ -337,6 +337,8 @@ class GitHubContentView(QWidget):
             else:
                 self.lbl_source_count.setText(str(len(self._records)))
 
+        clear_table_cell_widgets(self.tbl_indexes, (4,))
+        self.tbl_indexes.setRowCount(0)
         self.tbl_indexes.setRowCount(len(visible_rows))
         max_action_w = 92
         for row_idx, (rec_idx, rec) in enumerate(visible_rows):

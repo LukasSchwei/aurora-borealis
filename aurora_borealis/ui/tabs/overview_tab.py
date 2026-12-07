@@ -44,6 +44,7 @@ from ...pdf_export import (
     _ordered_weapons,
     categorize_proficiencies,
 )
+from ..ui_helpers import clear_table_cell_widgets
 from ...rules_55e import DIVINE_ORDER_55E, PRIMAL_ORDER_55E, get_55e_background_abilities
 from ..dialogs import RuleOverridesDialog, pixmap_from_portrait
 from ..icons import apply_button_icon
@@ -1075,6 +1076,8 @@ class OverviewTabMixin:
         if not is_rolled:
             return
 
+        clear_table_cell_widgets(self.tbl_hp_rolls, (3,))
+        self.tbl_hp_rolls.setRowCount(0)
         self.tbl_hp_rolls.setRowCount(len(rows))
         max_row_h = max(42, round(42 * self.config.ui_scale))
         max_col3_w = max(196, round(196 * self.config.ui_scale))

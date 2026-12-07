@@ -72,7 +72,7 @@ from ...pdf_export import (
 )
 from ...rules_55e import WEAPON_MASTERY_DESCRIPTIONS, get_weapon_mastery
 from ..icons import apply_button_icon
-from ..ui_helpers import configure_dropdown_combo, ensure_widgets_fit, fit_button
+from ..ui_helpers import clear_layout_widgets, clear_table_cell_widgets, configure_dropdown_combo, ensure_widgets_fit, fit_button
 from ..widgets.item_icons import _fmt_mod, _item_rarity_info, _spell_level_icon
 
 STANDARD_CONDITIONS: tuple[str, ...] = (
@@ -900,13 +900,14 @@ class DiceRollerDialog(QDialog):
         vl.addLayout(mode_row)
 
         theme = _active_ui_theme(parent)
-        quick_row = QHBoxLayout()
-        for ds in (4, 6, 8, 10, 12, 20, 100):
+        quick_grid = QGridLayout()
+        quick_grid.setSpacing(6)
+        for idx, ds in enumerate((4, 6, 8, 10, 12, 20, 100)):
             db = QPushButton(f"d{ds}")
             apply_button_icon(db, f"d{ds}", theme=theme, size=18)
             db.clicked.connect(lambda _=False, s=ds: self._do_roll(f"d{s}", f"1d{s}"))
-            quick_row.addWidget(db)
-        vl.addLayout(quick_row)
+            quick_grid.addWidget(db, idx // 4, idx % 4)
+        vl.addLayout(quick_grid)
 
         cust_row = QHBoxLayout()
         self.txt_expr = QLineEdit()
@@ -925,6 +926,7 @@ class DiceRollerDialog(QDialog):
         btns.accepted.connect(self.accept)
         vl.addWidget(btns)
         ensure_widgets_fit(self)
+        self.adjustSize()
 
     def _pick_mode(self, mode: str) -> None:
         self._set_mode(mode)
@@ -1181,8 +1183,8 @@ class PlayingTabMixin:
         self.play_hp_bar.setProperty("hp_state", "high")
         hp_l.addWidget(self.play_hp_bar)
 
-        hp_ctrl = QHBoxLayout()
-        hp_ctrl.setSpacing(4)
+        hp_ctrl1 = QHBoxLayout()
+        hp_ctrl1.setSpacing(4)
         self.spn_play_hp_amount = QSpinBox()
         self.spn_play_hp_amount.setRange(1, 999)
         self.spn_play_hp_amount.setValue(1)
@@ -1197,9 +1199,21 @@ class PlayingTabMixin:
         self.btn_play_heal.clicked.connect(
             lambda: self._apply_play_heal(self.spn_play_hp_amount.value())
         )
-        hp_ctrl.addWidget(self.spn_play_hp_amount)
-        hp_ctrl.addWidget(self.btn_play_damage)
-        hp_ctrl.addWidget(self.btn_play_heal)
+        self.btn_play_hp_full = QPushButton("Full")
+        self.btn_play_hp_full.setObjectName("CompactCardBtn")
+        self.btn_play_hp_full.clicked.connect(self._restore_play_full_hp)
+        fit_button(self.btn_play_damage)
+        fit_button(self.btn_play_heal)
+        fit_button(self.btn_play_hp_full)
+        hp_ctrl1.addWidget(self.spn_play_hp_amount)
+        hp_ctrl1.addWidget(self.btn_play_damage)
+        hp_ctrl1.addWidget(self.btn_play_heal)
+        hp_ctrl1.addWidget(self.btn_play_hp_full)
+        hp_ctrl1.addStretch()
+        hp_l.addLayout(hp_ctrl1)
+
+        hp_ctrl2 = QHBoxLayout()
+        hp_ctrl2.setSpacing(4)
         for lbl_q, delta in (("-5", -5), ("-1", -1), ("+1", 1), ("+5", 5)):
             qb = QPushButton(lbl_q)
             qb.setObjectName("CompactCardBtn")
@@ -1208,12 +1222,10 @@ class PlayingTabMixin:
                     self._apply_play_damage(-d) if d < 0 else self._apply_play_heal(d)
                 )
             )
-            hp_ctrl.addWidget(qb)
-        self.btn_play_hp_full = QPushButton("Full")
-        self.btn_play_hp_full.setObjectName("CompactCardBtn")
-        self.btn_play_hp_full.clicked.connect(self._restore_play_full_hp)
-        hp_ctrl.addWidget(self.btn_play_hp_full)
-        hp_l.addLayout(hp_ctrl)
+            fit_button(qb)
+            hp_ctrl2.addWidget(qb)
+        hp_ctrl2.addStretch()
+        hp_l.addLayout(hp_ctrl2)
         row1.addWidget(hp_box, 3)
 
         # Vitals Strip
@@ -1656,7 +1668,15 @@ class PlayingTabMixin:
 
         # Right Pane: Spacious High-Readability Spell Description & Casting Controls
         sp_right = QGroupBox("Spell Description && Casting")
-        spr_l = QVBoxLayout(sp_right)
+        spr_outer = QVBoxLayout(sp_right)
+        spr_outer.setContentsMargins(6, 8, 6, 6)
+        spr_scroll = QScrollArea()
+        spr_scroll.setWidgetResizable(True)
+        spr_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        spr_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        spr_host = QWidget()
+        spr_l = QVBoxLayout(spr_host)
+        spr_l.setContentsMargins(2, 2, 4, 2)
         spr_l.setSpacing(8)
 
         self.lbl_play_spell_title = QLabel("Select a Spell")
@@ -1686,6 +1706,7 @@ class PlayingTabMixin:
         spr_l.addWidget(meta_frame)
 
         self.play_spell_desc = QTextBrowser()
+        self.play_spell_desc.setMinimumHeight(80)
         self.play_spell_desc.setOpenExternalLinks(True)
         self.play_spell_desc.document().setDefaultStyleSheet(
             "body { font-size: 11pt; line-height: 1.45; } p { margin-bottom: 8px; }"
@@ -1699,16 +1720,20 @@ class PlayingTabMixin:
         self.btn_play_cast_selected = QPushButton("Cast Spell")
         self.btn_play_cast_selected.setObjectName("PrimaryBtn")
         self.btn_play_cast_selected.clicked.connect(self._cast_selected_drawer_spell)
+        fit_button(self.btn_play_cast_selected)
         self.btn_play_cast_ritual = QPushButton("Ritual")
         self.btn_play_cast_ritual.clicked.connect(
             lambda: self._cast_selected_drawer_spell(as_ritual=True)
         )
+        fit_button(self.btn_play_cast_ritual)
         self.btn_play_roll_spell_dmg = QPushButton("Roll Dice")
         apply_button_icon(self.btn_play_roll_spell_dmg, "dice", size=14)
         self.btn_play_roll_spell_dmg.clicked.connect(self._roll_selected_spell_dice)
+        fit_button(self.btn_play_roll_spell_dmg)
         self.btn_play_add_selected = QPushButton("+ Add Spell")
         self.btn_play_add_selected.setObjectName("PrimaryBtn")
         self.btn_play_add_selected.clicked.connect(self._add_selected_drawer_spell)
+        fit_button(self.btn_play_add_selected)
         self.btn_play_add_selected.hide()
         cast_bar.addWidget(self.cmb_play_cast_level, 1)
         cast_bar.addWidget(self.btn_play_cast_selected)
@@ -1725,6 +1750,9 @@ class PlayingTabMixin:
         note_row.addWidget(self.txt_play_spell_note, 1)
         spr_l.addLayout(note_row)
 
+        spr_scroll.setWidget(spr_host)
+        spr_outer.addWidget(spr_scroll)
+
         self.play_spell_splitter.addWidget(sp_left)
         self.play_spell_splitter.addWidget(sp_right)
         self.play_spell_splitter.setSizes([540, 500])
@@ -1740,6 +1768,10 @@ class PlayingTabMixin:
         self.play_actions_splitter = QSplitter(Qt.Orientation.Horizontal)
 
         # Left Pane: Weapons + Actions/Features + Custom Trackers
+        act_left_scroll = QScrollArea()
+        act_left_scroll.setWidgetResizable(True)
+        act_left_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        act_left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         act_left = QWidget()
         v = QVBoxLayout(act_left)
         v.setContentsMargins(0, 0, 4, 0)
@@ -1757,6 +1789,7 @@ class PlayingTabMixin:
         wh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         wh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_play_weapons.setColumnWidth(3, 68)
+        self.tbl_play_weapons.setMinimumHeight(140)
         self.tbl_play_weapons.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tbl_play_weapons.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tbl_play_weapons.verticalHeader().setVisible(False)
@@ -1793,6 +1826,7 @@ class PlayingTabMixin:
         ah.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         ah.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         self.tbl_play_actions.setColumnWidth(3, 128)
+        self.tbl_play_actions.setMinimumHeight(175)
         self.tbl_play_actions.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tbl_play_actions.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tbl_play_actions.verticalHeader().setVisible(False)
@@ -1817,6 +1851,7 @@ class PlayingTabMixin:
         btn_add_tr = QPushButton("+ Add Tracker")
         btn_add_tr.setObjectName("PrimaryBtn")
         btn_add_tr.clicked.connect(self._add_play_custom_tracker)
+        fit_button(btn_add_tr)
         add_row.addWidget(self.txt_play_tracker_name, 2)
         add_row.addWidget(QLabel("Max:"))
         add_row.addWidget(self.spn_play_tracker_max)
@@ -1861,16 +1896,19 @@ class PlayingTabMixin:
         apply_button_icon(self.btn_play_action_roll_dice, "dice", size=14)
         self.btn_play_action_roll_dice.setEnabled(False)
         self.btn_play_action_roll_dice.clicked.connect(self._roll_selected_action_dice)
+        fit_button(self.btn_play_action_roll_dice)
         self.btn_play_action_use = QPushButton("Mark Used (+1)")
         self.btn_play_action_use.setObjectName("PrimaryBtn")
         self.btn_play_action_use.setEnabled(False)
         self.btn_play_action_use.clicked.connect(self._use_selected_action)
+        fit_button(self.btn_play_action_use)
         act_foot.addWidget(self.btn_play_action_roll_dice)
         act_foot.addWidget(self.btn_play_action_use)
         act_foot.addStretch()
         ar_l.addLayout(act_foot)
 
-        self.play_actions_splitter.addWidget(act_left)
+        act_left_scroll.setWidget(act_left)
+        self.play_actions_splitter.addWidget(act_left_scroll)
         self.play_actions_splitter.addWidget(act_right)
         self.play_actions_splitter.setSizes([580, 460])
         outer.addWidget(self.play_actions_splitter, 1)
@@ -2162,10 +2200,7 @@ class PlayingTabMixin:
         cond_sig = tuple(self.state.conditions)
         if cond_sig != self._play_cond_sig:
             self._play_cond_sig = cond_sig
-            while self.play_conditions_layout.count():
-                item = self.play_conditions_layout.takeAt(0)
-                if item.widget() is not None:
-                    item.widget().deleteLater()
+            clear_layout_widgets(self.play_conditions_layout)
             for cond in self.state.conditions:
                 chip = QPushButton(f"{cond} ×")
                 chip.setObjectName("ConditionChip")
@@ -2291,10 +2326,7 @@ class PlayingTabMixin:
             self.play_slots_box.setVisible(bool(self.state.known_spells or self.state.prepared_spells))
             if self._play_slots_sig != ("none",):
                 self._play_slots_sig = ("none",)
-                while self.play_slots_layout.count():
-                    it = self.play_slots_layout.takeAt(0)
-                    if it.widget() is not None:
-                        it.widget().deleteLater()
+                clear_layout_widgets(self.play_slots_layout)
                 lbl = QLabel("No spell slots granted by current class/level.")
                 lbl.setObjectName("MutedText")
                 self.play_slots_layout.addWidget(lbl, 0, 0)
@@ -2326,10 +2358,7 @@ class PlayingTabMixin:
             return
         self._play_slots_sig = sig
 
-        while self.play_slots_layout.count():
-            item = self.play_slots_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout_widgets(self.play_slots_layout)
 
         if not regular and pact_total == 0:
             lbl = QLabel("Cantrips only (no leveled spell slots at this level).")
@@ -2569,6 +2598,8 @@ class PlayingTabMixin:
         selected_row = -1
 
         self.tbl_play_spells.setUpdatesEnabled(False)
+        clear_table_cell_widgets(self.tbl_play_spells, (4, 5))
+        self.tbl_play_spells.setRowCount(0)
         if is_catalog:
             self.tbl_play_spells.setHorizontalHeaderLabels(["Spell", "Lvl", "School", "Time", "Status", "Add"])
             cat_rows = self._catalog_spell_rows()
@@ -2805,29 +2836,20 @@ class PlayingTabMixin:
         if self._play_selected_spell_id:
             self._quick_add_play_spell(self._play_selected_spell_id)
 
-    @staticmethod
-    def _clear_table_cell_widgets(tbl: QTableWidget, cols: tuple[int, ...]) -> None:
-        for r in range(tbl.rowCount()):
-            for c in cols:
-                w = tbl.cellWidget(r, c)
-                if w is not None:
-                    tbl.removeCellWidget(r, c)
-                    w.hide()
-                    w.setParent(None)
-                    w.deleteLater()
-
     def _sync_playing_actions(self) -> None:
         if not hasattr(self, "tbl_play_weapons"):
             return
         c = self.computed
         weapons = [w for w in _ordered_weapons(self.state) if w.equipped] or _ordered_weapons(self.state)
         self.tbl_play_weapons.setUpdatesEnabled(False)
-        self._clear_table_cell_widgets(self.tbl_play_weapons, (3, 4))
+        clear_table_cell_widgets(self.tbl_play_weapons, (3, 4))
         self.tbl_play_weapons.setRowCount(0)
         self.tbl_play_weapons.setRowCount(len(weapons))
-        row_h = max(32, round(32 * self.config.ui_scale))
+        row_h = max(34, round(34 * self.config.ui_scale))
         exh_pen = int(getattr(c, "exhaustion_d20_penalty", 0) or 0)
+        max_atk_btn_w = max(64, round(68 * self.config.ui_scale))
         max_dmg_btn_w = max(84, round(84 * self.config.ui_scale))
+        wpn_row_h = row_h
         for r_idx, wpn in enumerate(weapons):
             el = self.repo.get(wpn.element_id)
             atk_b, dmg_s, dmg_t = _compute_weapon_attack_and_damage(wpn, el, c, self.repo)
@@ -2879,6 +2901,8 @@ class PlayingTabMixin:
                 )
             )
             fit_button(btn_atk)
+            max_atk_btn_w = max(max_atk_btn_w, btn_atk.minimumWidth() + 10)
+            wpn_row_h = max(wpn_row_h, btn_atk.sizeHint().height() + 4)
             self.tbl_play_weapons.setCellWidget(r_idx, 3, btn_atk)
 
             dmg_expr = dmg_s or "1"
@@ -2898,11 +2922,18 @@ class PlayingTabMixin:
                 )
             )
             fit_button(btn_dmg)
-            max_dmg_btn_w = max(max_dmg_btn_w, btn_dmg.minimumWidth() + 12)
+            max_dmg_btn_w = max(max_dmg_btn_w, btn_dmg.minimumWidth() + 10)
+            wpn_row_h = max(wpn_row_h, btn_dmg.sizeHint().height() + 4)
             self.tbl_play_weapons.setCellWidget(r_idx, 4, btn_dmg)
-            self.tbl_play_weapons.setRowHeight(r_idx, row_h)
+        self.tbl_play_weapons.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         self.tbl_play_weapons.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.tbl_play_weapons.setColumnWidth(3, max_atk_btn_w)
         self.tbl_play_weapons.setColumnWidth(4, max_dmg_btn_w)
+        wpn_vh = self.tbl_play_weapons.verticalHeader()
+        wpn_vh.setMinimumSectionSize(wpn_row_h)
+        wpn_vh.setDefaultSectionSize(wpn_row_h)
+        for r_idx in range(len(weapons)):
+            self.tbl_play_weapons.setRowHeight(r_idx, wpn_row_h)
         self.tbl_play_weapons.setUpdatesEnabled(True)
 
         # Build unified Actions & Features list
@@ -2984,9 +3015,11 @@ class PlayingTabMixin:
         prev_key = getattr(self, "_play_selected_action_key", "")
         sel_row = -1
         self.tbl_play_actions.setUpdatesEnabled(False)
-        self._clear_table_cell_widgets(self.tbl_play_actions, (3,))
+        clear_table_cell_widgets(self.tbl_play_actions, (3,))
         self.tbl_play_actions.setRowCount(0)
         self.tbl_play_actions.setRowCount(len(filtered_entries))
+        act_row_h = max(34, round(34 * self.config.ui_scale))
+        max_use_col_w = max(128, round(128 * self.config.ui_scale))
         for r_idx, ent in enumerate(filtered_entries):
             fkey = ent["key"]
             if fkey == prev_key:
@@ -3015,8 +3048,17 @@ class PlayingTabMixin:
             ul.addWidget(lbl_u)
             ul.addWidget(btn_p)
             ul.addStretch()
+            use_w.ensurePolished()
+            hint_uw = use_w.sizeHint()
+            act_row_h = max(act_row_h, hint_uw.height() + 4)
+            max_use_col_w = max(max_use_col_w, hint_uw.width() + 8)
             self.tbl_play_actions.setCellWidget(r_idx, 3, use_w)
-            self.tbl_play_actions.setRowHeight(r_idx, row_h)
+        act_vh = self.tbl_play_actions.verticalHeader()
+        act_vh.setMinimumSectionSize(act_row_h)
+        act_vh.setDefaultSectionSize(act_row_h)
+        self.tbl_play_actions.setColumnWidth(3, max_use_col_w)
+        for r_idx in range(len(filtered_entries)):
+            self.tbl_play_actions.setRowHeight(r_idx, act_row_h)
         self.tbl_play_actions.setUpdatesEnabled(True)
         if sel_row >= 0:
             self.tbl_play_actions.setCurrentCell(sel_row, 0)
@@ -3032,10 +3074,7 @@ class PlayingTabMixin:
         )
         if tr_sig != self._play_trackers_sig:
             self._play_trackers_sig = tr_sig
-            while self.play_trackers_layout.count():
-                it = self.play_trackers_layout.takeAt(0)
-                if it.widget() is not None:
-                    it.widget().deleteLater()
+            clear_layout_widgets(self.play_trackers_layout)
             for idx, tr in enumerate(self.state.custom_trackers):
                 if not isinstance(tr, dict):
                     continue
@@ -3060,8 +3099,10 @@ class PlayingTabMixin:
                 btn_rec.clicked.connect(lambda _=False, i=idx: self._step_custom_tracker(i, -1))
                 fit_button(btn_rec)
                 btn_del = QPushButton("×")
-                btn_del.setObjectName("TrashBtn")
+                btn_del.setObjectName("CompactCardBtn")
+                btn_del.setToolTip("Remove tracker")
                 btn_del.clicked.connect(lambda _=False, i=idx: self._delete_custom_tracker(i))
+                fit_button(btn_del)
                 rl.addStretch()
                 rl.addWidget(btn_use)
                 rl.addWidget(btn_rec)
@@ -3199,9 +3240,11 @@ class PlayingTabMixin:
 
         prev_sel = getattr(self, "_play_selected_inv_idx", -1)
         sel_row = -1
-        row_h = max(32, round(32 * self.config.ui_scale))
+        row_h = max(34, round(34 * self.config.ui_scale))
+        max_chg_w = max(116, round(116 * self.config.ui_scale))
+        max_use_w = max(68, round(68 * self.config.ui_scale))
         self.tbl_play_inventory.setUpdatesEnabled(False)
-        self._clear_table_cell_widgets(self.tbl_play_inventory, (3, 4))
+        clear_table_cell_widgets(self.tbl_play_inventory, (3, 4))
         self.tbl_play_inventory.setRowCount(0)
         self.tbl_play_inventory.setRowCount(len(visible))
         for r_idx, (orig_idx, inv) in enumerate(visible):
@@ -3232,6 +3275,10 @@ class PlayingTabMixin:
                 cl.addWidget(bm)
                 cl.addWidget(lu, 1)
                 cl.addWidget(bp)
+                chg_w.ensurePolished()
+                ch_hint = chg_w.sizeHint()
+                row_h = max(row_h, ch_hint.height() + 4)
+                max_chg_w = max(max_chg_w, ch_hint.width() + 8)
                 self.tbl_play_inventory.setCellWidget(r_idx, 3, chg_w)
             else:
                 self.tbl_play_inventory.setItem(r_idx, 3, QTableWidgetItem("—"))
@@ -3241,7 +3288,15 @@ class PlayingTabMixin:
             btn_use.setToolTip("Consume 1 unit of this item")
             btn_use.clicked.connect(lambda _=False, i=orig_idx: self._consume_inventory_item(i))
             fit_button(btn_use)
+            row_h = max(row_h, btn_use.sizeHint().height() + 4)
+            max_use_w = max(max_use_w, btn_use.minimumWidth() + 10)
             self.tbl_play_inventory.setCellWidget(r_idx, 4, btn_use)
+        inv_vh = self.tbl_play_inventory.verticalHeader()
+        inv_vh.setMinimumSectionSize(row_h)
+        inv_vh.setDefaultSectionSize(row_h)
+        self.tbl_play_inventory.setColumnWidth(3, max_chg_w)
+        self.tbl_play_inventory.setColumnWidth(4, max_use_w)
+        for r_idx in range(len(visible)):
             self.tbl_play_inventory.setRowHeight(r_idx, row_h)
         self.tbl_play_inventory.setUpdatesEnabled(True)
 
