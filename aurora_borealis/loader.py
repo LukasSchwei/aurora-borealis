@@ -28,7 +28,7 @@ from .models import (
 )
 from .paths import get_cache_dir
 
-_CACHE_SCHEMA_VERSION = 4
+_CACHE_SCHEMA_VERSION = 5
 _MIN_FILES_FOR_DEFAULT_CACHE = 20
 _PARALLEL_PARSE_THRESHOLD = 16
 
@@ -840,12 +840,18 @@ class ContentRepository:
                 gid = (r.get("id") or "").strip()
                 gtype = (r.get("type") or "").strip()
                 if gid:
+                    is_prep = (
+                        (r.get("prepared") or "").strip().lower() == "true"
+                        or (r.get("always-prepared") or "").strip().lower() == "true"
+                    )
                     grant_rules.append(
                         GrantRule(
                             type=gtype,
                             id=gid,
                             level=_parse_int(r.get("level"), 1),
                             requirements=(r.get("requirements") or "").strip(),
+                            prepared=is_prep,
+                            spellcasting=(r.get("spellcasting") or "").strip(),
                         )
                     )
             elif r.tag == "select":
@@ -857,6 +863,10 @@ class ContentRepository:
                     itext = (item_node.text or "").strip()
                     if iid or itext:
                         items.append((iid or itext, itext or iid))
+                is_sel_prep = (
+                    (r.get("prepared") or "").strip().lower() == "true"
+                    or (r.get("always-prepared") or "").strip().lower() == "true"
+                )
                 select_rules.append(
                     SelectRule(
                         type=stype,
@@ -868,6 +878,7 @@ class ContentRepository:
                         optional=(r.get("optional") or "").lower() == "true",
                         items=items,
                         default=(r.get("default") or "").strip(),
+                        prepared=is_sel_prep,
                     )
                 )
             elif r.tag == "stat":

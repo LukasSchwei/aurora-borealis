@@ -33,6 +33,7 @@ from ...engine import (
     check_multiclass_prerequisites,
     class_display_summary,
     level_for_xp,
+    manual_prepared_spell_ids,
     sync_xp_to_level,
     xp_for_level,
 )
@@ -604,8 +605,29 @@ class OverviewTabMixin:
                 slots_txt = ", ".join(f"L{k}:{v}" for k, v in sorted(sc.slots.items())) or "Cantrips only"
                 if sc.pact_slots and sc.slots != sc.pact_slots:
                     slots_txt += " | Pact " + ", ".join(f"L{k}:{v}" for k, v in sorted(sc.pact_slots.items()))
-                total_spells = len(dict.fromkeys([*sc.granted_spell_ids, *self.state.known_spells]))
-                prep_count = len(dict.fromkeys([*sc.always_prepared_spell_ids, *self.state.prepared_spells]))
+                always_prep_filtered = self.repo.filter_spell_ids_for_ruleset(
+                    sc.always_prepared_spell_ids, self.state.ruleset
+                )
+                total_spells = len(
+                    self.repo.filter_spell_ids_for_ruleset(
+                        [*sc.granted_spell_ids, *always_prep_filtered, *self.state.known_spells],
+                        self.state.ruleset,
+                    )
+                )
+                prep_count = len(
+                    manual_prepared_spell_ids(
+                        self.state.prepared_spells,
+                        always_prep_filtered,
+                        self.repo,
+                        self.state.ruleset,
+                    )
+                )
+                always_cnt = len(always_prep_filtered)
+                prep_txt = (
+                    f"{prep_count} prepared (+{always_cnt} always prepared)"
+                    if always_cnt > 0
+                    else f"{prep_count} prepared"
+                )
                 if len(sc.casters) > 1:
                     sc_hdr = " / ".join(
                         f"{ca.source_class_name} (DC {ca.save_dc}, {_fmt_mod(ca.attack_bonus)})"
@@ -616,7 +638,7 @@ class OverviewTabMixin:
                 self.lbl_ov_spellcasting.setText(
                     f"<b>Spellcasting:</b> {html.escape(sc_hdr)}<br/>"
                     f"<b>Slots:</b> {html.escape(slots_txt)} &nbsp;•&nbsp; "
-                    f"<b>Spells:</b> {total_spells} known, {prep_count} prepared"
+                    f"<b>Spells:</b> {total_spells} known, {prep_txt}"
                 )
             else:
                 self.lbl_ov_spellcasting.setText(
@@ -950,6 +972,9 @@ class OverviewTabMixin:
 
         self.state.known_spells = list(dict.fromkeys(_remap_id(s) for s in self.state.known_spells))
         self.state.prepared_spells = list(dict.fromkeys(_remap_id(s) for s in self.state.prepared_spells))
+        self.state.always_prepared_spells = list(
+            dict.fromkeys(_remap_id(s) for s in self.state.always_prepared_spells)
+        )
         if self.state.spell_sources:
             self.state.spell_sources = {_remap_id(k): v for k, v in self.state.spell_sources.items()}
         if self.state.spellbook_notes:

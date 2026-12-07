@@ -56,6 +56,8 @@ class GrantRule:
     id: str
     level: int = 1
     requirements: str = ""
+    prepared: bool = False
+    spellcasting: str = ""
 
 
 @dataclass(slots=True)
@@ -69,6 +71,7 @@ class SelectRule:
     optional: bool = False
     items: list[tuple[str, str]] = field(default_factory=list)
     default: str = ""
+    prepared: bool = False
 
 
 @dataclass(slots=True)
@@ -237,6 +240,7 @@ class CharacterState:
     )
     known_spells: list[str] = field(default_factory=list)
     prepared_spells: list[str] = field(default_factory=list)
+    always_prepared_spells: list[str] = field(default_factory=list)
     allow_extra_spells: bool = False
     manual_save_profs: list[str] = field(default_factory=list)
     manual_skill_profs: list[str] = field(default_factory=list)

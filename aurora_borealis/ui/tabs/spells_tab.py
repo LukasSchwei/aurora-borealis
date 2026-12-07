@@ -24,10 +24,12 @@ from PySide6.QtWidgets import (
 )
 
 from ...engine import (
+    is_spell_always_prepared,
     is_spell_castable_for_character,
     is_spell_concentration,
     is_spell_eligible_for_caster,
     is_spell_ritual,
+    manual_prepared_spell_ids,
     spell_classes,
     spell_school,
 )
@@ -213,10 +215,13 @@ class SpellsTabMixin:
         return tab
 
     def _spell_counts(self) -> tuple[int, int, list[str]]:
-        granted = self.computed.spellcasting.granted_spell_ids if self.computed.spellcasting else []
+        sc = self.computed.spellcasting
+        granted = sc.granted_spell_ids if sc else []
+        always_prep_ids = sc.always_prepared_spell_ids if sc else []
         combined = self.repo.filter_spell_ids_for_ruleset(
-            [*granted, *self.state.known_spells], self.state.ruleset
+            [*granted, *always_prep_ids, *self.state.known_spells], self.state.ruleset
         )
+        always_prep_set = set(always_prep_ids)
         cantrips = 0
         leveled = 0
         for sid in combined:
@@ -224,18 +229,19 @@ class SpellsTabMixin:
             lvl = el.setters.get("level", "0") if el else "0"
             if lvl == "0":
                 cantrips += 1
-            else:
+            elif not is_spell_always_prepared(sid, always_prep_set, self.repo):
                 leveled += 1
         return cantrips, leveled, combined
 
     def _prepared_count_for_caster(self, caster: ClassSpellcasting, always_prep_set: set[str]) -> int:
         sc = self.computed.spellcasting
+        manual_ids = manual_prepared_spell_ids(
+            self.state.prepared_spells, always_prep_set, self.repo, self.state.ruleset
+        )
         if not sc or len(sc.casters) <= 1:
-            return sum(1 for sid in self.state.prepared_spells if sid not in always_prep_set)
+            return len(manual_ids)
         cnt = 0
-        for sid in self.state.prepared_spells:
-            if sid in always_prep_set:
-                continue
+        for sid in manual_ids:
             src_cid = self.state.spell_sources.get(sid, "")
             if src_cid == caster.source_class_id:
                 cnt += 1
@@ -289,7 +295,13 @@ class SpellsTabMixin:
                     f"Attack: {_fmt_mod(sc.attack_bonus)} | Slots: {slots_txt}"
                 )
 
-            always_prep_set = set(sc.always_prepared_spell_ids)
+            always_prep_filtered = self.repo.filter_spell_ids_for_ruleset(
+                sc.always_prepared_spell_ids, self.state.ruleset
+            )
+            always_prep_set = set(always_prep_filtered)
+            manual_prep_ids = manual_prepared_spell_ids(
+                self.state.prepared_spells, always_prep_filtered, self.repo, self.state.ruleset
+            )
             parts = [f"Cantrips: {cantrip_cnt} / {sc.max_cantrips}"]
             if sc.max_known_spells is not None:
                 parts.append(f"Spells Known/Book: {leveled_cnt} / {sc.max_known_spells}")
@@ -304,10 +316,9 @@ class SpellsTabMixin:
                 if prep_parts:
                     parts.append("Prepared [" + ", ".join(prep_parts) + "]")
             elif sc.max_prepared_spells is not None:
-                manual_prep_cnt = sum(
-                    1 for sid in self.state.prepared_spells if sid not in always_prep_set
-                )
-                parts.append(f"Prepared: {manual_prep_cnt} / {sc.max_prepared_spells}")
+                parts.append(f"Prepared: {len(manual_prep_ids)} / {sc.max_prepared_spells}")
+            if always_prep_filtered:
+                parts.append(f"Always Prepared: {len(always_prep_filtered)}")
             parts.append(f"Max Slot Level: {sc.max_spell_level}")
             if self.state.allow_extra_spells:
                 parts.append("[Manual Override Active]")
@@ -327,7 +338,11 @@ class SpellsTabMixin:
 
         prepared_set = set(self.state.prepared_spells)
         granted_set = set(sc.granted_spell_ids if sc else [])
-        always_prep_set = set(sc.always_prepared_spell_ids if sc else [])
+        always_prep_set = set(
+            self.repo.filter_spell_ids_for_ruleset(sc.always_prepared_spell_ids, self.state.ruleset)
+            if sc
+            else []
+        )
 
         known_filter = (
             self.cmb_known_spell_filter.currentData()
@@ -337,7 +352,7 @@ class SpellsTabMixin:
         row_entries: list[tuple[str, Optional[Element], int, str, str, bool, bool, str, bool, bool]] = []
         for sid in combined:
             el = self.repo.get(sid)
-            is_ap = sid in always_prep_set
+            is_ap = is_spell_always_prepared(sid, always_prep_set, self.repo)
             is_pr = is_ap or (sid in prepared_set)
             if known_filter == "prepared" and not is_pr:
                 continue
@@ -357,8 +372,12 @@ class SpellsTabMixin:
 
             src_cid = self.state.spell_sources.get(sid, "")
             src_el = self.repo.get(src_cid) if src_cid else None
-            if sid in always_prep_set:
-                src_label = "Subclass [Always Prepared]"
+            if is_ap:
+                src_label = (
+                    "Subclass [Always Prepared]"
+                    if (sid in granted_set and sid not in self.state.known_spells)
+                    else "Feature [Always Prepared]"
+                )
             else:
                 base_src = (
                     src_el.name
@@ -411,12 +430,12 @@ class SpellsTabMixin:
         self.tbl_spells.setRowCount(len(row_entries))
         restored_row = -1
 
-        for row, (sid, el, _lvl_num, name_str, school, is_rit, is_conc, src_label, _is_ap, _is_pr) in enumerate(row_entries):
+        for row, (sid, el, _lvl_num, name_str, school, is_rit, is_conc, src_label, is_ap, _is_pr) in enumerate(row_entries):
             if prev_sel_sid and sid == prev_sel_sid:
                 restored_row = row
             name_item = QTableWidgetItem(name_str)
             name_item.setData(Qt.ItemDataRole.UserRole, sid)
-            lvl = str(el.setters.get("level", "0")) if el else "?"
+            lvl = str(el.setters.get("level", "0")).strip() if el else "?"
             lvl_item = QTableWidgetItem(_spell_level_icon(lvl), "Cantrip" if lvl == "0" else f"Lv {lvl}")
             school_item = QTableWidgetItem(
                 _spell_school_icon(school), school.title() if school else "—"
@@ -434,10 +453,15 @@ class SpellsTabMixin:
             self.tbl_spells.setItem(row, 4, QTableWidgetItem(src_label))
 
             chk = QCheckBox()
-            if sid in always_prep_set:
+            is_cantrip = lvl == "0"
+            if is_ap:
                 chk.setChecked(True)
                 chk.setEnabled(False)
-                chk.setToolTip("Always prepared by subclass feature (does not count against prepared limit)")
+                chk.setToolTip("Always prepared (does not count against prepared limit)")
+            elif is_cantrip:
+                chk.setChecked(True)
+                chk.setEnabled(False)
+                chk.setToolTip("Cantrip (always available, does not count against prepared limit)")
             else:
                 chk.setChecked(sid in prepared_set)
 
@@ -445,9 +469,11 @@ class SpellsTabMixin:
                 def _on_prep(checked: int) -> None:
                     if self._updating:
                         return
+                    sc_now = self.computed.spellcasting
+                    ap_set = set(sc_now.always_prepared_spell_ids if sc_now else [])
+                    if is_spell_always_prepared(spell_id, ap_set, self.repo):
+                        return
                     if checked:
-                        sc_now = self.computed.spellcasting
-                        ap_set = set(sc_now.always_prepared_spell_ids if sc_now else [])
                         if not self.state.has_override("allow_extra_spells") and sc_now:
                             src_cid_now = self.state.spell_sources.get(spell_id, "")
                             target_c = next(
@@ -468,13 +494,13 @@ class SpellsTabMixin:
                                     )
                                     return
                             else:
-                                manual_prep_cnt = sum(
-                                    1 for s in self.state.prepared_spells if s not in ap_set
+                                manual_prep_ids = manual_prepared_spell_ids(
+                                    self.state.prepared_spells, ap_set, self.repo, self.state.ruleset
                                 )
                                 if (
                                     sc_now.max_prepared_spells is not None
-                                    and manual_prep_cnt >= sc_now.max_prepared_spells
-                                    and spell_id not in self.state.prepared_spells
+                                    and len(manual_prep_ids) >= sc_now.max_prepared_spells
+                                    and spell_id not in manual_prep_ids
                                 ):
                                     self._updating = True
                                     chk_ref.setChecked(False)
@@ -496,7 +522,7 @@ class SpellsTabMixin:
 
                 return _on_prep
 
-            if sid not in always_prep_set:
+            if not is_ap and not is_cantrip:
                 chk.stateChanged.connect(make_prep_handler(sid, chk))
             self.tbl_spells.setCellWidget(row, 5, chk)
         sp_row_h = max(34, round(34 * self.config.ui_scale))

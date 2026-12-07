@@ -410,7 +410,7 @@ def serialize_character_xml(
         "magic",
         {"allow-extra": "true" if state.allow_extra_spells else "false"},
     )
-    if computed.spellcasting or state.known_spells or state.prepared_spells:
+    if computed.spellcasting or state.known_spells or state.prepared_spells or state.always_prepared_spells:
         sc = etree.SubElement(
             magic_node,
             "spellcasting",
@@ -419,7 +419,10 @@ def serialize_character_xml(
         )
         spells_node = etree.SubElement(sc, "spells")
         prepared_set = set(state.prepared_spells)
-        known_union = list(dict.fromkeys([*state.known_spells, *state.prepared_spells]))
+        always_prep_set = set(state.always_prepared_spells)
+        known_union = list(
+            dict.fromkeys([*state.known_spells, *state.prepared_spells, *state.always_prepared_spells])
+        )
         for sid in known_union:
             sel = repo.get(sid)
             s_attrs = {
@@ -428,6 +431,8 @@ def serialize_character_xml(
                 "known": "true" if sid in state.known_spells else "false",
                 "prepared": "true" if sid in prepared_set else "false",
             }
+            if sid in always_prep_set:
+                s_attrs["always-prepared"] = "true"
             if sid in state.spell_sources and state.spell_sources[sid]:
                 s_attrs["source-class"] = state.spell_sources[sid]
             etree.SubElement(spells_node, "spell", **s_attrs)
@@ -1229,14 +1234,14 @@ def parse_character_xml(
             if not sid:
                 return
             is_known = (sp.get("known") or "true").lower() == "true"
-            is_prep = (
-                (sp.get("prepared") or "false").lower() == "true"
-                or (sp.get("always-prepared") or "false").lower() == "true"
-            )
+            is_always_prep = (sp.get("always-prepared") or "false").lower() == "true"
+            is_prep = (sp.get("prepared") or "false").lower() == "true" or is_always_prep
             if is_known and sid not in state.known_spells:
                 state.known_spells.append(sid)
             if is_prep and sid not in state.prepared_spells:
                 state.prepared_spells.append(sid)
+            if is_always_prep and sid not in state.always_prepared_spells:
+                state.always_prepared_spells.append(sid)
             src_cls = (sp.get("source-class") or "").strip() or default_src_cls
             if src_cls and sid not in state.spell_sources:
                 state.spell_sources[sid] = src_cls

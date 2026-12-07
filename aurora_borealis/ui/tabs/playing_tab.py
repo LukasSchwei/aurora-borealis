@@ -53,9 +53,11 @@ from PySide6.QtWidgets import (
 )
 
 from ...engine import (
+    is_spell_always_prepared,
     is_spell_concentration,
     is_spell_eligible_for_caster,
     is_spell_ritual,
+    manual_prepared_spell_ids,
     spell_school,
 )
 from ...models import ABILITIES, ABILITY_ABBR, SKILLS, ClassSpellcasting, Element
@@ -2236,10 +2238,11 @@ class PlayingTabMixin:
     def _spellbook_rows(self) -> list[tuple[str, Optional[Element], int, bool, bool]]:
         sc = self.computed.spellcasting
         granted = sc.granted_spell_ids if sc else []
-        always_prep = set(sc.always_prepared_spell_ids if sc else [])
+        always_prep_ids = sc.always_prepared_spell_ids if sc else []
+        always_prep = set(always_prep_ids)
         prepared_set = set(self.state.prepared_spells)
         combined = self.repo.filter_spell_ids_for_ruleset(
-            [*granted, *self.state.known_spells, *self.state.prepared_spells],
+            [*granted, *always_prep_ids, *self.state.known_spells, *self.state.prepared_spells],
             self.state.ruleset,
         )
 
@@ -2253,7 +2256,7 @@ class PlayingTabMixin:
             el = self.repo.get(sid)
             raw_lvl = str(el.setters.get("level", "0")).strip() if el else "0"
             lvl_i = int(raw_lvl) if raw_lvl.isdigit() else 0
-            is_ap = sid in always_prep
+            is_ap = is_spell_always_prepared(sid, always_prep, self.repo)
             is_prep = is_ap or (lvl_i == 0) or (sid in prepared_set)
 
             if prep_only and not is_prep:
@@ -3304,7 +3307,53 @@ class PlayingTabMixin:
     def _toggle_play_spell_prepared(self, spell_id: str, prepared: bool) -> None:
         if self._updating:
             return
+        sc_now = self.computed.spellcasting
+        ap_set = set(sc_now.always_prepared_spell_ids if sc_now else [])
+        el = self.repo.get(spell_id)
+        is_cantrip = el is not None and str(el.setters.get("level", "0")).strip() == "0"
+        if is_cantrip or is_spell_always_prepared(spell_id, ap_set, self.repo):
+            return
         if prepared:
+            if not self.state.has_override("allow_extra_spells") and sc_now:
+                src_cid_now = self.state.spell_sources.get(spell_id, "")
+                target_c = next(
+                    (c for c in sc_now.casters if c.source_class_id == src_cid_now),
+                    None,
+                )
+                manual_prep_ids = manual_prepared_spell_ids(
+                    self.state.prepared_spells, ap_set, self.repo, self.state.ruleset
+                )
+                if len(sc_now.casters) > 1 and target_c is not None and target_c.max_prepared_spells is not None:
+                    c_cnt = sum(
+                        1
+                        for s in manual_prep_ids
+                        if self.state.spell_sources.get(s, "") == target_c.source_class_id
+                        or (
+                            not self.state.spell_sources.get(s, "")
+                            and (sel := self.repo.get(s)) is not None
+                            and is_spell_eligible_for_caster(sel, target_c)
+                        )
+                    )
+                    if c_cnt >= target_c.max_prepared_spells and spell_id not in manual_prep_ids:
+                        if hasattr(self, "play_roll_popup"):
+                            self.play_roll_popup.show_notice(
+                                "Prepared Limit Reached",
+                                f"{target_c.source_class_name} can prepare up to {target_c.max_prepared_spells} spells.",
+                            )
+                        self._sync_playing_spellbook_table()
+                        return
+                elif (
+                    sc_now.max_prepared_spells is not None
+                    and len(manual_prep_ids) >= sc_now.max_prepared_spells
+                    and spell_id not in manual_prep_ids
+                ):
+                    if hasattr(self, "play_roll_popup"):
+                        self.play_roll_popup.show_notice(
+                            "Prepared Limit Reached",
+                            f"You can prepare up to {sc_now.max_prepared_spells} spells.",
+                        )
+                    self._sync_playing_spellbook_table()
+                    return
             if spell_id not in self.state.prepared_spells:
                 self.state.prepared_spells.append(spell_id)
         else:

@@ -5,10 +5,10 @@ from __future__ import annotations
 import math
 import re
 from collections import defaultdict
-from typing import Optional
+from typing import Iterable, Optional
 
 from .equipment import is_container_weightless
-from .loader import ContentRepository, evaluate_boolean_expr
+from .loader import ContentRepository, canonical_edition_name, evaluate_boolean_expr
 from .models import (
     ABILITIES,
     ABILITY_ABBR,
@@ -906,6 +906,55 @@ def is_spell_castable_for_character(
     return False
 
 
+def is_spell_always_prepared(
+    spell_id: str,
+    always_prepared_ids: Iterable[str],
+    repo: ContentRepository,
+) -> bool:
+    """Return True if *spell_id* is always prepared (by exact ID or canonical edition name)."""
+    ap_list = [sid for sid in always_prepared_ids if sid]
+    if not ap_list or not spell_id:
+        return False
+    if spell_id in ap_list:
+        return True
+    el = repo.get(spell_id)
+    if el is None:
+        return False
+    cname = canonical_edition_name(el.name)
+    if not cname:
+        return False
+    for ap_id in ap_list:
+        ap_el = repo.get(ap_id)
+        if ap_el is not None and canonical_edition_name(ap_el.name) == cname:
+            return True
+    return False
+
+
+def manual_prepared_spell_ids(
+    prepared_spells: Iterable[str],
+    always_prepared_ids: Iterable[str],
+    repo: ContentRepository,
+    ruleset: Optional[str] = None,
+) -> list[str]:
+    """Return manually prepared leveled spell IDs, excluding always-prepared spells and cantrips."""
+    raw = [sid for sid in prepared_spells if sid]
+    filtered = repo.filter_spell_ids_for_ruleset(raw, ruleset) if ruleset else list(dict.fromkeys(raw))
+    ap_list = [sid for sid in always_prepared_ids if sid]
+    out: list[str] = []
+    seen: set[str] = set()
+    for sid in filtered:
+        if sid in seen:
+            continue
+        seen.add(sid)
+        if is_spell_always_prepared(sid, ap_list, repo):
+            continue
+        el = repo.get(sid)
+        if el is not None and str(el.setters.get("level", "0")).strip() == "0":
+            continue
+        out.append(sid)
+    return out
+
+
 _SHEET_PLACEHOLDER_RE = re.compile(r"\{\{([^{}]+)\}\}")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _NAME_ENHANCEMENT_RE = re.compile(r"(?:^|[\s,(])\+(\d)\b")
@@ -1357,6 +1406,8 @@ class RulesEngine:
         element_owners: dict[str, tuple[str, int, bool]] = {}
         # spell_id -> (owner_class_id, granting_element_type)
         spell_grant_owners: dict[str, tuple[str, str]] = {}
+        always_prepared_rule_ids: set[str] = set()
+        archetype_descendant_ids: set[str] = set()
 
         def add_element(eid: str, owner: Optional[tuple[str, int, bool]] = None) -> None:
             if not eid:
@@ -1515,6 +1566,10 @@ class RulesEngine:
             is_multiclass_block: bool = False,
         ) -> bool:
             local_changed = False
+            from_archetype = (
+                el_type in ("Archetype", "Archetype Feature")
+                or source_id in archetype_descendant_ids
+            )
             for g in grant_rules:
                 if g.level > eff_level:
                     continue
@@ -1538,16 +1593,26 @@ class RulesEngine:
                         target_el = alt_spell
                         grant_id = alt_spell.id
                 child_owner: Optional[tuple[str, int, bool]] = None
-                if owner_tuple is not None and target_el is not None and target_el.type in (
-                    "Class",
-                    "Archetype",
-                    "Class Feature",
-                    "Archetype Feature",
-                    "Spell",
+                if owner_tuple is not None and target_el is not None and (
+                    target_el.type
+                    in (
+                        "Class",
+                        "Archetype",
+                        "Class Feature",
+                        "Archetype Feature",
+                        "Spell",
+                    )
+                    or from_archetype
                 ):
                     child_owner = owner_tuple
-                if target_el is not None and target_el.type == "Spell" and owner_tuple is not None:
-                    spell_grant_owners[grant_id] = (owner_tuple[0], el_type)
+                if target_el is not None and target_el.type == "Spell":
+                    if g.prepared or from_archetype:
+                        always_prepared_rule_ids.add(grant_id)
+                    if owner_tuple is not None:
+                        eff_grant_type = "Archetype Feature" if from_archetype else el_type
+                        spell_grant_owners[grant_id] = (owner_tuple[0], eff_grant_type)
+                elif from_archetype and target_el is not None:
+                    archetype_descendant_ids.add(grant_id)
                 if (
                     owner_tuple is not None
                     and target_el is not None
@@ -1668,19 +1733,36 @@ class RulesEngine:
                         if add_synthetic_asi(cid, key, slot_idx, owner_tuple):
                             local_changed = True
                         continue
-                    if cid not in seen_elements:
-                        target_el = self.repo.get(cid)
+                    target_el = self.repo.get(cid)
+                    resolved_cid = cid
+                    if target_el is not None and target_el.type == "Spell":
+                        alt_spell = self.repo.find_spell_for_ruleset(cid, state.ruleset)
+                        if alt_spell is not None:
+                            target_el = alt_spell
+                            resolved_cid = alt_spell.id
+                        if sel.prepared or from_archetype:
+                            always_prepared_rule_ids.add(resolved_cid)
+                        if owner_tuple is not None:
+                            eff_grant_type = "Archetype Feature" if from_archetype else el_type
+                            spell_grant_owners[resolved_cid] = (owner_tuple[0], eff_grant_type)
+                    elif from_archetype and target_el is not None:
+                        archetype_descendant_ids.add(resolved_cid)
+                    if resolved_cid not in seen_elements:
                         child_owner = None
-                        if owner_tuple is not None and target_el is not None and target_el.type in (
-                            "Class",
-                            "Archetype",
-                            "Class Feature",
-                            "Archetype Feature",
-                            "Spell",
+                        if owner_tuple is not None and target_el is not None and (
+                            target_el.type
+                            in (
+                                "Class",
+                                "Archetype",
+                                "Class Feature",
+                                "Archetype Feature",
+                                "Spell",
+                            )
+                            or from_archetype
                         ):
                             child_owner = owner_tuple
-                        granted_ids.add(cid)
-                        add_element(cid, owner=child_owner)
+                        granted_ids.add(resolved_cid)
+                        add_element(resolved_cid, owner=child_owner)
                         local_changed = True
             return local_changed
 
@@ -1835,7 +1917,16 @@ class RulesEngine:
                         if chosen_el is not None:
                             for g in chosen_el.grant_rules:
                                 if g.level <= total_level:
-                                    add_element(g.id)
+                                    gid = g.id
+                                    gt_el = self.repo.get(gid)
+                                    if gt_el is not None and gt_el.type == "Spell":
+                                        alt_sp = self.repo.find_spell_for_ruleset(gid, state.ruleset)
+                                        if alt_sp is not None:
+                                            gt_el = alt_sp
+                                            gid = alt_sp.id
+                                        if g.prepared:
+                                            always_prepared_rule_ids.add(gid)
+                                    add_element(gid)
 
             # 2024 PHB Level 19+ Epic Boon selection
             if total_level >= 19:
@@ -1902,7 +1993,20 @@ class RulesEngine:
                             granted_ids.add(pid)
                             ordered_elements.append(Element(id=pid, name=pname, type="Proficiency", source="5.5e Primal Order"))
 
-        return ordered_elements, granted_ids, active_selections, element_owners, spell_grant_owners
+        for ap_sid in state.always_prepared_spells:
+            if not ap_sid:
+                continue
+            alt_sp = self.repo.find_spell_for_ruleset(ap_sid, state.ruleset)
+            always_prepared_rule_ids.add(alt_sp.id if alt_sp is not None else ap_sid)
+
+        return (
+            ordered_elements,
+            granted_ids,
+            active_selections,
+            element_owners,
+            spell_grant_owners,
+            always_prepared_rule_ids,
+        )
 
     @staticmethod
     def _stat_family(stat_name: str) -> str:
@@ -2117,6 +2221,7 @@ class RulesEngine:
             active_selections,
             element_owners,
             spell_grant_owners,
+            always_prepared_rule_ids,
         ) = self._collect_elements(state, equip_tags)
 
         class_level_by_id = {c.class_id: c.level for c in class_entries}
@@ -2423,6 +2528,7 @@ class RulesEngine:
             proficiency_bonus,
             stats,
             active_selections,
+            always_prepared_rule_ids=always_prepared_rule_ids,
         )
 
         # Inventory Weight, Carrying Capacity & Encumbrance
@@ -2732,7 +2838,9 @@ class RulesEngine:
         proficiency_bonus: int,
         stats: dict[str, float],
         active_selections: Optional[list[ActiveSelection]] = None,
+        always_prepared_rule_ids: Optional[set[str]] = None,
     ) -> Optional[SpellcastingSummary]:
+        ap_rule_ids = always_prepared_rule_ids or set()
         casters: list[ClassSpellcasting] = []
 
         # Map each class_id to its scoped elements
@@ -2924,7 +3032,8 @@ class RulesEngine:
             always_prepared_ids = [
                 sid
                 for sid in granted_spell_ids
-                if spell_grant_owners.get(sid, ("", ""))[1] in ("Archetype", "Archetype Feature")
+                if sid in ap_rule_ids
+                or spell_grant_owners.get(sid, ("", ""))[1] in ("Archetype", "Archetype Feature")
             ]
 
             casters.append(
@@ -2989,8 +3098,22 @@ class RulesEngine:
         all_granted = list(
             dict.fromkeys(sid for c in casters for sid in c.granted_spell_ids)
         )
+        extra_always_prep: list[str] = []
+        for el in elements:
+            if el.type == "Spell" and el.id in ap_rule_ids:
+                if el.id not in all_granted:
+                    all_granted.append(el.id)
+                extra_always_prep.append(el.id)
+        for ap_sid in state.always_prepared_spells:
+            if not ap_sid:
+                continue
+            alt_sp = self.repo.find_spell_for_ruleset(ap_sid, state.ruleset)
+            extra_always_prep.append(alt_sp.id if alt_sp is not None else ap_sid)
+
         all_always_prep = list(
-            dict.fromkeys(sid for c in casters for sid in c.always_prepared_spell_ids)
+            dict.fromkeys(
+                [*(sid for c in casters for sid in c.always_prepared_spell_ids), *extra_always_prep]
+            )
         )
         all_ext_ids = list(
             dict.fromkeys(sid for c in casters for sid in c.extended_spell_ids)

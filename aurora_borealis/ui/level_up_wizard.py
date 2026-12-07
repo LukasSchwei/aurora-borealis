@@ -43,8 +43,10 @@ from ..engine import (
     effective_selection_slot_count,
     is_asi_select_rule,
     is_selection_optional,
+    is_spell_always_prepared,
     is_spell_eligible_for_caster,
     is_synthetic_asi_id,
+    manual_prepared_spell_ids,
     parse_hit_die,
     selection_filled_count,
 )
@@ -894,7 +896,7 @@ class LevelUpWizardDialog(QDialog):
         """Return (cantrips, known_leveled, prepared_leveled) for this caster on the draft state."""
         sc = self._draft_comp.spellcasting
         single_caster = bool(sc and len(sc.casters) == 1)
-        always_prep = set(caster.always_prepared_spell_ids)
+        all_always_prep = set(sc.always_prepared_spell_ids if sc else caster.always_prepared_spell_ids)
         owned_sids: list[str] = list(caster.granted_spell_ids)
         for sid in self._draft_state.known_spells:
             src = self._draft_state.spell_sources.get(sid, "")
@@ -907,18 +909,20 @@ class LevelUpWizardDialog(QDialog):
             lvl_str = el.setters.get("level", "0") if el else "0"
             if lvl_str == "0":
                 cantrips += 1
-            elif sid not in always_prep:
+            elif not is_spell_always_prepared(sid, all_always_prep, self.repo):
                 known_leveled += 1
 
+        manual_prep_ids = manual_prepared_spell_ids(
+            self._draft_state.prepared_spells,
+            all_always_prep,
+            self.repo,
+            self._draft_state.ruleset,
+        )
         prep_leveled = 0
-        for sid in self._draft_state.prepared_spells:
-            if sid in always_prep:
-                continue
+        for sid in manual_prep_ids:
             src = self._draft_state.spell_sources.get(sid, "")
             if src == caster.source_class_id or (not src and single_caster):
-                el = self.repo.get(sid)
-                if not el or el.setters.get("level", "0") != "0":
-                    prep_leveled += 1
+                prep_leveled += 1
         return cantrips, known_leveled, prep_leveled
 
     def _refresh_spells_page(self) -> None:
