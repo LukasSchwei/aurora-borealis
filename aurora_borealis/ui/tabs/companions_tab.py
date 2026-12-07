@@ -76,13 +76,13 @@ class CompanionsTabMixin:
         self.btn_remove_companion.setObjectName("DangerBtn")
         self.btn_remove_companion.clicked.connect(self._remove_selected_companion)
         cmp_btns1.addWidget(self.btn_open_companion)
-        cmp_btns1.addWidget(self.btn_export_comp_pdf)
+        cmp_btns1.addWidget(self.btn_remove_companion)
         cmp_btns1.addStretch()
         cw_l.addLayout(cmp_btns1)
 
         cmp_btns2 = QHBoxLayout()
+        cmp_btns2.addWidget(self.btn_export_comp_pdf)
         cmp_btns2.addWidget(self.btn_save_comp_file)
-        cmp_btns2.addWidget(self.btn_remove_companion)
         cmp_btns2.addStretch()
         cw_l.addLayout(cmp_btns2)
 

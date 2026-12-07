@@ -112,12 +112,12 @@ class CharacterSelectView(QWidget):
         sub_bar = QFrame()
         sub_bar.setObjectName("SubBar")
         sub_layout = QHBoxLayout(sub_bar)
-        sub_layout.setContentsMargins(18, 10, 18, 10)
-        sub_layout.setSpacing(8)
+        sub_layout.setContentsMargins(14, 10, 14, 10)
+        sub_layout.setSpacing(6)
 
         self.txt_search = QLineEdit()
         self.txt_search.setPlaceholderText("Search name, race, class…")
-        self.txt_search.setMinimumWidth(200)
+        self.txt_search.setMinimumWidth(140)
         self.txt_search.textChanged.connect(self._render_cards)
 
         self.btn_all = QPushButton("All (0)")

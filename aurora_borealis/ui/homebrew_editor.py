@@ -218,7 +218,8 @@ class HomebrewEditorWidget(QWidget):
         top_bar.addWidget(self.lbl_pack_status)
 
         if self._show_save_button:
-            self.btn_save_pack = QPushButton("Save && Reload Content")
+            self.btn_save_pack = QPushButton("Save && Reload")
+            self.btn_save_pack.setToolTip("Save homebrew pack and reload content")
             self.btn_save_pack.setObjectName("PrimaryBtn")
             apply_button_icon(self.btn_save_pack, "save", theme=self._theme, size=14)
             self.btn_save_pack.clicked.connect(self._on_save_clicked)

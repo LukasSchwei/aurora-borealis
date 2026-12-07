@@ -930,8 +930,10 @@ class DiceRollerDialog(QDialog):
         btns.rejected.connect(self.reject)
         btns.accepted.connect(self.accept)
         vl.addWidget(btns)
+        self.ensurePolished()
         ensure_widgets_fit(self)
         self.adjustSize()
+        self.setMinimumWidth(max(360, self.sizeHint().width() + 8))
 
     def _pick_mode(self, mode: str) -> None:
         self._set_mode(mode)
@@ -1287,7 +1289,7 @@ class PlayingTabMixin:
         hp_l.addWidget(self.play_hp_bar)
 
         hp_ctrl = QHBoxLayout()
-        hp_ctrl.setSpacing(4)
+        hp_ctrl.setSpacing(3)
         self.spn_play_hp_amount = QSpinBox()
         self.spn_play_hp_amount.setRange(1, 999)
         self.spn_play_hp_amount.setValue(1)
@@ -1307,7 +1309,7 @@ class PlayingTabMixin:
         fit_button(self.btn_play_damage)
         fit_button(self.btn_play_heal)
         hp_ctrl.addWidget(self.spn_play_hp_amount, 0)
-        hp_ctrl.addWidget(self.btn_play_damage, 2)
+        hp_ctrl.addWidget(self.btn_play_damage, 3)
         hp_ctrl.addWidget(self.btn_play_heal, 2)
         for lbl_q, delta in (("-5", -5), ("-1", -1), ("+1", 1), ("+5", 5)):
             qb = QPushButton(lbl_q)
@@ -1332,10 +1334,12 @@ class PlayingTabMixin:
         vitals_box.setSpacing(5)
         self.play_vital_vals: dict[str, QLabel] = {}
         self.play_vital_pills: list[QFrame] = []
-        for key, title in (("ac", "AC"), ("speed", "Speed"), ("prof", "Prof."), ("pp", "Pass. Perc.")):
+        for key, title in (("ac", "AC"), ("speed", "Speed"), ("prof", "Prof."), ("pp", "Perc.")):
             pill = QFrame()
             pill.setObjectName("PlayVitalPill")
             pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+            if key == "pp":
+                pill.setToolTip("Passive Perception")
             pl = QVBoxLayout(pill)
             pl.setContentsMargins(6, 4, 6, 4)
             pl.setSpacing(1)
@@ -1588,7 +1592,7 @@ class PlayingTabMixin:
 
         self.tbl_play_skills = QTableWidget(len(SKILLS), 4)
         self.tbl_play_skills.setObjectName("CompactScoreTable")
-        self.tbl_play_skills.setHorizontalHeaderLabels(["Skill", "Attr", "Roll", "Mod"])
+        self.tbl_play_skills.setHorizontalHeaderLabels(["Skill", "Attr", "Roll", "Score"])
         sk_hdr = self.tbl_play_skills.horizontalHeader()
         sk_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         sk_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
@@ -1596,7 +1600,7 @@ class PlayingTabMixin:
         sk_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         self.tbl_play_skills.setColumnWidth(1, 44)
         self.tbl_play_skills.setColumnWidth(2, 52)
-        self.tbl_play_skills.setColumnWidth(3, 66)
+        self.tbl_play_skills.setColumnWidth(3, 48)
         self.tbl_play_skills.verticalHeader().setVisible(False)
         self.tbl_play_skills.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tbl_play_skills.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -2404,14 +2408,9 @@ class PlayingTabMixin:
             if it1 is not None:
                 it1.setText(f"{ABILITY_ABBR[sk.ability]}")
                 it1.setToolTip(skill_tip)
-            mod_txt = (
-                f"{_fmt_mod(ab_mod)} / {_fmt_mod(sk.bonus)}"
-                if sk.bonus != ab_mod
-                else _fmt_mod(sk.bonus)
-            )
             it3 = self.tbl_play_skills.item(r_idx, 3)
             if it3 is not None:
-                it3.setText(mod_txt)
+                it3.setText(str(ab_tot))
                 it3.setToolTip(skill_tip)
             self.play_skill_btns[sk_name].setText(_fmt_mod(sk.bonus))
             self.play_skill_btns[sk_name].setToolTip(skill_tip)
@@ -2449,7 +2448,7 @@ class PlayingTabMixin:
         max_h = max((b.sizeHint().height() for b in self.play_skill_btns.values()), default=20)
         self.tbl_play_skills.setColumnWidth(1, max(42, round(44 * s)))
         self.tbl_play_skills.setColumnWidth(2, max(52, max_w + 14))
-        self.tbl_play_skills.setColumnWidth(3, max(64, round(66 * s)))
+        self.tbl_play_skills.setColumnWidth(3, max(46, round(48 * s)))
         row_h = max(24, round(24 * s), max_h + 4)
         self.tbl_play_skills.verticalHeader().setDefaultSectionSize(row_h)
         for r_idx in range(len(SKILLS)):

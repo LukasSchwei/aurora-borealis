@@ -755,7 +755,10 @@ class RuleOverridesDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self.ensurePolished()
         ensure_widgets_fit(self)
+        self.adjustSize()
+        self.setMinimumWidth(max(560, self.sizeHint().width() + 12))
 
     def _set_all(self, val: bool) -> None:
         for chk in self._checkboxes.values():

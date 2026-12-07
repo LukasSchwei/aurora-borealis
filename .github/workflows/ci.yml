@@ -29,6 +29,8 @@ jobs:
             libgl1 \
             libfontconfig1 \
             libdbus-1-3 \
+            fonts-noto-core \
+            fonts-dejavu-core \
             qpdf
 
       - name: Install package

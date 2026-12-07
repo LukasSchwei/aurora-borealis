@@ -569,7 +569,7 @@ QTableWidget QPushButton#CompactCardBtn {{
 }}
 QPushButton[hp_btn="true"] {{
     min-width: {px(28)};
-    padding: {px(5)} {px(10)};
+    padding: {px(5)} {px(8)};
     border-radius: {px(14)};
     font-size: {pt(10.0)};
     font-weight: 700;
@@ -577,7 +577,7 @@ QPushButton[hp_btn="true"] {{
 }}
 QPushButton#HpQuickBtn {{
     min-width: {px(22)};
-    padding: {px(5)} {px(6)};
+    padding: {px(5)} {px(4)};
     border-radius: {px(13)};
     font-size: {pt(10.0)};
     font-weight: 700;

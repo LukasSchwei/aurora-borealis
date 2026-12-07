@@ -31,7 +31,8 @@ class AbilitiesTabMixin:
         layout.setContentsMargins(10, 10, 10, 10)
 
         btn_row = QHBoxLayout()
-        btn_std = QPushButton("Apply Standard Array (15, 14, 13, 12, 10, 8)")
+        btn_std = QPushButton("Standard Array")
+        btn_std.setToolTip("Apply Standard Array (15, 14, 13, 12, 10, 8)")
         btn_std.clicked.connect(self._apply_standard_array)
         btn_roll = QPushButton("Roll 4d6 Drop Lowest")
         btn_roll.clicked.connect(self._roll_abilities)
