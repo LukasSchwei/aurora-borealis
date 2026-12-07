@@ -361,7 +361,31 @@ class TestUiNoOverlapsOrClipping(unittest.TestCase):
                                         win.tbl_play_weapons.selectRow(0)
                                     if win.tbl_play_actions.rowCount() > 0:
                                         win.tbl_play_actions.selectRow(0)
+                                    act_sizes = win.play_actions_splitter.sizes()
+                                    self.assertGreater(
+                                        act_sizes[0],
+                                        act_sizes[1] * 2,
+                                        f"Expected wider Actions left pane at {scale}%: {act_sizes}",
+                                    )
                                 _flush(app)
+                                if si == 0:
+                                    # Single-row HP controls & prominent vital pills
+                                    hp_row_btns = [
+                                        win.btn_play_damage,
+                                        win.btn_play_heal,
+                                        win.btn_play_hp_full,
+                                    ] + [
+                                        b
+                                        for b in win.btn_play_damage.parentWidget().findChildren(QAbstractButton)
+                                        if (b.text() or "").strip() in {"-5", "-1", "+1", "+5"}
+                                    ]
+                                    self.assertEqual(len(hp_row_btns), 7)
+                                    ys = [b.geometry().center().y() for b in hp_row_btns]
+                                    self.assertLessEqual(max(ys) - min(ys), 4)
+                                    self.assertEqual(win.btn_play_init.objectName(), "PlayVitalRollBtn")
+                                    for vlbl in win.play_vital_vals.values():
+                                        self.assertEqual(vlbl.objectName(), "PlayVitalValue")
+                                        self.assertEqual(vlbl.parentWidget().objectName(), "PlayVitalPill")
                                 issues.extend(_collect_layout_issues(f"{scale}%:Playing_sub{si}", win))
                         else:
                             issues.extend(_collect_layout_issues(f"{scale}%:Builder_t{ti}", win))

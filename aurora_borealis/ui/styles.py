@@ -261,6 +261,11 @@ QFrame#StatPillBox {{
     border: 1px solid {t["border_subtle"]};
     border-radius: {px(9)};
 }}
+QFrame#PlayVitalPill {{
+    background-color: {t["card_elev"]};
+    border: 1px solid {t["border_subtle"]};
+    border-radius: {px(9)};
+}}
 QPushButton#NewCharDashedCard {{
     background-color: {t["card"]};
     border: 2px dashed {t["border"]};
@@ -549,8 +554,8 @@ QProgressBar#HpBar[hp_state="mid"]::chunk {{
 QProgressBar#HpBar[hp_state="low"]::chunk {{
     background-color: #ef4444;
 }}
-QPushButton#CompactCardBtn {{
-    padding: {px(4)} {px(10)};
+QPushButton#CompactCardBtn, QPushButton[compact="true"] {{
+    padding: {px(4)} {px(9)};
     border-radius: {px(10)};
     font-size: {pt(9.5)};
 }}
@@ -768,6 +773,18 @@ QLabel#StatLabel {{
     color: {t["text_muted"]};
     background: transparent;
 }}
+QLabel#PlayVitalLabel {{
+    font-size: {pt(10.5)};
+    font-weight: 600;
+    color: {t["text_muted"]};
+    background: transparent;
+}}
+QLabel#PlayVitalValue {{
+    font-size: {pt(20.5)};
+    font-weight: 800;
+    color: {t["accent"]};
+    background: transparent;
+}}
 QLabel#CharTitle, QLabel#TitleText {{
     font-size: {pt(13.5)};
     font-weight: 700;
@@ -900,6 +917,20 @@ QPushButton#PlayRollBtn {{
     min-height: {px(24)};
 }}
 QPushButton#PlayRollBtn:hover {{
+    background-color: {t["accent_soft"]};
+    border-color: {t["accent"]};
+}}
+QPushButton#PlayVitalRollBtn {{
+    background-color: {t["card_elev"]};
+    color: {t["accent"]};
+    border: 1px solid {t["accent_border"]};
+    border-radius: {px(9)};
+    padding: {px(2)} {px(10)};
+    font-size: {pt(15.5)};
+    font-weight: 800;
+    min-height: {px(28)};
+}}
+QPushButton#PlayVitalRollBtn:hover {{
     background-color: {t["accent_soft"]};
     border-color: {t["accent"]};
 }}
