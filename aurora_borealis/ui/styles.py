@@ -567,6 +567,11 @@ QTableWidget QPushButton#CompactCardBtn {{
     min-height: {px(20)};
     max-height: {px(24)};
 }}
+QSpinBox#HpAmountSpin {{
+    min-height: {px(30)};
+    font-size: {pt(11.5)};
+    font-weight: 700;
+}}
 QPushButton[hp_btn="true"] {{
     min-width: {px(28)};
     padding: {px(5)} {px(8)};
@@ -576,12 +581,13 @@ QPushButton[hp_btn="true"] {{
     min-height: {px(28)};
 }}
 QPushButton#HpQuickBtn {{
-    min-width: {px(22)};
-    padding: {px(5)} {px(4)};
-    border-radius: {px(13)};
-    font-size: {pt(10.0)};
-    font-weight: 700;
+    min-width: {px(18)};
+    padding: {px(2)} {px(5)};
+    border-radius: {px(10)};
+    font-size: {pt(8.8)};
+    font-weight: 600;
     min-height: {px(28)};
+    max-height: {px(28)};
 }}
 QPushButton#TableStepperBtn {{
     padding: 0px;

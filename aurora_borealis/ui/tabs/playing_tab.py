@@ -1421,11 +1421,13 @@ class PlayingTabMixin:
         hp_l.addWidget(self.play_hp_bar)
 
         hp_ctrl = QHBoxLayout()
-        hp_ctrl.setSpacing(2)
+        hp_ctrl.setSpacing(3)
         self.spn_play_hp_amount = QSpinBox()
+        self.spn_play_hp_amount.setObjectName("HpAmountSpin")
         self.spn_play_hp_amount.setRange(1, 999)
         self.spn_play_hp_amount.setValue(1)
-        self.spn_play_hp_amount.setFixedWidth(50)
+        self.spn_play_hp_amount.setMinimumWidth(68)
+        self.spn_play_hp_amount.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.spn_play_hp_amount.setToolTip("Damage amount")
         if self.spn_play_hp_amount.lineEdit() is not None:
             self.spn_play_hp_amount.lineEdit().returnPressed.connect(
@@ -1438,9 +1440,11 @@ class PlayingTabMixin:
             lambda: self._apply_play_damage(self.spn_play_hp_amount.value())
         )
         self.spn_play_heal_amount = QSpinBox()
+        self.spn_play_heal_amount.setObjectName("HpAmountSpin")
         self.spn_play_heal_amount.setRange(1, 999)
         self.spn_play_heal_amount.setValue(1)
-        self.spn_play_heal_amount.setFixedWidth(50)
+        self.spn_play_heal_amount.setMinimumWidth(68)
+        self.spn_play_heal_amount.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.spn_play_heal_amount.setToolTip("Heal amount")
         if self.spn_play_heal_amount.lineEdit() is not None:
             self.spn_play_heal_amount.lineEdit().returnPressed.connect(
@@ -1454,9 +1458,9 @@ class PlayingTabMixin:
         )
         fit_button(self.btn_play_damage)
         fit_button(self.btn_play_heal)
-        hp_ctrl.addWidget(self.spn_play_hp_amount, 0)
-        hp_ctrl.addWidget(self.btn_play_damage, 3)
-        hp_ctrl.addWidget(self.spn_play_heal_amount, 0)
+        hp_ctrl.addWidget(self.spn_play_hp_amount, 3)
+        hp_ctrl.addWidget(self.btn_play_damage, 2)
+        hp_ctrl.addWidget(self.spn_play_heal_amount, 3)
         hp_ctrl.addWidget(self.btn_play_heal, 2)
         for lbl_q, delta in (("-5", -5), ("-1", -1), ("+1", 1), ("+5", 5)):
             qb = QPushButton(lbl_q)
@@ -1467,12 +1471,12 @@ class PlayingTabMixin:
                 )
             )
             fit_button(qb)
-            hp_ctrl.addWidget(qb, 1)
+            hp_ctrl.addWidget(qb, 0)
         self.btn_play_hp_full = QPushButton("Full")
         self.btn_play_hp_full.setObjectName("HpQuickBtn")
         self.btn_play_hp_full.clicked.connect(self._restore_play_full_hp)
         fit_button(self.btn_play_hp_full)
-        hp_ctrl.addWidget(self.btn_play_hp_full, 2)
+        hp_ctrl.addWidget(self.btn_play_hp_full, 0)
         hp_l.addLayout(hp_ctrl)
         row1.addWidget(hp_box, 1)
 

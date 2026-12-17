@@ -384,8 +384,24 @@ class V1019FeaturesTests(unittest.TestCase):
                 )
                 self.assertFalse(win.play_hp_bar.grab().isNull())
 
-                # Separate Damage and Heal input fields
+                # Separate Damage and Heal input fields (larger than compact quick HP buttons)
+                win.resize(1380, 860)
+                win.show()
+                win.show_builder()
+                win._switch_builder_tab(10)
+                self.app.processEvents()
                 self.assertIsNot(win.spn_play_hp_amount, win.spn_play_heal_amount)
+                self.assertGreaterEqual(win.spn_play_hp_amount.width(), 68)
+                self.assertGreaterEqual(win.spn_play_heal_amount.width(), 68)
+                quick_btns = [
+                    b
+                    for b in win.btn_play_damage.parentWidget().findChildren(QPushButton)
+                    if b.objectName() == "HpQuickBtn"
+                ]
+                self.assertEqual(len(quick_btns), 5)
+                for qb in quick_btns:
+                    self.assertGreater(win.spn_play_hp_amount.width(), qb.width())
+                    self.assertGreater(win.spn_play_heal_amount.width(), qb.width())
                 win.spn_play_hp_amount.setValue(12)  # consumes 8 temp + 4 real HP
                 win.spn_play_heal_amount.setValue(3)
                 win.btn_play_damage.click()
