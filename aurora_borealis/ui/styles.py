@@ -836,6 +836,12 @@ QLabel#CharSubtitle, QLabel#AccentText {{
     color: {t["accent"]};
     background: transparent;
 }}
+QLabel#TempHpText {{
+    font-size: {pt(10.2)};
+    font-weight: 700;
+    color: {"#0284c7" if is_light else "#38bdf8"};
+    background: transparent;
+}}
 QLabel#MutedText {{
     font-size: {pt(9.2)};
     color: {t["text_muted"]};

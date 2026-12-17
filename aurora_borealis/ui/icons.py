@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
+from PySide6.QtCore import QByteArray, QEvent, QObject, QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QProxyStyle, QPushButton, QStyle, QWidget
@@ -87,7 +87,34 @@ def _button_role(btn: QPushButton) -> str:
         return "primary"
     if obj in ("DangerBtn", "TrashBtn"):
         return "danger"
+    if obj == "NavTabBtn":
+        if bool(btn.property("active")):
+            return "primary"
+        if bool(btn.property("_aurora_hovered")):
+            return "default"
+        return "muted"
     return "default"
+
+
+class _NavTabHoverIconFilter(QObject):
+    """Update NavTabBtn themed SVG icon color on hover enter/leave to match text color."""
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # type: ignore[override]
+        if isinstance(obj, QPushButton):
+            et = event.type()
+            if et in (QEvent.Type.Enter, QEvent.Type.HoverEnter):
+                if not bool(obj.property("_aurora_hovered")):
+                    obj.setProperty("_aurora_hovered", True)
+                    app = QApplication.instance()
+                    theme = str(app.property("_aurora_theme") or "dark") if app is not None else "dark"
+                    refresh_themed_icons(obj, theme)
+            elif et in (QEvent.Type.Leave, QEvent.Type.HoverLeave):
+                if bool(obj.property("_aurora_hovered")):
+                    obj.setProperty("_aurora_hovered", False)
+                    app = QApplication.instance()
+                    theme = str(app.property("_aurora_theme") or "dark") if app is not None else "dark"
+                    refresh_themed_icons(obj, theme)
+        return False
 
 
 def apply_button_icon(
@@ -103,6 +130,11 @@ def apply_button_icon(
     btn.setProperty("_aurora_icon_name", name)
     btn.setProperty("_aurora_icon_size", size_i)
     btn.setProperty("_aurora_icon_color", fixed_color or "")
+    if btn.objectName() == "NavTabBtn" and not bool(btn.property("_aurora_hover_filter_installed")):
+        btn.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        flt = _NavTabHoverIconFilter(btn)
+        btn.installEventFilter(flt)
+        btn.setProperty("_aurora_hover_filter_installed", True)
     color = fixed_color if fixed_color else theme_icon_color(theme, _button_role(btn))
     applied = (name, color, size_i)
     if btn.property("_aurora_icon_applied") == applied and not btn.icon().isNull():

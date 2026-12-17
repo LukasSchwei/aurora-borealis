@@ -19,7 +19,7 @@ from PySide6.QtCore import (
     QTimer,
     QVariantAnimation,
 )
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
@@ -53,6 +53,10 @@ from PySide6.QtWidgets import (
 )
 
 from ...engine import (
+    CONDITION_EFFECT_SUMMARIES,
+    INCAPACITATING_CONDITIONS,
+    evaluate_roll_modifiers,
+    exhaustion_summary,
     is_spell_always_prepared,
     is_spell_concentration,
     is_spell_eligible_for_caster,
@@ -76,7 +80,7 @@ from ...pdf_export import (
     weapon_range_text,
 )
 from ...rules_55e import WEAPON_MASTERY_DESCRIPTIONS, get_weapon_mastery
-from ..icons import apply_button_icon, svg_pixmap
+from ..icons import apply_button_icon, refresh_themed_icons, svg_pixmap
 from ..ui_helpers import clear_layout_widgets, clear_table_cell_widgets, configure_dropdown_combo, ensure_widgets_fit, fit_button
 from ..widgets.item_icons import _fmt_mod, _item_rarity_info, _spell_level_icon
 
@@ -823,9 +827,24 @@ class _RollPopupToast(QFrame):
     ) -> None:
         self._reroll_cb = on_reroll
         self.btn_reroll.setVisible(callable(on_reroll))
-        self.dice_anim.show()
         self.lbl_total.show()
         self.lbl_title.setText(label)
+
+        if res.get("auto_fail"):
+            self.dice_anim.stop_animation()
+            self.dice_anim.hide()
+            self._set_nat_style("fumble")
+            self.lbl_total.setText("FAIL")
+            self.lbl_expr.setText("Auto-Fail")
+            notes = res.get("condition_notes") or []
+            self.lbl_detail.setText(" | ".join(str(n) for n in notes) if notes else "Automatic Failure")
+            self.show()
+            self.raise_()
+            self.reposition()
+            self._timer.start()
+            return
+
+        self.dice_anim.show()
         nat = res.get("nat", "")
         nat_state = "crit" if nat == "Nat 20!" else ("fumble" if nat == "Nat 1!" else "")
         self._set_nat_style(nat_state)
@@ -839,7 +858,12 @@ class _RollPopupToast(QFrame):
         if nat:
             expr_parts.append(nat)
         self.lbl_expr.setText(" • ".join(p for p in expr_parts if p))
-        self.lbl_detail.setText(shown_detail)
+        cond_notes = res.get("condition_notes") or []
+        if cond_notes:
+            note_txt = " | ".join(str(n) for n in cond_notes)
+            self.lbl_detail.setText(f"{shown_detail} • {note_txt}" if shown_detail else note_txt)
+        else:
+            self.lbl_detail.setText(shown_detail)
         sides = detect_primary_die_sides(str(res.get("expression", "")))
         raw_die = res.get("raw_d20") if res.get("raw_d20") is not None else res.get("raw_primary_die")
         die_value = int(raw_die) if raw_die is not None else shown_total
@@ -885,6 +909,8 @@ class DiceRollerDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Dice Roller")
+        self.setModal(False)
+        self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(360)
         self._on_roll = on_roll
         self._set_mode = set_mode
@@ -935,12 +961,16 @@ class DiceRollerDialog(QDialog):
         self.adjustSize()
         self.setMinimumWidth(max(360, self.sizeHint().width() + 8))
 
-    def _pick_mode(self, mode: str) -> None:
-        self._set_mode(mode)
+    def sync_mode(self, mode: str) -> None:
+        normalized = mode if mode in ("adv", "normal", "dis") else "normal"
         for mk, btn in self._mode_btns.items():
-            btn.setObjectName("PrimaryBtn" if mk == mode else "")
+            btn.setObjectName("PrimaryBtn" if mk == normalized else "")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+
+    def _pick_mode(self, mode: str) -> None:
+        self._set_mode(mode)
+        self.sync_mode(mode)
 
     def _do_roll(self, label: str, expr: str) -> None:
         self._on_roll(label, expr)
@@ -1229,6 +1259,110 @@ def _wrap_table_btn(btn: QPushButton) -> QWidget:
     return wrap
 
 
+class _HpTempProgressBar(QProgressBar):
+    """Dual-segment HP bar displaying normal HP and distinct cyan/blue Temporary HP."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._current_hp: int = 10
+        self._max_hp: int = 10
+        self._temp_hp: int = 0
+        self._theme: str = "dark"
+        self._hp_state: str = "high"
+        self.setTextVisible(False)
+        self.setFixedHeight(12)
+
+    def temp_hp(self) -> int:
+        return self._temp_hp
+
+    def normal_hp_color_hex(self) -> str:
+        is_light = str(self._theme).lower() == "light"
+        if self._hp_state == "low":
+            return "#ef4444"
+        if self._hp_state == "mid":
+            return "#f59e0b"
+        return "#0f766e" if is_light else "#34d399"
+
+    def temp_hp_color_hex(self) -> str:
+        is_light = str(self._theme).lower() == "light"
+        return "#0284c7" if is_light else "#38bdf8"
+
+    def set_hp_values(self, current_hp: int, max_hp: int, temp_hp: int, theme: str = "dark") -> None:
+        self._max_hp = max(1, int(max_hp or 1))
+        self._current_hp = max(0, min(self._max_hp, int(current_hp or 0)))
+        self._temp_hp = max(0, int(temp_hp or 0))
+        self._theme = "light" if str(theme).lower() == "light" else "dark"
+
+        self.setMaximum(self._max_hp)
+        self.setValue(self._current_hp)
+        ratio = self._current_hp / float(self._max_hp)
+        self._hp_state = "high" if ratio > 0.5 else ("mid" if ratio > 0.25 else "low")
+        if self.property("hp_state") != self._hp_state:
+            self.setProperty("hp_state", self._hp_state)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+        tip = f"HP: {self._current_hp} / {self._max_hp}"
+        if self._temp_hp > 0:
+            tip += f" (+{self._temp_hp} Temp HP)"
+        self.setToolTip(tip)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        is_light = self._theme == "light"
+        track_bg = QColor("#f8f9fa" if is_light else "#121316")
+        border_col = QColor("#dadce0" if is_light else "#2c2f36")
+
+        outer_rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        radius = min(6.0, outer_rect.height() * 0.5)
+        painter.setPen(QPen(border_col, 1.0))
+        painter.setBrush(track_bg)
+        painter.drawRoundedRect(outer_rect, radius, radius)
+
+        inner = outer_rect.adjusted(1.0, 1.0, -1.0, -1.0)
+        if inner.width() <= 0 or inner.height() <= 0:
+            painter.end()
+            return
+
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(inner, max(2.0, radius - 1.0), max(2.0, radius - 1.0))
+        painter.setClipPath(clip_path)
+
+        scale_max = float(max(1, self._max_hp, self._current_hp + self._temp_hp))
+        norm_w = inner.width() * (self._current_hp / scale_max) if self._current_hp > 0 else 0.0
+        temp_w = inner.width() * (self._temp_hp / scale_max) if self._temp_hp > 0 else 0.0
+
+        if self._current_hp > 0:
+            norm_w = max(3.0, norm_w)
+        if self._temp_hp > 0:
+            temp_w = max(3.0, temp_w)
+            if norm_w + temp_w > inner.width():
+                if norm_w > 0:
+                    norm_w = max(0.0, inner.width() - temp_w)
+                else:
+                    temp_w = inner.width()
+
+        if norm_w > 0:
+            painter.fillRect(
+                QRectF(inner.left(), inner.top(), norm_w, inner.height()),
+                QColor(self.normal_hp_color_hex()),
+            )
+        if temp_w > 0:
+            temp_left = inner.left() + norm_w
+            painter.fillRect(
+                QRectF(temp_left, inner.top(), temp_w, inner.height()),
+                QColor(self.temp_hp_color_hex()),
+            )
+            if norm_w > 0:
+                painter.fillRect(
+                    QRectF(temp_left, inner.top(), 1.0, inner.height()),
+                    track_bg,
+                )
+        painter.end()
+
+
 class PlayingTabMixin:
     """Live D&D Beyond-style character sheet, dice popups, rest tracker, and spacious spellbook."""
 
@@ -1270,7 +1404,7 @@ class PlayingTabMixin:
         self.lbl_play_hp = QLabel("HP: 10 / 10")
         self.lbl_play_hp.setObjectName("TitleText")
         self.lbl_play_temp_hp = QLabel("")
-        self.lbl_play_temp_hp.setObjectName("AccentText")
+        self.lbl_play_temp_hp.setObjectName("TempHpText")
         hp_hdr.addWidget(self.lbl_play_hp)
         hp_hdr.addWidget(self.lbl_play_temp_hp)
         hp_hdr.addStretch()
@@ -1282,34 +1416,47 @@ class PlayingTabMixin:
         hp_hdr.addWidget(self.spn_play_temp_hp)
         hp_l.addLayout(hp_hdr)
 
-        self.play_hp_bar = QProgressBar()
+        self.play_hp_bar = _HpTempProgressBar()
         self.play_hp_bar.setObjectName("HpBar")
-        self.play_hp_bar.setTextVisible(False)
-        self.play_hp_bar.setProperty("hp_state", "high")
         hp_l.addWidget(self.play_hp_bar)
 
         hp_ctrl = QHBoxLayout()
-        hp_ctrl.setSpacing(3)
+        hp_ctrl.setSpacing(2)
         self.spn_play_hp_amount = QSpinBox()
         self.spn_play_hp_amount.setRange(1, 999)
         self.spn_play_hp_amount.setValue(1)
-        self.spn_play_hp_amount.setFixedWidth(56)
+        self.spn_play_hp_amount.setFixedWidth(50)
+        self.spn_play_hp_amount.setToolTip("Damage amount")
+        if self.spn_play_hp_amount.lineEdit() is not None:
+            self.spn_play_hp_amount.lineEdit().returnPressed.connect(
+                lambda: self._apply_play_damage(self.spn_play_hp_amount.value())
+            )
         self.btn_play_damage = QPushButton("Damage")
         self.btn_play_damage.setObjectName("DangerBtn")
         self.btn_play_damage.setProperty("hp_btn", True)
         self.btn_play_damage.clicked.connect(
             lambda: self._apply_play_damage(self.spn_play_hp_amount.value())
         )
+        self.spn_play_heal_amount = QSpinBox()
+        self.spn_play_heal_amount.setRange(1, 999)
+        self.spn_play_heal_amount.setValue(1)
+        self.spn_play_heal_amount.setFixedWidth(50)
+        self.spn_play_heal_amount.setToolTip("Heal amount")
+        if self.spn_play_heal_amount.lineEdit() is not None:
+            self.spn_play_heal_amount.lineEdit().returnPressed.connect(
+                lambda: self._apply_play_heal(self.spn_play_heal_amount.value())
+            )
         self.btn_play_heal = QPushButton("Heal")
         self.btn_play_heal.setObjectName("PrimaryBtn")
         self.btn_play_heal.setProperty("hp_btn", True)
         self.btn_play_heal.clicked.connect(
-            lambda: self._apply_play_heal(self.spn_play_hp_amount.value())
+            lambda: self._apply_play_heal(self.spn_play_heal_amount.value())
         )
         fit_button(self.btn_play_damage)
         fit_button(self.btn_play_heal)
         hp_ctrl.addWidget(self.spn_play_hp_amount, 0)
         hp_ctrl.addWidget(self.btn_play_damage, 3)
+        hp_ctrl.addWidget(self.spn_play_heal_amount, 0)
         hp_ctrl.addWidget(self.btn_play_heal, 2)
         for lbl_q, delta in (("-5", -5), ("-1", -1), ("+1", 1), ("+5", 5)):
             qb = QPushButton(lbl_q)
@@ -1395,7 +1542,9 @@ class PlayingTabMixin:
         self.btn_play_long_rest.setProperty("compact", True)
         apply_button_icon(self.btn_play_long_rest, "moon", size=14)
         self.btn_play_long_rest.setObjectName("PrimaryBtn")
-        self.btn_play_long_rest.setToolTip("Long Rest: restores Full HP, all Spell & Pact slots, and half Hit Dice")
+        self.btn_play_long_rest.setToolTip(
+            "Long Rest: restores Full HP, clears Temp HP, all Spell & Pact slots, and half Hit Dice"
+        )
         self.btn_play_long_rest.clicked.connect(self._perform_long_rest)
         rest_row.addWidget(self.btn_play_inspiration)
         rest_row.addWidget(self.btn_play_short_rest)
@@ -2240,11 +2389,11 @@ class PlayingTabMixin:
         use_hd = bool(getattr(self.config, "short_rest_use_hit_dice", False))
         if use_hd:
             self.btn_play_short_rest.setToolTip(
-                "Short Rest: spend & roll Hit Dice (Settings), restore Pact Magic & Short-Rest trackers"
+                "Short Rest: spend & roll Hit Dice (Settings), clears Temp HP, restore Pact Magic & Short-Rest trackers"
             )
         else:
             self.btn_play_short_rest.setToolTip(
-                "Short Rest: heals half Max HP, restores Pact Magic & Short-Rest trackers (Hit Dice toggleable in Settings)"
+                "Short Rest: heals half Max HP, clears Temp HP, restores Pact Magic & Short-Rest trackers (Hit Dice toggleable in Settings)"
             )
 
     def _sync_playing_tab(self) -> None:
@@ -2294,14 +2443,12 @@ class PlayingTabMixin:
         self.lbl_play_temp_hp.setText(f"+{temp_hp} Temp" if temp_hp > 0 else "")
         self.spn_play_temp_hp.setValue(temp_hp)
 
-        self.play_hp_bar.setMaximum(max_hp)
-        self.play_hp_bar.setValue(cur_hp)
-        ratio = cur_hp / float(max_hp)
-        hp_state = "high" if ratio > 0.5 else ("mid" if ratio > 0.25 else "low")
-        if self.play_hp_bar.property("hp_state") != hp_state:
-            self.play_hp_bar.setProperty("hp_state", hp_state)
-            self.play_hp_bar.style().unpolish(self.play_hp_bar)
-            self.play_hp_bar.style().polish(self.play_hp_bar)
+        self.play_hp_bar.set_hp_values(
+            cur_hp,
+            max_hp,
+            temp_hp,
+            theme=str(getattr(self.config, "theme", "dark")),
+        )
 
         self.play_vital_vals["ac"].setText(str(c.armor_class))
         self.play_vital_vals["speed"].setText(f"{c.speed} ft")
@@ -2317,6 +2464,18 @@ class PlayingTabMixin:
             f"Perc {c.passive_perception} | Inv {c.passive_investigation} | Ins {c.passive_insight}"
         )
         self.btn_play_init.setText(_fmt_mod(c.initiative))
+        init_mod = evaluate_roll_modifiers(
+            ruleset=self.state.ruleset,
+            exhaustion_level=self.state.exhaustion_level,
+            conditions=self.state.conditions,
+            roll_kind="initiative",
+            ability="dexterity",
+            manual_mode="normal",
+        )
+        init_tip = f"Roll Initiative (1d20{_fmt_mod(c.initiative)})"
+        if init_mod["notes"]:
+            init_tip += " • " + " | ".join(init_mod["notes"])
+        self.btn_play_init.setToolTip(init_tip)
         fit_button(self.btn_play_init)
         self._sync_play_vital_pill_widths()
 
@@ -2339,7 +2498,9 @@ class PlayingTabMixin:
             cb.setChecked(idx < ds_f)
             cb.blockSignals(False)
 
-        self.spn_play_exhaustion.setValue(max(0, min(6, int(self.state.exhaustion_level or 0))))
+        exh_val = max(0, min(6, int(self.state.exhaustion_level or 0)))
+        self.spn_play_exhaustion.setValue(exh_val)
+        self.spn_play_exhaustion.setToolTip(exhaustion_summary(exh_val, self.state.ruleset))
 
         cond_sig = tuple(self.state.conditions)
         if cond_sig != self._play_cond_sig:
@@ -2348,7 +2509,8 @@ class PlayingTabMixin:
             for cond in self.state.conditions:
                 chip = QPushButton(f"{cond} ×")
                 chip.setObjectName("ConditionChip")
-                chip.setToolTip(f"Click to remove {cond}")
+                desc = CONDITION_EFFECT_SUMMARIES.get(cond, "")
+                chip.setToolTip(f"{cond}: {desc}\nClick to remove" if desc else f"Click to remove {cond}")
                 chip.clicked.connect(lambda _=False, cname=cond: self._remove_play_condition(cname))
                 fit_button(chip)
                 self.play_conditions_layout.addWidget(chip)
@@ -2365,23 +2527,46 @@ class PlayingTabMixin:
 
     def _sync_playing_left_column(self) -> None:
         c = self.computed
+        exh_val = max(0, min(6, int(self.state.exhaustion_level or 0)))
+        rs = self.state.ruleset
+        conds = self.state.conditions
         for ab in ABILITIES:
             ab_tot = c.ability_totals[ab]
             ab_mod = c.ability_modifiers[ab]
             eff_ab_mod = ab_mod + c.exhaustion_d20_penalty
             self.play_ab_btns[ab].setText(_fmt_mod(eff_ab_mod))
+            chk_mod = evaluate_roll_modifiers(
+                ruleset=rs,
+                exhaustion_level=exh_val,
+                conditions=conds,
+                roll_kind="ability_check",
+                ability=ab,
+                manual_mode="normal",
+            )
+            chk_notes = [n for n in chk_mod["notes"] if not n.startswith("Exhaustion Lv")]
             exh_note = f" (Exhaustion {c.exhaustion_d20_penalty})" if c.exhaustion_d20_penalty else ""
+            cond_note = (" • " + " | ".join(chk_notes)) if chk_notes else ""
             self.play_ab_btns[ab].setToolTip(
-                f"Roll {ab.title()} check ({ab_tot}, {_fmt_mod(eff_ab_mod)}){exh_note}"
+                f"Roll {ab.title()} check ({ab_tot}, {_fmt_mod(eff_ab_mod)}){exh_note}{cond_note}"
             )
             fit_button(self.play_ab_btns[ab])
             self.play_ab_scores[ab].setText(f"Score {ab_tot}")
             sv = c.saving_throws[ab]
             mark = "●" if sv.proficient else "○"
+            sv_mod = evaluate_roll_modifiers(
+                ruleset=rs,
+                exhaustion_level=exh_val,
+                conditions=conds,
+                roll_kind="save",
+                ability=ab,
+                manual_mode="normal",
+            )
+            sv_notes = [n for n in sv_mod["notes"] if not n.startswith("Exhaustion Lv")]
             save_tip = (
                 f"Roll {ab.title()} save ({_fmt_mod(sv.bonus)}) • "
                 f"Score {ab_tot} ({_fmt_mod(ab_mod)})"
                 + (" • Proficient" if sv.proficient else "")
+                + ((" • " + " | ".join(sv_notes)) if sv_notes else "")
             )
             self.play_save_labels[ab].setText(f"{mark} {ABILITY_ABBR[ab]} ({ab_tot})")
             self.play_save_labels[ab].setToolTip(save_tip)
@@ -2395,10 +2580,20 @@ class PlayingTabMixin:
             passive = 10 + sk.bonus
             ab_tot = c.ability_totals[sk.ability]
             ab_mod = c.ability_modifiers[sk.ability]
+            sk_mod = evaluate_roll_modifiers(
+                ruleset=rs,
+                exhaustion_level=exh_val,
+                conditions=conds,
+                roll_kind="skill",
+                ability=sk.ability,
+                manual_mode="normal",
+            )
+            sk_notes = [n for n in sk_mod["notes"] if not n.startswith("Exhaustion Lv")]
             skill_tip = (
                 f"Roll {sk_name} ({_fmt_mod(sk.bonus)}) • "
                 f"{ABILITY_ABBR[sk.ability]} {ab_tot} ({_fmt_mod(ab_mod)}) • "
                 f"Passive {passive}"
+                + ((" • " + " | ".join(sk_notes)) if sk_notes else "")
             )
             it0 = self.tbl_play_skills.item(r_idx, 0)
             if it0 is not None:
@@ -2495,6 +2690,14 @@ class PlayingTabMixin:
         self.play_slots_box.setVisible(True)
         self.btn_play_spell_attack.setEnabled(True)
         exh_pen = int(getattr(self.computed, "exhaustion_d20_penalty", 0) or 0)
+        spell_atk_mod = evaluate_roll_modifiers(
+            ruleset=self.state.ruleset,
+            exhaustion_level=self.state.exhaustion_level,
+            conditions=self.state.conditions,
+            roll_kind="attack",
+            ability=sc.ability.lower(),
+            manual_mode="normal",
+        )
         if len(sc.casters) > 1:
             hdr = " / ".join(
                 f"{ca.source_class_name}: DC {ca.save_dc}, {_fmt_mod(ca.attack_bonus)}"
@@ -2504,6 +2707,10 @@ class PlayingTabMixin:
         else:
             hdr = f"{sc.caster_name} ({sc.ability})  •  Save DC {sc.save_dc}  •  Attack {_fmt_mod(sc.attack_bonus)}"
             self.btn_play_spell_attack.setText(f"Spell Attack {_fmt_mod(sc.attack_bonus + exh_pen)}")
+        spell_tip = f"Roll Spell Attack ({_fmt_mod(sc.attack_bonus + exh_pen)})"
+        if spell_atk_mod["notes"]:
+            spell_tip += " • " + " | ".join(spell_atk_mod["notes"])
+        self.btn_play_spell_attack.setToolTip(spell_tip)
         fit_button(self.btn_play_spell_attack)
         self.lbl_play_spell_summary.setText(hdr)
 
@@ -3062,16 +3269,25 @@ class PlayingTabMixin:
                     notes_parts.append(f"Mastery: {m_prop}")
             self.tbl_play_weapons.setItem(r_idx, 2, QTableWidgetItem(" • ".join(notes_parts) or "—"))
 
+            atk_mod_info = evaluate_roll_modifiers(
+                ruleset=self.state.ruleset,
+                exhaustion_level=self.state.exhaustion_level,
+                conditions=self.state.conditions,
+                roll_kind="attack",
+                manual_mode="normal",
+            )
+            atk_notes = [n for n in atk_mod_info["notes"] if not n.startswith("Exhaustion Lv")]
             btn_atk = QPushButton(_fmt_mod(eff_atk))
             btn_atk.setObjectName("PlayTableRollBtn")
             btn_atk.setToolTip(
                 f"Roll {wpn.name} Attack ({_fmt_mod(eff_atk)})"
                 + (f" • Range {rng_txt}" if rng_txt else "")
                 + (f" • Exhaustion {exh_pen}" if exh_pen else "")
+                + ((" • " + " | ".join(atk_notes)) if atk_notes else "")
             )
             btn_atk.clicked.connect(
                 lambda _=False, wn=wpn.name, ab=eff_atk: self._roll_and_log(
-                    f"{wn} Attack", f"1d20{_fmt_mod(ab)}"
+                    f"{wn} Attack", f"1d20{_fmt_mod(ab)}", roll_kind="attack"
                 )
             )
             fit_button(btn_atk)
@@ -3093,6 +3309,7 @@ class PlayingTabMixin:
                     f"{wn} Damage{' (' + dt + ')' if dt else ''}",
                     de,
                     ignore_adv=True,
+                    roll_kind="damage",
                 )
             )
             fit_button(btn_dmg)
@@ -3391,7 +3608,7 @@ class PlayingTabMixin:
         formula = str(self.btn_play_action_roll_dice.property("_formula") or "")
         lbl = str(self.btn_play_action_roll_dice.property("_label") or "Action")
         if formula:
-            self._roll_and_log(lbl, formula, ignore_adv=True)
+            self._roll_and_log(lbl, formula, ignore_adv=True, roll_kind="damage")
 
     def _use_selected_action(self) -> None:
         fkey = getattr(self, "_play_selected_action_track_key", "")
@@ -3690,7 +3907,7 @@ class PlayingTabMixin:
         formula = str(self.btn_play_item_roll.property("_formula") or "")
         lbl = str(self.btn_play_item_roll.property("_label") or "Item")
         if formula:
-            self._roll_and_log(lbl, formula, ignore_adv=True)
+            self._roll_and_log(lbl, formula, ignore_adv=True, roll_kind="damage")
 
     def _toggle_selected_item_equipped(self) -> None:
         idx = getattr(self, "_play_selected_inv_idx", -1)
@@ -3832,15 +4049,22 @@ class PlayingTabMixin:
         if cond and cond not in self.state.conditions:
             self.state.conditions.append(cond)
             self._append_play_log(f"Condition added: <b>{html.escape(cond)}</b>")
+            if cond in INCAPACITATING_CONDITIONS and (self.state.concentration_spell_id or "").strip():
+                cel = self.repo.get(self.state.concentration_spell_id)
+                cname = cel.name if cel else self.state.concentration_spell_id
+                self.state.concentration_spell_id = ""
+                self._append_play_log(
+                    f"Lost concentration on <b>{html.escape(cname)}</b> due to {html.escape(cond)}."
+                )
             self._mark_dirty()
-            self._sync_playing_live_only()
+            self._recalculate_and_refresh()
 
     def _remove_play_condition(self, cond: str) -> None:
         if cond in self.state.conditions:
             self.state.conditions.remove(cond)
             self._append_play_log(f"Condition removed: {html.escape(cond)}")
             self._mark_dirty()
-            self._sync_playing_live_only()
+            self._recalculate_and_refresh()
 
     def _on_play_exhaustion_changed(self, value: int) -> None:
         if self._updating:
@@ -4021,7 +4245,7 @@ class PlayingTabMixin:
         formula = compute_upcast_spell_formula(body, base_lvl, effective_cast_lvl, computed=self.computed)
         if formula and not as_ritual:
             roll_label = f"{el.name} (Lv {effective_cast_lvl})" if effective_cast_lvl > base_lvl > 0 else el.name
-            self._roll_and_log(roll_label, formula, ignore_adv=True)
+            self._roll_and_log(roll_label, formula, ignore_adv=True, roll_kind="damage")
         elif hasattr(self, "play_roll_popup"):
             self.play_roll_popup.show_notice(f"Cast {el.name}", f"{cast_desc}{conc_note}")
         self._mark_dirty()
@@ -4125,7 +4349,7 @@ class PlayingTabMixin:
                 choice = self.cmb_play_cast_level.currentData()
                 if isinstance(choice, (tuple, list)) and len(choice) >= 2 and int(choice[1]) > base_lvl > 0:
                     label = f"{el.name} (Lv {int(choice[1])})"
-            self._roll_and_log(label, formula, ignore_adv=True)
+            self._roll_and_log(label, formula, ignore_adv=True, roll_kind="damage")
 
     # ------------------------------------------------------------------
     # Hit Dice & Short (Half Max HP Default) / Long Rest (Full HP)
@@ -4198,7 +4422,10 @@ class PlayingTabMixin:
                 self.state.death_save_successes = 0
                 self.state.death_save_failures = 0
 
+        had_temp = max(0, int(self.state.temp_hp or 0))
         self.state.temp_hp = 0
+        if hasattr(self, "spn_play_temp_hp"):
+            self.spn_play_temp_hp.clearFocus()
         self.state.expended_pact_slots = 0
         for tr in self.state.custom_trackers:
             if isinstance(tr, dict) and str(tr.get("reset") or "").lower() == "short":
@@ -4207,6 +4434,7 @@ class PlayingTabMixin:
         summary = (
             f"Healed +{healed_total} HP ({self._effective_current_hp()}/{max_hp}), "
             "restored Pact Magic & Short-Rest trackers."
+            + (" Temp HP cleared." if had_temp > 0 else "")
         )
         self._append_play_log(f"<b>Short Rest</b> — {summary}")
         if hasattr(self, "play_roll_popup"):
@@ -4218,7 +4446,10 @@ class PlayingTabMixin:
     def _perform_long_rest(self) -> None:
         max_hp = max(1, int(self.computed.max_hp or 1))
         self.state.current_hp = max_hp
+        had_temp = max(0, int(self.state.temp_hp or 0))
         self.state.temp_hp = 0
+        if hasattr(self, "spn_play_temp_hp"):
+            self.spn_play_temp_hp.clearFocus()
         self.state.death_save_successes = 0
         self.state.death_save_failures = 0
         self.state.expended_spell_slots.clear()
@@ -4246,7 +4477,10 @@ class PlayingTabMixin:
         if int(self.state.exhaustion_level or 0) > 0:
             self.state.exhaustion_level = max(0, int(self.state.exhaustion_level) - 1)
 
-        summary = f"Full HP ({max_hp}/{max_hp}), all Spell & Pact slots, half Hit Dice & trackers restored."
+        summary = (
+            f"Full HP ({max_hp}/{max_hp}), all Spell & Pact slots, half Hit Dice & trackers restored."
+            + (" Temp HP cleared." if had_temp > 0 else "")
+        )
         self._append_play_log(f"<b>Long Rest</b> — {summary}")
         if hasattr(self, "play_roll_popup"):
             self.play_roll_popup.show_notice("Long Rest", summary)
@@ -4263,6 +4497,13 @@ class PlayingTabMixin:
             btn.style().unpolish(btn)
             btn.style().polish(btn)
             fit_button(btn)
+        dlg = getattr(self, "_dice_roller_dialog", None)
+        if dlg is not None:
+            try:
+                if dlg.isVisible():
+                    dlg.sync_mode(self._play_roll_mode)
+            except RuntimeError:
+                self._dice_roller_dialog = None
 
     def _append_play_log(self, html_line: str) -> None:
         self._play_roll_history.insert(0, html_line)
@@ -4277,14 +4518,46 @@ class PlayingTabMixin:
             self.btn_play_log_dialog.setText("Log (0)")
             fit_button(self.btn_play_log_dialog)
 
+    def _sync_dice_roller_theme(self, theme: str) -> None:
+        dlg = getattr(self, "_dice_roller_dialog", None)
+        if dlg is not None:
+            try:
+                refresh_themed_icons(dlg, theme)
+            except RuntimeError:
+                self._dice_roller_dialog = None
+
+    def _close_dice_roller_dialog(self) -> None:
+        dlg = getattr(self, "_dice_roller_dialog", None)
+        if dlg is not None:
+            try:
+                dlg.close()
+            except RuntimeError:
+                pass
+            self._dice_roller_dialog = None
+
     def _open_dice_roller_dialog(self) -> None:
+        existing = getattr(self, "_dice_roller_dialog", None)
+        if existing is not None:
+            try:
+                existing.sync_mode(self._play_roll_mode)
+                existing.show()
+                existing.raise_()
+                existing.activateWindow()
+                return
+            except RuntimeError:
+                self._dice_roller_dialog = None
         dlg = DiceRollerDialog(
             get_mode=lambda: self._play_roll_mode,
             set_mode=self._set_play_roll_mode,
             on_roll=lambda lbl, ex: self._roll_and_log(lbl, ex),
             parent=self,
         )
-        dlg.exec()
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        dlg.destroyed.connect(lambda _=None: setattr(self, "_dice_roller_dialog", None))
+        self._dice_roller_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def _open_roll_history_dialog(self) -> None:
         dlg = RollHistoryDialog(
@@ -4300,15 +4573,61 @@ class PlayingTabMixin:
         expr: str,
         *,
         ignore_adv: bool = False,
+        roll_kind: str = "custom",
+        ability: str = "",
         rng: Optional[random.Random] = None,
     ) -> Optional[dict]:
+        notes: list[str] = []
+        if ignore_adv or roll_kind == "damage":
+            effective_mode = "normal"
+        else:
+            mod_info = evaluate_roll_modifiers(
+                ruleset=self.state.ruleset,
+                exhaustion_level=self.state.exhaustion_level,
+                conditions=self.state.conditions,
+                roll_kind=roll_kind,
+                ability=ability,
+                manual_mode=self._play_roll_mode,
+            )
+            notes = list(mod_info["notes"])
+            if mod_info["auto_fail"]:
+                res = {
+                    "expression": _normalize_dice_expr(expr),
+                    "mode": mod_info["effective_mode"],
+                    "total": 0,
+                    "display_total": "FAIL",
+                    "raw_d20": None,
+                    "raw_primary_die": None,
+                    "detail": "Auto-Fail",
+                    "display_detail": "Auto-Fail",
+                    "nat": "",
+                    "auto_fail": True,
+                    "condition_notes": notes,
+                }
+                note_txt = " | ".join(notes)
+                self._append_play_log(
+                    f"<b>{html.escape(label)}</b> → <b style='color:#f87171;'>AUTO-FAIL</b> "
+                    f"<span style='color:#9aa0a6;'>{html.escape(note_txt)}</span>"
+                )
+                if hasattr(self, "play_roll_popup"):
+                    self.play_roll_popup.show_roll(
+                        label,
+                        res,
+                        on_reroll=lambda: self._roll_and_log(
+                            label, expr, ignore_adv=ignore_adv, roll_kind=roll_kind, ability=ability
+                        ),
+                    )
+                return res
+            effective_mode = mod_info["effective_mode"]
+
         try:
-            mode = "normal" if ignore_adv else self._play_roll_mode
-            res = roll_dice_expression(expr, mode=mode, rng=rng)
+            res = roll_dice_expression(expr, mode=effective_mode, rng=rng)
         except ValueError as exc:
             if hasattr(self, "play_roll_popup"):
                 self.play_roll_popup.show_notice("Invalid Dice", str(exc))
             return None
+        if notes:
+            res["condition_notes"] = notes
         is_light = str(getattr(self.config, "theme", "dark")).lower() == "light"
         crit_hex = "#b45309" if is_light else "#facc15"
         fumble_hex = "#dc2626" if is_light else "#f87171"
@@ -4317,41 +4636,74 @@ class PlayingTabMixin:
         )
         shown_total = res.get("display_total", res["total"])
         shown_detail = res.get("display_detail", res["detail"])
+        note_html = (
+            f" <span style='color:#f59e0b;'>[{html.escape(' | '.join(notes))}]</span>"
+            if notes
+            else ""
+        )
         self._append_play_log(
             f"<b>{html.escape(label)}</b> ({html.escape(res['expression'])}) → "
-            f"<b>{shown_total}</b> <span style='color:#9aa0a6;'>{html.escape(str(shown_detail))}</span>{nat}"
+            f"<b>{shown_total}</b> <span style='color:#9aa0a6;'>{html.escape(str(shown_detail))}</span>{nat}{note_html}"
         )
         if hasattr(self, "play_roll_popup"):
             self.play_roll_popup.show_roll(
                 label,
                 res,
-                on_reroll=lambda: self._roll_and_log(label, expr, ignore_adv=ignore_adv),
+                on_reroll=lambda: self._roll_and_log(
+                    label, expr, ignore_adv=ignore_adv, roll_kind=roll_kind, ability=ability
+                ),
             )
         return res
 
     def _roll_play_initiative(self) -> None:
-        self._roll_and_log("Initiative", f"1d20{_fmt_mod(self.computed.initiative)}")
+        self._roll_and_log(
+            "Initiative",
+            f"1d20{_fmt_mod(self.computed.initiative)}",
+            roll_kind="initiative",
+            ability="dexterity",
+        )
 
     def _roll_play_ability(self, ability: str) -> None:
         mod = self.computed.ability_modifiers.get(ability, 0) + self.computed.exhaustion_d20_penalty
-        self._roll_and_log(f"{ability.title()} Check", f"1d20{_fmt_mod(mod)}")
+        self._roll_and_log(
+            f"{ability.title()} Check",
+            f"1d20{_fmt_mod(mod)}",
+            roll_kind="ability_check",
+            ability=ability,
+        )
 
     def _roll_play_save(self, ability: str, label: Optional[str] = None) -> None:
         sv = self.computed.saving_throws.get(ability)
         bonus = sv.bonus if sv is not None else 0
-        self._roll_and_log(label or f"{ability.title()} Save", f"1d20{_fmt_mod(bonus)}")
+        self._roll_and_log(
+            label or f"{ability.title()} Save",
+            f"1d20{_fmt_mod(bonus)}",
+            roll_kind="save",
+            ability=ability,
+        )
 
     def _roll_play_skill(self, skill_name: str) -> None:
         sk = self.computed.skills.get(skill_name)
         bonus = sk.bonus if sk is not None else 0
-        self._roll_and_log(skill_name, f"1d20{_fmt_mod(bonus)}")
+        ab = sk.ability if sk is not None else ""
+        self._roll_and_log(
+            skill_name,
+            f"1d20{_fmt_mod(bonus)}",
+            roll_kind="skill",
+            ability=ab,
+        )
 
     def _roll_play_spell_attack(self) -> None:
         sc = self.computed.spellcasting
         if not sc:
             return
         atk = sc.attack_bonus + self.computed.exhaustion_d20_penalty
-        self._roll_and_log("Spell Attack", f"1d20{_fmt_mod(atk)}")
+        self._roll_and_log(
+            "Spell Attack",
+            f"1d20{_fmt_mod(atk)}",
+            roll_kind="attack",
+            ability=sc.ability.lower(),
+        )
 
     def _filter_play_skills(self, text: str) -> None:
         q = text.strip().lower()

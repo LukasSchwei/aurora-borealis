@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from typing import Optional
+
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -178,7 +181,10 @@ class _WindowTitleBar(QFrame):
     def __init__(self, parent_win: QMainWindow, icon_path: Path) -> None:
         super().__init__(parent_win)
         self._win = parent_win
-        self._drag_pos = None
+        self._press_global: Optional[QPoint] = None
+        self._press_local_x_ratio: float = 0.5
+        self._dragging: bool = False
+        self._drag_offset: Optional[QPoint] = None
         self._theme = "dark"
         self.setObjectName("WindowTitleBar")
         self.setFixedHeight(34)
@@ -308,26 +314,99 @@ class _WindowTitleBar(QFrame):
             self._win.showMaximized()
         self._refresh_kde_icons()
 
+    def _snap_to_screen_edge(self, global_pos: QPoint) -> str:
+        """Snap or maximize window when dragged to screen edges or corners."""
+        screen = (
+            QGuiApplication.screenAt(global_pos)
+            or self._win.screen()
+            or QGuiApplication.primaryScreen()
+        )
+        if screen is None:
+            return ""
+        avail = screen.availableGeometry()
+        if not avail.isValid():
+            return ""
+        margin = 12
+        corner_margin = 28
+        x = global_pos.x()
+        y = global_pos.y()
+        half_w = avail.width() // 2
+        half_h = avail.height() // 2
+        rem_w = avail.width() - half_w
+        rem_h = avail.height() - half_h
+
+        if x <= avail.left() + corner_margin and y <= avail.top() + corner_margin:
+            self._win.setGeometry(avail.left(), avail.top(), half_w, half_h)
+            return "top-left"
+        if x >= avail.right() - corner_margin and y <= avail.top() + corner_margin:
+            self._win.setGeometry(avail.left() + half_w, avail.top(), rem_w, half_h)
+            return "top-right"
+        if x <= avail.left() + corner_margin and y >= avail.bottom() - corner_margin:
+            self._win.setGeometry(avail.left(), avail.top() + half_h, half_w, rem_h)
+            return "bottom-left"
+        if x >= avail.right() - corner_margin and y >= avail.bottom() - corner_margin:
+            self._win.setGeometry(avail.left() + half_w, avail.top() + half_h, rem_w, rem_h)
+            return "bottom-right"
+
+        if y <= avail.top() + margin:
+            self._win.showMaximized()
+            self._refresh_kde_icons()
+            return "maximize"
+        if x <= avail.left() + margin:
+            self._win.setGeometry(avail.left(), avail.top(), half_w, avail.height())
+            return "left"
+        if x >= avail.right() - margin:
+            self._win.setGeometry(avail.left() + half_w, avail.top(), rem_w, avail.height())
+            return "right"
+        return ""
+
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
         if event.button() == Qt.MouseButton.LeftButton:
-            wh = self._win.windowHandle()
-            if wh is not None and wh.startSystemMove():
-                event.accept()
-                return
-            self._drag_pos = event.globalPosition().toPoint() - self._win.frameGeometry().topLeft()
+            self._press_global = event.globalPosition().toPoint()
+            self._press_local_x_ratio = max(
+                0.05, min(0.95, float(event.position().x()) / max(1, self.width()))
+            )
+            self._dragging = False
+            self._drag_offset = None
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
-        if self._drag_pos is not None and (event.buttons() & Qt.MouseButton.LeftButton):
-            self._win.move(event.globalPosition().toPoint() - self._drag_pos)
-            event.accept()
-            return
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            cur_global = event.globalPosition().toPoint()
+            if not self._dragging and self._press_global is not None:
+                drag_dist = max(4, QApplication.startDragDistance())
+                if (cur_global - self._press_global).manhattanLength() >= drag_dist:
+                    wh = self._win.windowHandle()
+                    if wh is not None and wh.startSystemMove():
+                        self._press_global = None
+                        self._dragging = False
+                        self._drag_offset = None
+                        event.accept()
+                        return
+                    self._dragging = True
+                    if self._win.isMaximized():
+                        self._win.showNormal()
+                        self._refresh_kde_icons()
+                        self._drag_offset = QPoint(
+                            round(self._win.width() * self._press_local_x_ratio),
+                            min(max(0, event.position().toPoint().y()), max(10, self.height() // 2)),
+                        )
+                    else:
+                        self._drag_offset = self._press_global - self._win.frameGeometry().topLeft()
+            if self._dragging and self._drag_offset is not None:
+                self._win.move(cur_global - self._drag_offset)
+                event.accept()
+                return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
-        self._drag_pos = None
+        if self._dragging:
+            self._snap_to_screen_edge(event.globalPosition().toPoint())
+        self._press_global = None
+        self._dragging = False
+        self._drag_offset = None
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:  # type: ignore[override]

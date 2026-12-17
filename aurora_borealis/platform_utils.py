@@ -335,3 +335,144 @@ def destroy_windows_icons(handles: tuple[int, int]) -> None:
                 user32.DestroyIcon(wintypes.HICON(h))
     except Exception:
         pass
+
+
+def enable_windows_frameless_snap(hwnd: int) -> bool:
+    """Enable native Windows Aero Snap (edge maximize/half/quarter) on a frameless window."""
+    if not is_windows() or not hwnd:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        gwl_style = -16
+        ws_thickframe = 0x00040000
+        ws_caption = 0x00C00000
+        ws_maximizebox = 0x00010000
+        ws_minimizebox = 0x00020000
+        ws_sysmenu = 0x00080000
+
+        get_long = getattr(user32, "GetWindowLongPtrW", None) or user32.GetWindowLongW
+        set_long = getattr(user32, "SetWindowLongPtrW", None) or user32.SetWindowLongW
+        style = int(get_long(wintypes.HWND(hwnd), gwl_style))
+        new_style = style | ws_thickframe | ws_caption | ws_maximizebox | ws_minimizebox | ws_sysmenu
+        if new_style != style:
+            set_long(wintypes.HWND(hwnd), gwl_style, new_style)
+        swp_flags = 0x0027  # SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+        user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, 0, 0, swp_flags)
+
+        try:
+            dwmapi = ctypes.windll.dwmapi  # type: ignore[attr-defined]
+
+            class _MARGINS(ctypes.Structure):
+                _fields_ = [
+                    ("cxLeftWidth", ctypes.c_int),
+                    ("cxRightWidth", ctypes.c_int),
+                    ("cyTopHeight", ctypes.c_int),
+                    ("cyBottomHeight", ctypes.c_int),
+                ]
+
+            margins = _MARGINS(0, 0, 1, 0)
+            dwmapi.DwmExtendFrameIntoClientArea(wintypes.HWND(hwnd), ctypes.byref(margins))
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
+def handle_windows_frameless_native_event(
+    win: Any,
+    event_type: Any,
+    message: Any,
+) -> Optional[tuple[bool, int]]:
+    """Handle WM_NCCALCSIZE and WM_NCHITTEST so frameless windows support native Windows Snap."""
+    if not is_windows() or event_type not in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QLabel
+
+        msg = wintypes.MSG.from_address(int(message))
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        wm_nccalcsize = 0x0083
+        wm_nchittest = 0x0084
+
+        if msg.message == wm_nccalcsize:
+            if msg.wParam != 0:
+                class _NCCALCSIZE_PARAMS(ctypes.Structure):
+                    _fields_ = [
+                        ("rgrc", wintypes.RECT * 3),
+                        ("lppos", ctypes.c_void_p),
+                    ]
+
+                params = ctypes.cast(msg.lParam, ctypes.POINTER(_NCCALCSIZE_PARAMS))
+                if user32.IsZoomed(msg.hWnd):
+                    get_dpi = getattr(user32, "GetDpiForWindow", None)
+                    get_metrics_dpi = getattr(user32, "GetSystemMetricsForDpi", None)
+                    if get_dpi is not None and get_metrics_dpi is not None:
+                        dpi = int(get_dpi(msg.hWnd)) or 96
+                        frame_x = int(get_metrics_dpi(32, dpi)) + int(get_metrics_dpi(92, dpi))
+                        frame_y = int(get_metrics_dpi(33, dpi)) + int(get_metrics_dpi(92, dpi))
+                    else:
+                        frame_x = int(user32.GetSystemMetrics(32)) + int(user32.GetSystemMetrics(92))
+                        frame_y = int(user32.GetSystemMetrics(33)) + int(user32.GetSystemMetrics(92))
+                    params.contents.rgrc[0].left += frame_x
+                    params.contents.rgrc[0].right -= frame_x
+                    params.contents.rgrc[0].top += frame_y
+                    params.contents.rgrc[0].bottom -= frame_y
+            return (True, 0)
+
+        if msg.message == wm_nchittest:
+            x = ctypes.c_short(msg.lParam & 0xFFFF).value
+            y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
+            rect = wintypes.RECT()
+            if not user32.GetWindowRect(msg.hWnd, ctypes.byref(rect)):
+                return None
+
+            dpr = max(1.0, float(win.devicePixelRatioF()))
+            lx = int((x - rect.left) / dpr)
+            ly = int((y - rect.top) / dpr)
+            w = int((rect.right - rect.left) / dpr)
+            h = int((rect.bottom - rect.top) / dpr)
+
+            if not user32.IsZoomed(msg.hWnd):
+                edge = 6
+                top_edge = 5
+                corner = 10
+                top_right_corner = 6
+                on_left = lx < edge
+                on_right = lx >= w - edge
+                on_top = ly < top_edge
+                on_bottom = ly >= h - edge
+                if lx < corner and ly < corner:
+                    return (True, 13)  # HTTOPLEFT
+                if lx >= w - top_right_corner and ly < top_right_corner:
+                    return (True, 14)  # HTTOPRIGHT
+                if lx < corner and ly >= h - corner:
+                    return (True, 16)  # HTBOTTOMLEFT
+                if lx >= w - corner and ly >= h - corner:
+                    return (True, 17)  # HTBOTTOMRIGHT
+                if on_left:
+                    return (True, 10)  # HTLEFT
+                if on_right:
+                    return (True, 11)  # HTRIGHT
+                if on_top:
+                    return (True, 12)  # HTTOP
+                if on_bottom:
+                    return (True, 15)  # HTBOTTOM
+
+            tb = getattr(win, "title_bar", None)
+            if tb is not None and tb.isVisible():
+                tb_geo = tb.geometry()
+                if tb_geo.contains(lx, ly):
+                    tb_pt = QPoint(lx - tb_geo.left(), ly - tb_geo.top())
+                    child = tb.childAt(tb_pt)
+                    if child is None or isinstance(child, QLabel):
+                        return (True, 2)  # HTCAPTION
+        return None
+    except Exception:
+        return None

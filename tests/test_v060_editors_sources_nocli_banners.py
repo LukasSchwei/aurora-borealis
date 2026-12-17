@@ -292,11 +292,11 @@ class V060FeaturesTests(unittest.TestCase):
             p.end()
             self.assertFalse(img.isNull())
 
-        self.assertEqual(__version__, "1.0.18")
+        self.assertEqual(__version__, "1.0.19")
         pyproj = (ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('version = "1.0.18"', pyproj)
+        self.assertIn('version = "1.0.19"', pyproj)
         win_ps1 = (ROOT_DIR / "installer" / "install-windows.ps1").read_text(encoding="utf-8")
-        self.assertIn('"1.0.18"', win_ps1)
+        self.assertIn('"1.0.19"', win_ps1)
 
 
 if __name__ == "__main__":

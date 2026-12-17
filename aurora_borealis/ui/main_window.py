@@ -26,7 +26,7 @@ from ..engine import RulesEngine
 from ..loader import ContentRepository
 from ..models import CharacterState, ComputedCharacter, Element
 from ..paths import get_assets_dir, get_config_path, get_custom_dir, get_templates_dir
-from ..platform_utils import apply_windows_taskbar_icon, destroy_windows_icons, is_windows
+from ..platform_utils import apply_windows_taskbar_icon, destroy_windows_icons, enable_windows_frameless_snap, handle_windows_frameless_native_event, is_windows
 from .character_select import CharacterSelectView
 from .companion_view import CompanionEditorView
 from .github_view import GitHubContentView
@@ -143,19 +143,17 @@ class MainWindow(
         self.computed: ComputedCharacter = self.engine.evaluate(self.state)
 
         self.setWindowTitle("Aurora Borealis — D&D 5e / 5.5e Character Builder")
-        win_flags = Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint
-        if is_windows():
-            win_flags |= (
-                Qt.WindowType.WindowMinimizeButtonHint
-                | Qt.WindowType.WindowMaximizeButtonHint
-                | Qt.WindowType.WindowSystemMenuHint
-            )
-        self.setWindowFlags(win_flags)
+        self.setWindowFlags(
+            Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowMinimizeButtonHint | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowSystemMenuHint
+        )
         self.setMouseTracking(True)
         assets_dir = get_assets_dir()
         self._icon_path = assets_dir / "aurora-borealis.svg"
         self._ico_path = assets_dir / "aurora-borealis.ico"
         self._win_hicons: tuple[int, int] = (0, 0)
+        self._win_snap_enabled: bool = False
         app_icon = build_app_icon(assets_dir)
         if not app_icon.isNull():
             self.setWindowIcon(app_icon)
@@ -321,6 +319,7 @@ class MainWindow(
             btn.setProperty("active", cur is page)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+            refresh_themed_icons(btn, self.config.theme)
             fit_button(btn)
 
     def _on_homebrew_pack_saved(self, saved_path: Path) -> None:
@@ -360,6 +359,7 @@ class MainWindow(
                 view.set_theme(normalized)
         for panel in self.findChildren(ChoiceCatalogPanel):
             panel.set_theme(normalized)
+        self._sync_dice_roller_theme(normalized)
 
     def apply_theme(self, theme: str, persist: bool = True) -> None:
         normalized = "light" if str(theme).lower() == "light" else "dark"
@@ -588,11 +588,18 @@ class MainWindow(
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
         self._position_resize_grips()
-        if is_windows() and self._win_hicons == (0, 0):
-            try:
-                self._win_hicons = apply_windows_taskbar_icon(int(self.winId()), self._ico_path)
-            except Exception:
-                pass
+        if is_windows():
+            if not self._win_snap_enabled:
+                self._win_snap_enabled = enable_windows_frameless_snap(int(self.winId()))
+            if self._win_hicons == (0, 0):
+                try:
+                    self._win_hicons = apply_windows_taskbar_icon(int(self.winId()), self._ico_path)
+                except Exception:
+                    pass
+
+    def nativeEvent(self, eventType, message):  # type: ignore[override]
+        handled = handle_windows_frameless_native_event(self, eventType, message) if is_windows() else None
+        return handled if handled is not None else super().nativeEvent(eventType, message)
 
     def _mark_dirty(self) -> None:
         if not self._updating:
@@ -624,6 +631,7 @@ class MainWindow(
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         if self.confirm_leave_character():
+            self._close_dice_roller_dialog()
             event.accept()
             destroy_windows_icons(self._win_hicons)
             self._win_hicons = (0, 0)
@@ -787,7 +795,7 @@ class MainWindow(
             btn.clicked.connect(lambda _=False, i=idx: self._switch_builder_tab(i))
             self.nav_buttons.append(btn)
             if idx == 10:
-                apply_button_icon(btn, "dice", size=14)
+                apply_button_icon(btn, "dice", theme=self.config.theme, size=14)
                 tab_layout.insertWidget(1, btn)
             else:
                 tab_layout.addWidget(btn)
@@ -825,6 +833,7 @@ class MainWindow(
             btn.setProperty("active", i == index)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+            refresh_themed_icons(btn, self.config.theme)
             fit_button(btn)
 
         saved_map = self._tab_scroll_positions.get(index)

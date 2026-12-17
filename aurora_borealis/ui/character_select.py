@@ -349,6 +349,7 @@ class CharacterSelectView(QWidget):
             w = item.widget()
             if w is not None:
                 w.hide()
+                w.setParent(None)
                 w.deleteLater()
         self._cards.clear()
 
@@ -405,9 +406,12 @@ class CharacterSelectView(QWidget):
             self._cards.append(self._make_card(summary, card_sz))
 
         # Dashed "+" only card at the end (no text)
+        is_companion_filter = self._filter_mode == "comp" or rs_filter == "companion"
         new_btn = QPushButton("")
         new_btn.setObjectName("NewCharDashedCard")
-        new_btn.setToolTip("Create New Character")
+        new_btn.setToolTip(
+            "Create New Companion" if is_companion_filter else "Create New Character"
+        )
         new_btn.setFixedSize(card_sz, card_sz)
         new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         apply_button_icon(
@@ -416,7 +420,11 @@ class CharacterSelectView(QWidget):
             theme=self._theme,
             size=max(36, round(46 * self._ui_scale)),
         )
-        new_btn.clicked.connect(self.new_character_requested.emit)
+        new_btn.clicked.connect(
+            self.new_companion_requested.emit
+            if is_companion_filter
+            else self.new_character_requested.emit
+        )
         self._cards.append(new_btn)
 
         for idx, card in enumerate(self._cards):

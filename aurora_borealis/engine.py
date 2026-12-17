@@ -84,6 +84,204 @@ def level_for_xp(xp: int) -> int:
     return lvl
 
 
+CONDITION_EFFECT_SUMMARIES: dict[str, str] = {
+    "Blinded": "Cannot see; auto-fails sight checks; Disadvantage on attacks; attacks against you have Advantage.",
+    "Charmed": "Cannot attack charmer; charmer has Advantage on social ability checks against you.",
+    "Deafened": "Cannot hear; auto-fails hearing checks.",
+    "Frightened": "Disadvantage on ability checks & attacks while source of fear is in line of sight; cannot willingly move closer.",
+    "Grappled": "Speed becomes 0; cannot benefit from any bonus to speed.",
+    "Incapacitated": "Cannot take actions or reactions; concentration breaks; Disadvantage on Initiative (5.5e).",
+    "Invisible": "Advantage on attacks; Advantage on Initiative (5.5e); attacks against you have Disadvantage.",
+    "Paralyzed": "Incapacitated, Speed 0; auto-fails STR & DEX saves; attacks within 5 ft auto-crit.",
+    "Petrified": "Incapacitated, Speed 0; auto-fails STR & DEX saves; resistance to all damage.",
+    "Poisoned": "Disadvantage on attack rolls and ability checks.",
+    "Prone": "Disadvantage on attack rolls; melee attacks within 5 ft against you have Advantage.",
+    "Restrained": "Speed 0; Disadvantage on attacks and DEX saves; attacks against you have Advantage.",
+    "Stunned": "Incapacitated (Speed 0 in 5e); auto-fails STR & DEX saves; attacks against you have Advantage.",
+    "Unconscious": "Incapacitated, Prone, Speed 0; auto-fails STR & DEX saves; attacks within 5 ft auto-crit.",
+}
+
+_CANONICAL_CONDITION_MAP: dict[str, str] = {k.lower(): k for k in CONDITION_EFFECT_SUMMARIES}
+
+INCAPACITATING_CONDITIONS: frozenset[str] = frozenset(
+    {"Incapacitated", "Paralyzed", "Petrified", "Stunned", "Unconscious"}
+)
+AUTO_FAIL_STR_DEX_CONDITIONS: frozenset[str] = frozenset(
+    {"Paralyzed", "Petrified", "Stunned", "Unconscious"}
+)
+_SPEED_ZERO_CONDITIONS_BASE: frozenset[str] = frozenset(
+    {"Grappled", "Paralyzed", "Petrified", "Restrained", "Unconscious"}
+)
+
+
+def _normalize_conditions(conditions: Iterable[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in conditions or ():
+        txt = str(raw or "").strip()
+        if not txt:
+            continue
+        canon = _CANONICAL_CONDITION_MAP.get(txt.lower(), txt)
+        if canon not in seen:
+            seen.add(canon)
+            out.append(canon)
+    return out
+
+
+def condition_speed_zero(conditions: Iterable[str], ruleset: str = "5e") -> bool:
+    """Return True if active conditions reduce all movement speeds to 0 ft."""
+    conds = set(_normalize_conditions(conditions))
+    if conds & _SPEED_ZERO_CONDITIONS_BASE:
+        return True
+    if str(ruleset or "5e").strip() != "5.5e" and "Stunned" in conds:
+        return True
+    return False
+
+
+def exhaustion_summary(level: int, ruleset: str = "5e") -> str:
+    """Return a concise rules summary for the current Exhaustion level (0..6)."""
+    lvl = max(0, min(6, int(level or 0)))
+    rs = str(ruleset or "5e").strip()
+    if lvl == 0:
+        return "Exhaustion 0: No penalties."
+    if rs == "5.5e":
+        d20_pen, spd_pen = exhaustion_55e_penalty(lvl)
+        death_note = " • Lv 6: Death!" if lvl >= 6 else ""
+        return f"5.5e Exhaustion Lv {lvl}: {d20_pen} to d20 Tests, {spd_pen} ft Speed{death_note}"
+    effects = [
+        "Lv 1: Disadvantage on ability checks",
+        "Lv 2: Speed halved",
+        "Lv 3: Disadvantage on attacks & saves",
+        "Lv 4: Hit point maximum halved",
+        "Lv 5: Speed reduced to 0",
+        "Lv 6: Death",
+    ]
+    return f"5e Exhaustion Lv {lvl}: " + "; ".join(effects[:lvl])
+
+
+def evaluate_roll_modifiers(
+    *,
+    ruleset: str,
+    exhaustion_level: int,
+    conditions: Iterable[str],
+    roll_kind: str,
+    ability: str = "",
+    manual_mode: str = "normal",
+) -> dict:
+    """Compute effective Advantage/Disadvantage, Auto-Fail, and notes from Exhaustion & Conditions."""
+    rs = str(ruleset or "5e").strip()
+    exh = max(0, min(6, int(exhaustion_level or 0)))
+    conds = _normalize_conditions(conditions)
+    cond_set = set(conds)
+    kind = str(roll_kind or "custom").strip().lower()
+    ab = str(ability or "").strip().lower()
+    man = manual_mode if manual_mode in ("adv", "normal", "dis") else "normal"
+
+    adv_sources: list[str] = []
+    dis_sources: list[str] = []
+    auto_fail = False
+    auto_fail_reasons: list[str] = []
+    notes: list[str] = []
+
+    if kind == "damage":
+        return {
+            "effective_mode": "normal",
+            "adv_sources": adv_sources,
+            "dis_sources": dis_sources,
+            "auto_fail": False,
+            "auto_fail_reasons": auto_fail_reasons,
+            "notes": notes,
+        }
+
+    if man == "adv":
+        adv_sources.append("Manual Adv")
+    elif man == "dis":
+        dis_sources.append("Manual Dis")
+
+    if kind == "attack":
+        if "Invisible" in cond_set:
+            adv_sources.append("Invisible")
+        for c in ("Blinded", "Frightened", "Poisoned", "Prone", "Restrained", "Unconscious"):
+            if c in cond_set:
+                dis_sources.append(c)
+        if rs != "5.5e" and exh >= 3:
+            dis_sources.append(f"Exhaustion Lv {exh}")
+        incap = [c for c in conds if c in INCAPACITATING_CONDITIONS]
+        if incap:
+            notes.append(f"{'/'.join(incap)}: cannot take actions")
+    elif kind in ("ability_check", "skill"):
+        for c in ("Frightened", "Poisoned"):
+            if c in cond_set:
+                dis_sources.append(c)
+        if rs != "5.5e" and exh >= 1:
+            dis_sources.append(f"Exhaustion Lv {exh}")
+        if "Blinded" in cond_set:
+            notes.append("Blinded (fails sight checks)")
+        if "Deafened" in cond_set:
+            notes.append("Deafened (fails hearing checks)")
+    elif kind == "initiative":
+        for c in ("Frightened", "Poisoned"):
+            if c in cond_set:
+                dis_sources.append(c)
+        if rs != "5.5e" and exh >= 1:
+            dis_sources.append(f"Exhaustion Lv {exh}")
+        if rs == "5.5e":
+            if "Invisible" in cond_set:
+                adv_sources.append("Invisible")
+            incap = [c for c in conds if c in INCAPACITATING_CONDITIONS]
+            if incap:
+                dis_sources.extend(incap)
+    elif kind == "save":
+        if ab in ("strength", "dexterity"):
+            for c in conds:
+                if c in AUTO_FAIL_STR_DEX_CONDITIONS:
+                    auto_fail = True
+                    auto_fail_reasons.append(c)
+        if ab == "dexterity" and "Restrained" in cond_set:
+            dis_sources.append("Restrained")
+        if rs != "5.5e" and exh >= 3:
+            dis_sources.append(f"Exhaustion Lv {exh}")
+    elif kind == "death_save":
+        if rs != "5.5e" and exh >= 3:
+            dis_sources.append(f"Exhaustion Lv {exh}")
+
+    if exh >= 6 and kind in ("attack", "ability_check", "skill", "initiative", "save", "death_save"):
+        notes.append("Exhaustion Lv 6 (Dead)")
+    elif rs == "5.5e" and exh > 0 and kind in ("attack", "ability_check", "skill", "initiative", "save", "death_save"):
+        d20_pen, _ = exhaustion_55e_penalty(exh)
+        notes.append(f"Exhaustion Lv {exh} ({d20_pen})")
+
+    if adv_sources and dis_sources:
+        effective_mode = "normal"
+        notes.append(
+            f"Adv ({', '.join(adv_sources)}) & Dis ({', '.join(dis_sources)}) cancel"
+        )
+    elif adv_sources:
+        effective_mode = "adv"
+        cond_adv = [s for s in adv_sources if s != "Manual Adv"]
+        if cond_adv:
+            notes.append(f"Adv ({', '.join(cond_adv)})")
+    elif dis_sources:
+        effective_mode = "dis"
+        cond_dis = [s for s in dis_sources if s != "Manual Dis"]
+        if cond_dis:
+            notes.append(f"Dis ({', '.join(cond_dis)})")
+    else:
+        effective_mode = "normal"
+
+    if auto_fail:
+        notes.insert(0, f"Auto-Fail ({', '.join(auto_fail_reasons)})")
+
+    return {
+        "effective_mode": effective_mode,
+        "adv_sources": adv_sources,
+        "dis_sources": dis_sources,
+        "auto_fail": auto_fail,
+        "auto_fail_reasons": auto_fail_reasons,
+        "notes": notes,
+    }
+
+
 def sync_xp_to_level(state: CharacterState) -> None:
     """Keep state.xp inside the active level's XP bracket [T(lvl), T(lvl+1)-1]."""
     lvl = max(1, min(20, int(state.level or 1)))
@@ -2513,15 +2711,32 @@ class RulesEngine:
                 ):
                     max_hp = max(1, max_hp + 2 * total_level)
 
-        initiative = ability_modifiers["dexterity"] + init_bonus
+        exhaustion_d20_penalty = 0
+        spd_pen = 0
+        exh_lvl = max(0, min(6, int(state.exhaustion_level or 0)))
+        if state.ruleset == "5.5e" and exh_lvl > 0:
+            d20_pen, spd_pen = exhaustion_55e_penalty(exh_lvl)
+            exhaustion_d20_penalty = d20_pen
+        elif state.ruleset != "5.5e" and exh_lvl >= 4:
+            max_hp = max(1, max_hp // 2)
+
+        cond_spd_zero = condition_speed_zero(state.conditions, state.ruleset)
+
+        def _apply_speed_effects(raw_speed: int) -> int:
+            if raw_speed <= 0 or cond_spd_zero:
+                return 0
+            if state.ruleset == "5.5e":
+                return max(0, raw_speed + spd_pen)
+            if exh_lvl >= 5:
+                return 0
+            if exh_lvl >= 2:
+                return max(0, raw_speed // 2)
+            return max(0, raw_speed)
+
+        initiative = ability_modifiers["dexterity"] + init_bonus + exhaustion_d20_penalty
         base_walk = int(round(stats.get("innate speed", 0.0) or stats.get("speed", 0.0) or 30))
         base_walk += int(round(stats.get("speed:misc", 0.0)))
-        speed = max(0, base_walk)
-        exhaustion_d20_penalty = 0
-        if state.ruleset == "5.5e" and state.exhaustion_level > 0:
-            d20_pen, spd_pen = exhaustion_55e_penalty(state.exhaustion_level)
-            exhaustion_d20_penalty = d20_pen
-            speed = max(0, speed + spd_pen)
+        speed = _apply_speed_effects(max(0, base_walk))
 
         # Saving Throws (including XML misc bonuses such as Aura of Protection / Cloak of Protection)
         ov_profs = state.has_override("override_proficiencies")
@@ -2626,9 +2841,39 @@ class RulesEngine:
                 expertise=expertise,
             )
 
-        passive_perception = 10 + skills["Perception"].bonus + int(round(stats.get("perception:passive", 0.0)))
-        passive_investigation = 10 + skills["Investigation"].bonus + int(round(stats.get("investigation:passive", 0.0)))
-        passive_insight = 10 + skills["Insight"].bonus + int(round(stats.get("insight:passive", 0.0)))
+        def _passive_cond_shift(ab_name: str) -> int:
+            mod = evaluate_roll_modifiers(
+                ruleset=state.ruleset,
+                exhaustion_level=exh_lvl,
+                conditions=state.conditions,
+                roll_kind="skill",
+                ability=ab_name,
+                manual_mode="normal",
+            )
+            if mod["effective_mode"] == "adv":
+                return 5
+            if mod["effective_mode"] == "dis":
+                return -5
+            return 0
+
+        passive_perception = (
+            10
+            + skills["Perception"].bonus
+            + int(round(stats.get("perception:passive", 0.0)))
+            + _passive_cond_shift("wisdom")
+        )
+        passive_investigation = (
+            10
+            + skills["Investigation"].bonus
+            + int(round(stats.get("investigation:passive", 0.0)))
+            + _passive_cond_shift("intelligence")
+        )
+        passive_insight = (
+            10
+            + skills["Insight"].bonus
+            + int(round(stats.get("insight:passive", 0.0)))
+            + _passive_cond_shift("wisdom")
+        )
 
         # Proficiencies & Languages
         prof_set = {
@@ -2695,7 +2940,7 @@ class RulesEngine:
                 )
             )
             if mv > 0:
-                speeds[move_kind] = mv
+                speeds[move_kind] = _apply_speed_effects(mv)
 
         senses: dict[str, int] = {}
         for sense_kind in ("darkvision", "blindsight", "tremorsense", "truesight"):
