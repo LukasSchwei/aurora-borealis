@@ -442,7 +442,8 @@ def serialize_character_xml(
         build,
         "rules-55e",
         {
-            "heroic-inspiration": "true" if state.heroic_inspiration else "false",
+            "heroic-inspiration": "true" if int(state.heroic_inspiration or 0) > 0 else "false",
+            "inspiration-count": str(max(0, int(state.heroic_inspiration or 0))),
             "exhaustion": str(max(0, min(6, int(state.exhaustion_level or 0)))),
             "divine-order": state.divine_order_55e,
             "primal-order": state.primal_order_55e,
@@ -1267,7 +1268,11 @@ def parse_character_xml(
 
     r55 = build.find("rules-55e")
     if r55 is not None:
-        state.heroic_inspiration = (r55.get("heroic-inspiration") or "false").lower() == "true"
+        insp_cnt_s = (r55.get("inspiration-count") or "").strip()
+        if insp_cnt_s.isdigit():
+            state.heroic_inspiration = max(0, int(insp_cnt_s))
+        else:
+            state.heroic_inspiration = 1 if (r55.get("heroic-inspiration") or "false").lower() == "true" else 0
         ex_s = (r55.get("exhaustion") or "0").strip()
         if ex_s.isdigit():
             state.exhaustion_level = max(0, min(6, int(ex_s)))

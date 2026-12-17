@@ -3096,7 +3096,10 @@ class RulesEngine:
                     f"Exhaustion Lv {state.exhaustion_level}: {exhaustion_d20_penalty} to d20 Tests, "
                     f"{-5 * state.exhaustion_level} ft Speed"
                 )
-            if state.heroic_inspiration:
+            insp_n = max(0, int(state.heroic_inspiration or 0))
+            if insp_n > 1:
+                ruleset_55e_notes.append(f"Heroic Inspiration: {insp_n} (reroll any die)")
+            elif insp_n == 1:
                 ruleset_55e_notes.append("Heroic Inspiration: Active (reroll any die)")
             if spellcasting is not None:
                 ruleset_55e_notes.append("5.5e Ritual Casting: All spellcasters can cast prepared Ritual spells as rituals.")

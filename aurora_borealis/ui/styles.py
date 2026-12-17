@@ -100,15 +100,6 @@ def _build_stylesheet(t: dict[str, str], scale: float = 1.0, is_light: bool = Fa
     fumble_fg = "#dc2626" if is_light else "#f87171"
     spell_slot_level_qss = "".join(
         f"""
-QFrame#SpellSlotGroup[spell_level="{lv}"] {{
-    background-color: {bg};
-    border: 1px solid {fg};
-}}
-QFrame#SpellSlotGroup[spell_level="{lv}"] QLabel,
-QFrame#SpellSlotGroup[spell_level="{lv}"] QLabel#MutedText {{
-    color: {fg};
-    font-weight: 700;
-}}
 QPushButton#SpellSlotPip[spell_level="{lv}"] {{
     background-color: transparent;
     border: 1.5px solid {fg};
@@ -616,13 +607,13 @@ QPushButton[hp_btn="true"] {{
     min-height: {px(28)};
 }}
 QPushButton#HpQuickBtn {{
-    min-width: {px(18)};
-    padding: {px(2)} {px(5)};
-    border-radius: {px(10)};
-    font-size: {pt(8.8)};
-    font-weight: 600;
+    min-width: {px(58)};
+    padding: {px(4)} {px(14)};
+    border-radius: {px(12)};
+    font-size: {pt(9.5)};
+    font-weight: 700;
     min-height: {px(28)};
-    max-height: {px(28)};
+    max-height: {px(30)};
 }}
 QPushButton#TableStepperBtn {{
     padding: 0px;

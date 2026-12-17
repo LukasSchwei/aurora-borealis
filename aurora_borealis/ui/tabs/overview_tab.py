@@ -1016,7 +1016,11 @@ class OverviewTabMixin:
     def _on_55e_controls_changed(self) -> None:
         if self._updating:
             return
-        self.state.heroic_inspiration = self.chk_heroic_inspiration.isChecked()
+        self.state.heroic_inspiration = (
+            max(1, int(self.state.heroic_inspiration or 0))
+            if self.chk_heroic_inspiration.isChecked()
+            else 0
+        )
         self.state.exhaustion_level = self.spn_exhaustion.value()
         self.state.divine_order_55e = self.cmb_divine_order.currentData() or ""
         self.state.primal_order_55e = self.cmb_primal_order.currentData() or ""

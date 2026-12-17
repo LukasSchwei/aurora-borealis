@@ -34,6 +34,7 @@ class SettingsView(QWidget):
     default_overrides_changed = Signal(dict)
     enforce_attunement_changed = Signal(bool)
     short_rest_hit_dice_changed = Signal(bool)
+    allow_multiple_inspiration_changed = Signal(bool)
     theme_changed = Signal(str)
     scale_changed = Signal(float)
     import_custom_folder_requested = Signal()
@@ -174,6 +175,21 @@ class SettingsView(QWidget):
         sr_hint.setContentsMargins(22, 0, 0, 6)
         ov_l.addWidget(self.chk_short_rest_hit_dice)
         ov_l.addWidget(sr_hint)
+
+        self.chk_allow_multiple_inspiration = QCheckBox("Allow Multiple Inspiration Points")
+        self.chk_allow_multiple_inspiration.setStyleSheet("font-weight:bold;")
+        self.chk_allow_multiple_inspiration.stateChanged.connect(
+            self._on_allow_multiple_inspiration_toggled
+        )
+        insp_hint = QLabel(
+            "By default, a character can hold at most 1 Inspiration point (0–1). "
+            "Enable this to track multiple Inspiration points (0–99)."
+        )
+        insp_hint.setObjectName("MutedText")
+        insp_hint.setWordWrap(True)
+        insp_hint.setContentsMargins(22, 0, 0, 6)
+        ov_l.addWidget(self.chk_allow_multiple_inspiration)
+        ov_l.addWidget(insp_hint)
 
         for key, label, desc in RULE_OVERRIDE_SPECS:
             chk = QCheckBox(label)
@@ -331,6 +347,9 @@ class SettingsView(QWidget):
             self.chk_short_rest_hit_dice.setChecked(
                 bool(getattr(config, "short_rest_use_hit_dice", False))
             )
+            self.chk_allow_multiple_inspiration.setChecked(
+                bool(getattr(config, "allow_multiple_inspiration", False))
+            )
             self.chk_auto_updates.setChecked(
                 bool(getattr(config, "auto_check_updates", True))
             )
@@ -374,6 +393,11 @@ class SettingsView(QWidget):
         if self._syncing:
             return
         self.short_rest_hit_dice_changed.emit(bool(state))
+
+    def _on_allow_multiple_inspiration_toggled(self, state: int) -> None:
+        if self._syncing:
+            return
+        self.allow_multiple_inspiration_changed.emit(bool(state))
 
     def _on_auto_updates_toggled(self, state: int) -> None:
         if self._syncing:

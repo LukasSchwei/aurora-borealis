@@ -214,7 +214,7 @@ class CharacterState:
     spell_sources: dict[str, str] = field(default_factory=dict)
     rule_overrides: dict[str, bool] = field(default_factory=dict)
     weapon_masteries: list[str] = field(default_factory=list)
-    heroic_inspiration: bool = False
+    heroic_inspiration: int = 0
     exhaustion_level: int = 0
     divine_order_55e: str = ""
     primal_order_55e: str = ""
@@ -266,6 +266,7 @@ class CharacterState:
     spellbook_notes: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        self.heroic_inspiration = max(0, int(self.heroic_inspiration or 0))
         if self.classes:
             self.sync_from_classes()
         elif self.class_id:

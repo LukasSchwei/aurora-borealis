@@ -619,7 +619,7 @@ class PlayingTabAndPerfTests(unittest.TestCase):
                 self.assertEqual(win.state.concentration_spell_id, "")
                 self.assertEqual(win.state.hit_dice_used, {})
 
-                # Level 20 multicaster (Wizard 18 / Warlock 2): all 9 spell levels + Pact Magic stay on 1 single row and are level color-coded
+                # Level 20 multicaster (Wizard 18 / Warlock 2): all 9 spell levels + Pact Magic stay on 1 single row and only square pips are level color-coded
                 win.state.classes = [ClassLevel("ID_CLASS_WIZARD", 18), ClassLevel("ID_CLASS_WARLOCK", 2)]
                 win.state.sync_from_classes()
                 win._recalculate_and_refresh()
@@ -636,12 +636,12 @@ class PlayingTabAndPerfTests(unittest.TestCase):
                 ]
                 self.assertEqual(len(groups), 10)  # 9 regular + 1 Pact
                 for grp in groups:
-                    lv = str(grp.property("spell_level") or "")
-                    self.assertIn(lv, SPELL_LEVEL_COLORS)
+                    self.assertIsNone(grp.property("spell_level"))
                     pips = [b for b in grp.findChildren(QPushButton) if b.objectName() == "SpellSlotPip"]
                     self.assertTrue(pips)
                     for pip in pips:
-                        self.assertEqual(str(pip.property("spell_level") or ""), lv)
+                        lv = str(pip.property("spell_level") or "")
+                        self.assertIn(lv, SPELL_LEVEL_COLORS)
             finally:
                 win._dirty = False
                 win.screen_stack.setCurrentWidget(win.select_view)

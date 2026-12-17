@@ -268,6 +268,7 @@ class MainWindow(
         self.settings_view.default_overrides_changed.connect(self._on_default_overrides_changed)
         self.settings_view.enforce_attunement_changed.connect(self._on_settings_attunement_changed)
         self.settings_view.short_rest_hit_dice_changed.connect(self._on_settings_short_rest_hit_dice_changed)
+        self.settings_view.allow_multiple_inspiration_changed.connect(self._on_settings_multiple_inspiration_changed)
         self.settings_view.theme_changed.connect(lambda th: self.apply_theme(th, persist=True))
         self.settings_view.scale_changed.connect(lambda sc: self.apply_scale(sc, persist=True))
         self.settings_view.import_custom_folder_requested.connect(self.import_custom_folder)
@@ -275,9 +276,7 @@ class MainWindow(
         self.settings_view.show_duplicates_requested.connect(self.show_duplicates_dialog)
         self.settings_view.reload_content_requested.connect(self.reload_repository)
         self.settings_view.auto_check_updates_changed.connect(self._on_settings_auto_update_changed)
-        self.settings_view.auto_restart_after_update_changed.connect(
-            self._on_settings_auto_restart_changed
-        )
+        self.settings_view.auto_restart_after_update_changed.connect(self._on_settings_auto_restart_changed)
         self.settings_view.check_updates_now_requested.connect(self.check_for_updates_manual)
 
         # Screen 4: 10-Tab Clickable Character Builder

@@ -736,6 +736,7 @@ class _RollPopupToast(QFrame):
         self.setMinimumWidth(290)
         self.setMaximumWidth(380)
         self._reroll_cb: Optional[Callable[[], None]] = None
+        self._insp_reroll_cb: Optional[Callable[[], None]] = None
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -786,6 +787,15 @@ class _RollPopupToast(QFrame):
 
         foot = QHBoxLayout()
         foot.addStretch()
+        self.btn_insp_reroll = QPushButton("Re-roll")
+        self.btn_insp_reroll.setObjectName("CompactCardBtn")
+        self.btn_insp_reroll.setToolTip("Spend 1 Inspiration to Re-roll")
+        apply_button_icon(self.btn_insp_reroll, "sparkles", size=13, fixed_color="#f59e0b")
+        self.btn_insp_reroll.clicked.connect(self._on_insp_reroll_clicked)
+        fit_button(self.btn_insp_reroll)
+        self.btn_insp_reroll.hide()
+        foot.addWidget(self.btn_insp_reroll)
+
         self.btn_reroll = QPushButton("Re-roll")
         self.btn_reroll.setObjectName("CompactCardBtn")
         apply_button_icon(self.btn_reroll, "dice", size=13)
@@ -807,6 +817,10 @@ class _RollPopupToast(QFrame):
         if callable(self._reroll_cb):
             self._reroll_cb()
 
+    def _on_insp_reroll_clicked(self) -> None:
+        if callable(self._insp_reroll_cb):
+            self._insp_reroll_cb()
+
     def reposition(self) -> None:
         p = self.parentWidget()
         if p is None:
@@ -824,13 +838,16 @@ class _RollPopupToast(QFrame):
         label: str,
         res: dict,
         on_reroll: Optional[Callable[[], None]] = None,
+        on_insp_reroll: Optional[Callable[[], None]] = None,
     ) -> None:
         self._reroll_cb = on_reroll
+        self._insp_reroll_cb = on_insp_reroll
         self.btn_reroll.setVisible(callable(on_reroll))
         self.lbl_total.show()
         self.lbl_title.setText(label)
 
         if res.get("auto_fail"):
+            self.btn_insp_reroll.hide()
             self.dice_anim.stop_animation()
             self.dice_anim.hide()
             self._set_nat_style("fumble")
@@ -873,6 +890,16 @@ class _RollPopupToast(QFrame):
         theme = "light" if is_light else "dark"
         accent = "#0f766e" if is_light else "#34d399"
         apply_button_icon(self.btn_reroll, die_icon_name(sides), theme=theme, size=14)
+        has_insp = callable(on_insp_reroll)
+        apply_button_icon(
+            self.btn_insp_reroll,
+            "sparkles",
+            theme=theme,
+            size=14,
+            fixed_color="#d97706" if is_light else "#f59e0b",
+        )
+        self.btn_insp_reroll.setVisible(has_insp)
+        fit_button(self.btn_insp_reroll)
         self.dice_anim.start_roll(
             sides, die_value, nat_state=nat_state, accent_color=accent, is_light=is_light
         )
@@ -883,6 +910,8 @@ class _RollPopupToast(QFrame):
 
     def show_notice(self, title: str, message: str) -> None:
         self._reroll_cb = None
+        self._insp_reroll_cb = None
+        self.btn_insp_reroll.hide()
         self.btn_reroll.hide()
         self.dice_anim.stop_animation()
         self.dice_anim.hide()
@@ -1466,7 +1495,7 @@ class PlayingTabMixin:
         self.btn_play_hp_full.setObjectName("HpQuickBtn")
         self.btn_play_hp_full.clicked.connect(self._restore_play_full_hp)
         fit_button(self.btn_play_hp_full)
-        hp_ctrl.addWidget(self.btn_play_hp_full, 0)
+        hp_ctrl.addWidget(self.btn_play_hp_full, 1)
         hp_l.addLayout(hp_ctrl)
         row1.addWidget(hp_box, 1)
 
@@ -1525,10 +1554,18 @@ class PlayingTabMixin:
         rest_col.setSpacing(4)
         rest_row = QHBoxLayout()
         rest_row.setSpacing(6)
-        self.btn_play_inspiration = QPushButton("Inspiration: Off")
-        self.btn_play_inspiration.setCheckable(True)
+        self.btn_play_insp_minus = QPushButton("-")
+        self.btn_play_insp_minus.setObjectName("TableStepperBtn")
+        self.btn_play_insp_minus.setToolTip("Spend 1 Inspiration")
+        self.btn_play_insp_minus.clicked.connect(lambda: self._adjust_play_inspiration(-1))
+        self.btn_play_inspiration = QPushButton("Inspiration: 0")
         self.btn_play_inspiration.setProperty("compact", True)
-        self.btn_play_inspiration.clicked.connect(self._on_play_inspiration_toggled)
+        apply_button_icon(self.btn_play_inspiration, "sparkles", size=14)
+        self.btn_play_inspiration.clicked.connect(self._on_play_inspiration_clicked)
+        self.btn_play_insp_plus = QPushButton("+")
+        self.btn_play_insp_plus.setObjectName("TableStepperBtn")
+        self.btn_play_insp_plus.setToolTip("Add 1 Inspiration")
+        self.btn_play_insp_plus.clicked.connect(lambda: self._adjust_play_inspiration(1))
         self.btn_play_short_rest = QPushButton("Short Rest")
         self.btn_play_short_rest.setProperty("compact", True)
         apply_button_icon(self.btn_play_short_rest, "sun", size=14)
@@ -1541,7 +1578,9 @@ class PlayingTabMixin:
             "Long Rest: restores Full HP, clears Temp HP, all Spell & Pact slots, and half Hit Dice"
         )
         self.btn_play_long_rest.clicked.connect(self._perform_long_rest)
+        rest_row.addWidget(self.btn_play_insp_minus)
         rest_row.addWidget(self.btn_play_inspiration)
+        rest_row.addWidget(self.btn_play_insp_plus)
         rest_row.addWidget(self.btn_play_short_rest)
         rest_row.addWidget(self.btn_play_long_rest)
         rest_col.addLayout(rest_row)
@@ -1786,10 +1825,10 @@ class PlayingTabMixin:
         self.play_right_tabs = QTabWidget()
         self.play_right_tabs.setElideMode(Qt.TextElideMode.ElideNone)
         self.play_right_tabs.setUsesScrollButtons(True)
-        self.play_right_tabs.addTab(self._build_play_spells_subtab(), "Spellbook && Tracking")
-        self.play_right_tabs.addTab(self._build_play_actions_subtab(), "Actions && Attacks")
-        self.play_right_tabs.addTab(self._build_play_inventory_subtab(), "Inventory && Gear")
-        self.play_right_tabs.addTab(self._build_play_features_subtab(), "Features && Notes")
+        self.play_right_tabs.addTab(self._build_play_spells_subtab(), "Spellbook")
+        self.play_right_tabs.addTab(self._build_play_actions_subtab(), "Actions")
+        self.play_right_tabs.addTab(self._build_play_inventory_subtab(), "Inventory")
+        self.play_right_tabs.addTab(self._build_play_features_subtab(), "Features")
 
         body_split.addWidget(self.play_right_tabs)
         body_split.setSizes([340, 1025])
@@ -2475,13 +2514,22 @@ class PlayingTabMixin:
         fit_button(self.btn_play_init)
         self._sync_play_vital_pill_widths()
 
-        insp = bool(self.state.heroic_inspiration)
-        self.btn_play_inspiration.setChecked(insp)
-        self.btn_play_inspiration.setText("Inspiration: On" if insp else "Inspiration: Off")
-        self.btn_play_inspiration.setObjectName("PrimaryBtn" if insp else "")
+        multi_insp = bool(getattr(self.config, "allow_multiple_inspiration", False))
+        max_insp = 99 if multi_insp else 1
+        insp_cnt = max(0, min(max_insp, int(self.state.heroic_inspiration or 0)))
+        theme = str(getattr(self.config, "theme", "dark")).lower()
+        self.btn_play_inspiration.setText(f"Inspiration: {insp_cnt}")
+        self.btn_play_inspiration.setObjectName("PrimaryBtn" if insp_cnt > 0 else "")
         self.btn_play_inspiration.style().unpolish(self.btn_play_inspiration)
         self.btn_play_inspiration.style().polish(self.btn_play_inspiration)
+        apply_button_icon(self.btn_play_inspiration, "sparkles", theme=theme, size=14)
         fit_button(self.btn_play_inspiration)
+        if hasattr(self, "btn_play_insp_minus"):
+            self.btn_play_insp_minus.setVisible(multi_insp)
+            self.btn_play_insp_minus.setEnabled(insp_cnt > 0)
+        if hasattr(self, "btn_play_insp_plus"):
+            self.btn_play_insp_plus.setVisible(multi_insp)
+            self.btn_play_insp_plus.setEnabled(insp_cnt < max_insp)
 
         ds_s = max(0, min(3, int(self.state.death_save_successes or 0)))
         ds_f = max(0, min(3, int(self.state.death_save_failures or 0)))
@@ -2757,7 +2805,6 @@ class PlayingTabMixin:
         for lvl, (avail, total) in sorted(regular.items()):
             box = QFrame()
             box.setObjectName("SpellSlotGroup")
-            box.setProperty("spell_level", str(lvl))
             box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             bl = QHBoxLayout(box)
             bl.setContentsMargins(5, 2, 5, 2)
@@ -2787,12 +2834,12 @@ class PlayingTabMixin:
         if pact_total > 0:
             box = QFrame()
             box.setObjectName("SpellSlotGroup")
-            box.setProperty("spell_level", str(pact_lvl))
             box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             bl = QHBoxLayout(box)
             bl.setContentsMargins(5, 2, 5, 2)
             bl.setSpacing(2)
-            lbl_p = QLabel(f"<b>Pact L{pact_lvl}</b>")
+            lbl_p = QLabel(f"Pact L{pact_lvl}")
+            lbl_p.setObjectName("AccentText")
             bl.addWidget(lbl_p)
             for idx in range(pact_total):
                 is_avail = idx < pact_avail
@@ -4029,16 +4076,40 @@ class PlayingTabMixin:
         self._mark_dirty()
         self._sync_playing_live_only()
 
-    def _on_play_inspiration_toggled(self, checked: bool) -> None:
-        if self._updating:
-            return
-        self.state.heroic_inspiration = bool(checked)
+    def _on_settings_multiple_inspiration_changed(self, enabled: bool) -> None:
+        self.config.allow_multiple_inspiration = bool(enabled)
+        self._save_config()
+        if not self.config.allow_multiple_inspiration and int(self.state.heroic_inspiration or 0) > 1:
+            self.state.heroic_inspiration = 1
+        self._sync_playing_live_only()
+
+    def _adjust_play_inspiration(self, delta: int) -> None:
+        max_insp = 99 if bool(getattr(self.config, "allow_multiple_inspiration", False)) else 1
+        cur_val = max(0, int(self.state.heroic_inspiration or 0))
+        new_val = max(0, min(max_insp, cur_val + int(delta)))
+        self.state.heroic_inspiration = new_val
         self._mark_dirty()
         self._sync_playing_live_only()
         if hasattr(self, "chk_heroic_inspiration"):
             self._updating = True
-            self.chk_heroic_inspiration.setChecked(bool(checked))
+            self.chk_heroic_inspiration.setChecked(new_val > 0)
             self._updating = False
+
+    def _on_play_inspiration_clicked(self) -> None:
+        if self._updating:
+            return
+        if bool(getattr(self.config, "allow_multiple_inspiration", False)):
+            self._adjust_play_inspiration(1)
+        else:
+            cur_val = max(0, int(self.state.heroic_inspiration or 0))
+            self._adjust_play_inspiration(-cur_val if cur_val > 0 else 1)
+
+    def _on_play_inspiration_toggled(self, checked: bool) -> None:
+        if self._updating:
+            return
+        cur_val = max(0, int(self.state.heroic_inspiration or 0))
+        target = max(1, cur_val) if checked else 0
+        self._adjust_play_inspiration(target - cur_val)
 
     def _on_play_death_saves_changed(self) -> None:
         if self._updating:
@@ -4660,12 +4731,25 @@ class PlayingTabMixin:
             f"<b>{shown_total}</b> <span style='color:#9aa0a6;'>{html.escape(str(shown_detail))}</span>{nat}{note_html}"
         )
         if hasattr(self, "play_roll_popup"):
+            def _do_insp_reroll() -> None:
+                if int(self.state.heroic_inspiration or 0) <= 0:
+                    return
+                self._adjust_play_inspiration(-1)
+                self._append_play_log(
+                    f"Spent 1 Inspiration to re-roll <b>{html.escape(label)}</b>."
+                )
+                self._roll_and_log(
+                    label, expr, ignore_adv=ignore_adv, roll_kind=roll_kind, ability=ability
+                )
+
+            has_insp = int(self.state.heroic_inspiration or 0) > 0
             self.play_roll_popup.show_roll(
                 label,
                 res,
                 on_reroll=lambda: self._roll_and_log(
                     label, expr, ignore_adv=ignore_adv, roll_kind=roll_kind, ability=ability
                 ),
+                on_insp_reroll=_do_insp_reroll if has_insp else None,
             )
         return res
 

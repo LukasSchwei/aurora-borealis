@@ -416,16 +416,26 @@ class V1019FeaturesTests(unittest.TestCase):
                 for p in win.play_vital_pills:
                     self.assertEqual(p.width(), p.height())
 
-                # Spell level color coding matches SPELL_LEVEL_COLORS in stylesheet
+                # Playing sub-tabs use short clean labels
+                tab_titles = [
+                    win.play_right_tabs.tabText(i)
+                    for i in range(win.play_right_tabs.count())
+                ]
+                self.assertEqual(tab_titles, ["Spellbook", "Actions", "Inventory", "Features"])
+
+                # Wider Full button
+                self.assertGreaterEqual(win.btn_play_hp_full.width(), 58)
+
+                # Spell level color coding applies ONLY to square SpellSlotPip buttons, not SpellSlotGroup
                 from aurora_borealis.ui.styles import get_stylesheet
                 from aurora_borealis.ui.widgets.item_icons import SPELL_LEVEL_COLORS, spell_level_colors
 
                 qss = get_stylesheet("dark", 1.0)
+                self.assertNotIn("QFrame#SpellSlotGroup[spell_level=", qss)
                 for lv in range(1, 10):
                     fg, bg = spell_level_colors(lv)
                     self.assertEqual((fg, bg), SPELL_LEVEL_COLORS[str(lv)])
-                    self.assertIn(f'QFrame#SpellSlotGroup[spell_level="{lv}"]', qss)
-                    self.assertIn(f"background-color: {bg};", qss)
+                    self.assertIn(f'QPushButton#SpellSlotPip[spell_level="{lv}"]', qss)
                     self.assertIn(f'QPushButton#SpellSlotPip[spell_level="{lv}"][available="true"]', qss)
                 win.spn_play_hp_amount.setValue(12)  # consumes 8 temp + 4 real HP
                 win.spn_play_heal_amount.setValue(3)
@@ -498,6 +508,94 @@ class V1019FeaturesTests(unittest.TestCase):
                 self.assertIn("Companion", btn2.toolTip())
                 btn2.click()
                 self.assertEqual(len(comp_hits), 2)
+            finally:
+                win.screen_stack.setCurrentWidget(win.select_view)
+                win._dirty = False
+                win.close()
+
+    def test_07_numeric_multi_inspiration_and_popup_inspiration_reroll(self) -> None:
+        from aurora_borealis.config import load_config
+        from aurora_borealis.persistence import load_dnd5e, save_dnd5e
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            win = self._make_win(root)
+            try:
+                win.state = CharacterState(
+                    name="Insp Hero",
+                    race_id="ID_RACE_HUMAN",
+                    classes=[ClassLevel("ID_CLASS_FIGHTER", 3)],
+                    class_id="ID_CLASS_FIGHTER",
+                    level=3,
+                )
+                win._recalculate_and_refresh()
+                win.resize(1380, 860)
+                win.show()
+                win.show_builder()
+                win._switch_builder_tab(10)
+                self.app.processEvents()
+
+                # Default single-point inspiration mode (0 <-> 1)
+                self.assertFalse(win.config.allow_multiple_inspiration)
+                self.assertEqual(win.btn_play_inspiration.text(), "Inspiration: 0")
+                self.assertEqual(win.btn_play_inspiration.property("_aurora_icon_name"), "sparkles")
+                self.assertTrue(win.btn_play_insp_minus.isHidden())
+                self.assertTrue(win.btn_play_insp_plus.isHidden())
+
+                # Roll without inspiration -> Inspiration Re-roll button is hidden
+                win._roll_and_log("Perception", "1d20+2", roll_kind="skill", ability="wisdom", rng=_FixedRng([8]))
+                self.assertFalse(win.play_roll_popup.isHidden())
+                self.assertTrue(win.play_roll_popup.btn_reroll.isVisible())
+                self.assertTrue(win.play_roll_popup.btn_insp_reroll.isHidden())
+
+                # Toggle inspiration on (1) -> Inspiration Re-roll button appears with sparkles icon
+                win.btn_play_inspiration.click()
+                self.assertEqual(win.state.heroic_inspiration, 1)
+                self.assertEqual(win.btn_play_inspiration.text(), "Inspiration: 1")
+                win._roll_and_log("Perception", "1d20+2", roll_kind="skill", ability="wisdom", rng=_FixedRng([5]))
+                self.assertFalse(win.play_roll_popup.btn_insp_reroll.isHidden())
+                self.assertEqual(win.play_roll_popup.btn_insp_reroll.text(), "Re-roll")
+                self.assertEqual(win.play_roll_popup.btn_insp_reroll.property("_aurora_icon_name"), "sparkles")
+
+                # Clicking Inspiration Re-roll spends 1 inspiration, rerolls, and hides button when 0 left
+                win.play_roll_popup.btn_insp_reroll.click()
+                self.assertEqual(win.state.heroic_inspiration, 0)
+                self.assertEqual(win.btn_play_inspiration.text(), "Inspiration: 0")
+                self.assertTrue(win.play_roll_popup.btn_insp_reroll.isHidden())
+                self.assertTrue(any("Spent 1 Inspiration" in line for line in win._play_roll_history))
+
+                # Enable Allow Multiple Inspiration Points in Settings
+                win.settings_view.chk_allow_multiple_inspiration.setChecked(True)
+                self.assertTrue(win.config.allow_multiple_inspiration)
+                self.assertTrue(load_config(root / "config.json").allow_multiple_inspiration)
+                self.assertFalse(win.btn_play_insp_minus.isHidden())
+                self.assertFalse(win.btn_play_insp_plus.isHidden())
+
+                # Stack up to 3 inspiration points
+                win.btn_play_insp_plus.click()
+                win.btn_play_insp_plus.click()
+                win.btn_play_inspiration.click()
+                self.assertEqual(win.state.heroic_inspiration, 3)
+                self.assertEqual(win.btn_play_inspiration.text(), "Inspiration: 3")
+
+                # XML save & load preserves numeric inspiration count
+                save_path = root / "chars" / "insp_hero.dnd5e"
+                save_dnd5e(win.state, win.repo, win.computed, save_path)
+                loaded = load_dnd5e(save_path, win.repo)
+                self.assertEqual(loaded.heroic_inspiration, 3)
+
+                # Inspiration reroll spends 1 (3 -> 2) and keeps Inspiration Re-roll visible
+                win._roll_and_log("Attack", "1d20+5", roll_kind="attack", rng=_FixedRng([7]))
+                self.assertFalse(win.play_roll_popup.btn_insp_reroll.isHidden())
+                win.play_roll_popup.btn_insp_reroll.click()
+                self.assertEqual(win.state.heroic_inspiration, 2)
+                self.assertFalse(win.play_roll_popup.btn_insp_reroll.isHidden())
+
+                # Disabling Allow Multiple Inspiration clamps back to 1
+                win.settings_view.chk_allow_multiple_inspiration.setChecked(False)
+                self.assertEqual(win.state.heroic_inspiration, 1)
+                self.assertEqual(win.btn_play_inspiration.text(), "Inspiration: 1")
+                self.assertTrue(win.btn_play_insp_minus.isHidden())
             finally:
                 win.screen_stack.setCurrentWidget(win.select_view)
                 win._dirty = False
