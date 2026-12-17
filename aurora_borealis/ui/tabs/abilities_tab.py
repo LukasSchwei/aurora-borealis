@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...models import ABILITIES
+from ..icons import apply_button_icon
 from ..widgets.item_icons import _fmt_mod
 
 POINT_BUY_COSTS = {8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9}
@@ -62,8 +63,10 @@ class AbilitiesTabMixin:
         for row, ab in enumerate(ABILITIES, start=1):
             grid.addWidget(QLabel(ab.capitalize()), row, 0)
             ctrl_box = QHBoxLayout()
-            btn_m = QPushButton("-")
+            btn_m = QPushButton("")
             btn_m.setObjectName("StepperBtn")
+            btn_m.setToolTip(f"Decrease {ab.capitalize()}")
+            apply_button_icon(btn_m, "minus", size=13)
             spn = QSpinBox()
             spn.setObjectName("StepperSpin")
             spn.setRange(8, 15)
@@ -71,8 +74,10 @@ class AbilitiesTabMixin:
             spn.setAlignment(Qt.AlignmentFlag.AlignCenter)
             spn.setFixedWidth(68)
             spn.valueChanged.connect(self._on_ability_changed)
-            btn_p = QPushButton("+")
+            btn_p = QPushButton("")
             btn_p.setObjectName("StepperBtn")
+            btn_p.setToolTip(f"Increase {ab.capitalize()}")
+            apply_button_icon(btn_p, "plus", size=13)
             btn_m.clicked.connect(lambda _=False, a=ab: self._step_ability(a, -1))
             btn_p.clicked.connect(lambda _=False, a=ab: self._step_ability(a, 1))
             ctrl_box.addWidget(btn_m)

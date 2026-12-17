@@ -258,8 +258,9 @@ class HomebrewEditorWidget(QWidget):
         self.cmb_template.addItem("Blank Feat", "")
         for tkey, (tlabel, _spec) in HOMEBREW_STARTER_TEMPLATES.items():
             self.cmb_template.addItem(tlabel, tkey)
-        btn_add = QPushButton("+ New Element")
+        btn_add = QPushButton("New Element")
         btn_add.setObjectName("PrimaryBtn")
+        apply_button_icon(btn_add, "plus", theme=self._theme, size=14)
         btn_add.clicked.connect(self._add_element_from_picker)
         tpl_col.addWidget(self.cmb_template)
         tpl_col.addWidget(btn_add)

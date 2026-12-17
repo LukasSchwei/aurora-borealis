@@ -556,6 +556,16 @@ class V1019FeaturesTests(unittest.TestCase):
                 self.assertFalse(win.play_roll_popup.btn_insp_reroll.isHidden())
                 self.assertEqual(win.play_roll_popup.btn_insp_reroll.text(), "Re-roll")
                 self.assertEqual(win.play_roll_popup.btn_insp_reroll.property("_aurora_icon_name"), "sparkles")
+                self.assertEqual(win.play_roll_popup.btn_insp_reroll.property("_aurora_icon_color"), "")
+                self.assertEqual(win.play_roll_popup.btn_close.property("_aurora_icon_name"), "x")
+                self.assertEqual(win.play_roll_popup.btn_close.text(), "")
+                self.assertEqual(win.btn_play_insp_minus.property("_aurora_icon_name"), "minus")
+                self.assertEqual(win.btn_play_insp_plus.property("_aurora_icon_name"), "plus")
+                self.assertEqual(win.btn_play_insp_minus.text(), "")
+                self.assertEqual(win.btn_play_insp_plus.text(), "")
+                self.assertEqual(win.btn_save.property("_aurora_icon_name"), "save")
+                self.assertNotIn("•", win.btn_save.text())
+                self.assertNotIn("✓", win.btn_save.text())
 
                 # Clicking Inspiration Re-roll spends 1 inspiration, rerolls, and hides button when 0 left
                 win.play_roll_popup.btn_insp_reroll.click()
@@ -596,6 +606,22 @@ class V1019FeaturesTests(unittest.TestCase):
                 self.assertEqual(win.state.heroic_inspiration, 1)
                 self.assertEqual(win.btn_play_inspiration.text(), "Inspiration: 1")
                 self.assertTrue(win.btn_play_insp_minus.isHidden())
+
+                # Spell slot pips use custom SVG circle/diamond icons instead of glyph text
+                win.state.classes = [ClassLevel("ID_CLASS_WIZARD", 3)]
+                win.state.class_id = "ID_CLASS_WIZARD"
+                win.state.sync_from_classes()
+                win._recalculate_and_refresh()
+                self.app.processEvents()
+                pips = [b for b in win.play_slots_box.findChildren(QPushButton) if b.objectName() == "SpellSlotPip"]
+                self.assertGreater(len(pips), 0)
+                for pip in pips:
+                    self.assertEqual(pip.text(), "")
+                    self.assertIn(
+                        pip.property("_aurora_icon_name"),
+                        ("circle-filled", "circle-outline", "diamond-filled", "diamond-outline"),
+                    )
+                    self.assertFalse(pip.icon().isNull())
             finally:
                 win.screen_stack.setCurrentWidget(win.select_view)
                 win._dirty = False

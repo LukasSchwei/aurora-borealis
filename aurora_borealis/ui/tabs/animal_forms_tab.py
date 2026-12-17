@@ -28,6 +28,7 @@ from ...animal_forms import (
     is_form_eligible,
     render_animal_form_html,
 )
+from ..icons import apply_button_icon
 from ..dialogs import CustomAnimalFormDialog
 from ..ui_helpers import fit_button
 
@@ -70,14 +71,16 @@ class AnimalFormsTabMixin:
 
         af_btns = QHBoxLayout()
         af_btns.setSpacing(6)
-        self.btn_add_animal_form = QPushButton("+ Add Known Form")
+        self.btn_add_animal_form = QPushButton("Add Known Form")
         self.btn_add_animal_form.setObjectName("PrimaryBtn")
+        apply_button_icon(self.btn_add_animal_form, "plus", size=14)
         self.btn_add_animal_form.clicked.connect(self._add_selected_animal_form)
         self.btn_rem_animal_form = QPushButton("Remove Form")
         self.btn_rem_animal_form.clicked.connect(self._remove_selected_animal_form)
         self.btn_toggle_active_form = QPushButton("Activate / Revert Wild Shape")
         self.btn_toggle_active_form.clicked.connect(self._toggle_active_animal_form)
-        self.btn_custom_animal_form = QPushButton("+ Custom Form")
+        self.btn_custom_animal_form = QPushButton("Custom Form")
+        apply_button_icon(self.btn_custom_animal_form, "plus", size=14)
         self.btn_custom_animal_form.clicked.connect(self._create_custom_animal_form)
         self.btn_edit_custom_animal_form = QPushButton("Edit Custom")
         self.btn_edit_custom_animal_form.clicked.connect(self._edit_selected_custom_animal_form)

@@ -433,8 +433,9 @@ class LevelUpWizardDialog(QDialog):
         self.tbl_spell_catalog.cellDoubleClicked.connect(lambda _r, _c: self._add_wizard_spell())
         cbl.addWidget(self.tbl_spell_catalog, 1)
 
-        self.btn_add_spell = QPushButton("+ Learn / Add Spell")
+        self.btn_add_spell = QPushButton("Learn / Add Spell")
         self.btn_add_spell.setObjectName("PrimaryBtn")
+        apply_button_icon(self.btn_add_spell, "plus", size=14)
         self.btn_add_spell.clicked.connect(self._add_wizard_spell)
         cbl.addWidget(self.btn_add_spell)
 

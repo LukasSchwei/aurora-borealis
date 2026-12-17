@@ -190,7 +190,7 @@ class CompanionEditorView(QWidget):
         self.lbl_badge = QLabel("Companion")
         self.lbl_badge.setObjectName("RulesetPill")
 
-        self.btn_save = QPushButton("• Unsaved")
+        self.btn_save = QPushButton("Unsaved")
         self.btn_save.setObjectName("SaveStatusBtn")
         self.btn_save.setProperty("save_state", "unsaved")
         self.btn_save.setToolTip("Unsaved changes — click to save (.dndcomp)")
@@ -800,7 +800,7 @@ class CompanionEditorView(QWidget):
         if not hasattr(self, "btn_save"):
             return
         if status == "unsaved":
-            text = label if label is not None else "• Unsaved"
+            text = label if label is not None else "Unsaved"
             tip = "Unsaved changes — click to save (.dndcomp)"
             icon_name = "save"
         elif status == "saved_flash":

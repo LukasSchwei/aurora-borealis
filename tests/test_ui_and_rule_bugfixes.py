@@ -1368,8 +1368,8 @@ class UiAndRuleBugfixTests(unittest.TestCase):
             win.toggle_theme()
             self.assertEqual(win.title_bar.btn_theme.property("_aurora_icon_name"), "sun")
 
-            # Verify zero emoji glyphs remain on any QPushButton across views
-            forbidden_glyphs = set("☀☾★☆🐾🎲⚙⬆✦⚔🛡🗑↻←→✓⚠")
+            # Verify zero emoji or icon glyphs remain on any QPushButton across views
+            forbidden_glyphs = set("☀☾★☆🐾🎲⚙⬆✦⚔🛡🗑↻←→✓⚠×●○◆◇")
             st = CharacterState(name="Aria", classes=[ClassLevel("ID_CLS_WIZ", 1)])
             st.sync_from_classes()
             wiz = LevelUpWizardDialog(st, repo, RulesEngine(repo), parent=win)

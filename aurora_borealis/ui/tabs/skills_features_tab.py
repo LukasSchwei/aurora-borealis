@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..icons import apply_button_icon
 from ..ui_helpers import configure_dropdown_combo
 from ..widgets.item_icons import _fmt_mod
 from ...models import ABILITIES, ABILITY_ABBR
@@ -193,7 +194,8 @@ class SkillsFeaturesTabMixin:
         ):
             self.cmb_manual_prof.addItem(p_opt)
         configure_dropdown_combo(self.cmb_manual_prof, max_visible=12)
-        btn_add_mp = QPushButton("+ Add Prof")
+        btn_add_mp = QPushButton("Add Prof")
+        apply_button_icon(btn_add_mp, "plus", size=14)
         btn_add_mp.clicked.connect(self._add_manual_proficiency)
         btn_rem_mp = QPushButton("Remove")
         btn_rem_mp.clicked.connect(self._remove_manual_proficiency)

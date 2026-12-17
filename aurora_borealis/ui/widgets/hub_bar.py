@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
 )
 
-from ..icons import apply_button_icon
+from ..icons import apply_button_icon, svg_file_pixmap
 
 
 def build_hub_tab_bar(win) -> QFrame:
@@ -30,7 +30,7 @@ def build_hub_tab_bar(win) -> QFrame:
     hub_badge.setFixedSize(24, 24)
     hub_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
     if win._icon_path.is_file():
-        hub_badge.setPixmap(QIcon(str(win._icon_path)).pixmap(24, 24))
+        hub_badge.setPixmap(svg_file_pixmap(win._icon_path, 24))
     hub_brand = QLabel("Aurora Borealis")
     hub_brand.setObjectName("WindowTitleText")
     hub_l.addWidget(hub_badge)
@@ -101,10 +101,11 @@ def build_builder_top_bar(win) -> QScrollArea:
     apply_button_icon(win.btn_level_up, "arrow-up-circle", size=15)
     win.btn_level_up.clicked.connect(win.open_level_up_wizard)
 
-    win.btn_save = QPushButton("• Unsaved")
+    win.btn_save = QPushButton("Unsaved")
     win.btn_save.setObjectName("SaveStatusBtn")
     win.btn_save.setProperty("save_state", "unsaved")
     win.btn_save.setToolTip("Unsaved changes — click to save (Ctrl+S)")
+    apply_button_icon(win.btn_save, "save", size=14)
     win.btn_save.clicked.connect(win.save_character)
 
     win.export_split_group = QFrame()

@@ -38,21 +38,25 @@ class LibraryIOMixin(UpdaterMixin):
         if not hasattr(self, "btn_save"):
             return
         if status == "unsaved":
-            text = label if label is not None else "• Unsaved"
+            text = label if label is not None else "Unsaved"
             tip = "Unsaved changes — click to save (Ctrl+S)"
+            icon_name = "save"
         elif status == "saved_flash":
-            text = label if label is not None else "✓ Saved!"
+            text = label if label is not None else "Saved!"
             tip = "Saved!"
+            icon_name = "check"
         else:
             status = "saved"
-            text = label if label is not None else "✓ Saved"
+            text = label if label is not None else "Saved"
             tip = "All changes saved (Ctrl+S)"
-        self.btn_save.setIcon(QIcon())
+            icon_name = "check"
         self.btn_save.setText(text)
         self.btn_save.setToolTip(tip)
         self.btn_save.setProperty("save_state", status)
         self.btn_save.style().unpolish(self.btn_save)
         self.btn_save.style().polish(self.btn_save)
+        theme = str(getattr(getattr(self, "config", None), "theme", "dark") or "dark")
+        apply_button_icon(self.btn_save, icon_name, theme=theme, size=14)
         fit_button(self.btn_save)
 
     def _show_saved_feedback(self) -> None:
@@ -444,7 +448,7 @@ class LibraryIOMixin(UpdaterMixin):
             for cat_tab in (self.tab_race, self.tab_class, self.tab_background):
                 cat_tab.reset_view()
             self._dirty = False
-            self._set_save_status("saved", "✓ Saved")
+            self._set_save_status("saved", "Saved")
             self._recalculate_and_refresh()
             self._switch_builder_tab(0)
             self.show_builder()

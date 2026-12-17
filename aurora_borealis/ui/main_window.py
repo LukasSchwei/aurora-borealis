@@ -35,6 +35,7 @@ from .icons import (
     apply_button_icon,
     build_app_icon,
     install_aurora_proxy_style,
+    make_icon_button,
     refresh_themed_icons,
     set_aurora_proxy_theme,
 )
@@ -675,8 +676,7 @@ class MainWindow(
         clw = QHBoxLayout()
         clw.setContentsMargins(0, 0, 0, 0)
         clw.addWidget(QLabel("Character Level:"))
-        btn_lvl_m = QPushButton("-")
-        btn_lvl_m.setObjectName("StepperBtn")
+        btn_lvl_m = make_icon_button("minus", object_name="StepperBtn", tooltip="Decrease Level", size=13)
         btn_lvl_m.clicked.connect(lambda: self.spn_level.setValue(max(1, self.spn_level.value() - 1)))
         self.spn_level = QSpinBox()
         self.spn_level.setObjectName("StepperSpin")
@@ -685,8 +685,7 @@ class MainWindow(
         self.spn_level.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.spn_level.setFixedWidth(68)
         self.spn_level.valueChanged.connect(self._on_level_changed)
-        btn_lvl_p = QPushButton("+")
-        btn_lvl_p.setObjectName("StepperBtn")
+        btn_lvl_p = make_icon_button("plus", object_name="StepperBtn", tooltip="Increase Level", size=13)
         btn_lvl_p.clicked.connect(lambda: self.spn_level.setValue(min(20, self.spn_level.value() + 1)))
         self.btn_class_level_up = QPushButton("Level Up Wizard")
         apply_button_icon(self.btn_class_level_up, "arrow-up-circle", size=15)
@@ -709,7 +708,7 @@ class MainWindow(
 
         mc_add_row = QHBoxLayout()
         self.cmb_add_multiclass = QComboBox()
-        self.btn_add_multiclass = QPushButton("+ Add Multiclass")
+        self.btn_add_multiclass = make_icon_button("plus", "Add Multiclass", size=14)
         self.btn_add_multiclass.clicked.connect(self._on_add_multiclass_clicked)
         mc_add_row.addWidget(self.cmb_add_multiclass, 1)
         mc_add_row.addWidget(self.btn_add_multiclass)

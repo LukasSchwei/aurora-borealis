@@ -82,7 +82,7 @@ from ...pdf_export import (
 from ...rules_55e import WEAPON_MASTERY_DESCRIPTIONS, get_weapon_mastery
 from ..icons import apply_button_icon, refresh_themed_icons, svg_pixmap
 from ..ui_helpers import clear_layout_widgets, clear_table_cell_widgets, configure_dropdown_combo, ensure_widgets_fit, fit_button
-from ..widgets.item_icons import _fmt_mod, _item_rarity_info, _spell_level_icon
+from ..widgets.item_icons import _fmt_mod, _item_rarity_info, _spell_level_icon, spell_level_colors
 
 STANDARD_CONDITIONS: tuple[str, ...] = (
     "Blinded",
@@ -752,9 +752,10 @@ class _RollPopupToast(QFrame):
         self.lbl_title = QLabel("Roll")
         self.lbl_title.setObjectName("TitleText")
         self.lbl_title.setWordWrap(True)
-        self.btn_close = QPushButton("×")
+        self.btn_close = QPushButton("")
         self.btn_close.setObjectName("CompactCardBtn")
         self.btn_close.setToolTip("Dismiss")
+        apply_button_icon(self.btn_close, "x", size=12)
         self.btn_close.clicked.connect(self.hide)
         fit_button(self.btn_close)
         hdr.addWidget(self.lbl_title, 1)
@@ -790,7 +791,7 @@ class _RollPopupToast(QFrame):
         self.btn_insp_reroll = QPushButton("Re-roll")
         self.btn_insp_reroll.setObjectName("CompactCardBtn")
         self.btn_insp_reroll.setToolTip("Spend 1 Inspiration to Re-roll")
-        apply_button_icon(self.btn_insp_reroll, "sparkles", size=13, fixed_color="#f59e0b")
+        apply_button_icon(self.btn_insp_reroll, "sparkles", size=13)
         self.btn_insp_reroll.clicked.connect(self._on_insp_reroll_clicked)
         fit_button(self.btn_insp_reroll)
         self.btn_insp_reroll.hide()
@@ -889,15 +890,10 @@ class _RollPopupToast(QFrame):
         is_light = bool(cfg and str(getattr(cfg, "theme", "dark")).lower() == "light")
         theme = "light" if is_light else "dark"
         accent = "#0f766e" if is_light else "#34d399"
+        apply_button_icon(self.btn_close, "x", theme=theme, size=12)
         apply_button_icon(self.btn_reroll, die_icon_name(sides), theme=theme, size=14)
         has_insp = callable(on_insp_reroll)
-        apply_button_icon(
-            self.btn_insp_reroll,
-            "sparkles",
-            theme=theme,
-            size=14,
-            fixed_color="#d97706" if is_light else "#f59e0b",
-        )
+        apply_button_icon(self.btn_insp_reroll, "sparkles", theme=theme, size=14)
         self.btn_insp_reroll.setVisible(has_insp)
         fit_button(self.btn_insp_reroll)
         self.dice_anim.start_roll(
@@ -911,6 +907,10 @@ class _RollPopupToast(QFrame):
     def show_notice(self, title: str, message: str) -> None:
         self._reroll_cb = None
         self._insp_reroll_cb = None
+        win = self.window()
+        cfg = getattr(win, "config", None)
+        theme = "light" if (cfg and str(getattr(cfg, "theme", "dark")).lower() == "light") else "dark"
+        apply_button_icon(self.btn_close, "x", theme=theme, size=12)
         self.btn_insp_reroll.hide()
         self.btn_reroll.hide()
         self.dice_anim.stop_animation()
@@ -1554,17 +1554,19 @@ class PlayingTabMixin:
         rest_col.setSpacing(4)
         rest_row = QHBoxLayout()
         rest_row.setSpacing(6)
-        self.btn_play_insp_minus = QPushButton("-")
+        self.btn_play_insp_minus = QPushButton("")
         self.btn_play_insp_minus.setObjectName("TableStepperBtn")
         self.btn_play_insp_minus.setToolTip("Spend 1 Inspiration")
+        apply_button_icon(self.btn_play_insp_minus, "minus", size=11)
         self.btn_play_insp_minus.clicked.connect(lambda: self._adjust_play_inspiration(-1))
         self.btn_play_inspiration = QPushButton("Inspiration: 0")
         self.btn_play_inspiration.setProperty("compact", True)
         apply_button_icon(self.btn_play_inspiration, "sparkles", size=14)
         self.btn_play_inspiration.clicked.connect(self._on_play_inspiration_clicked)
-        self.btn_play_insp_plus = QPushButton("+")
+        self.btn_play_insp_plus = QPushButton("")
         self.btn_play_insp_plus.setObjectName("TableStepperBtn")
         self.btn_play_insp_plus.setToolTip("Add 1 Inspiration")
+        apply_button_icon(self.btn_play_insp_plus, "plus", size=11)
         self.btn_play_insp_plus.clicked.connect(lambda: self._adjust_play_inspiration(1))
         self.btn_play_short_rest = QPushButton("Short Rest")
         self.btn_play_short_rest.setProperty("compact", True)
@@ -2042,8 +2044,9 @@ class PlayingTabMixin:
         apply_button_icon(self.btn_play_roll_spell_dmg, "dice", size=14)
         self.btn_play_roll_spell_dmg.clicked.connect(self._roll_selected_spell_dice)
         fit_button(self.btn_play_roll_spell_dmg)
-        self.btn_play_add_selected = QPushButton("+ Add Spell")
+        self.btn_play_add_selected = QPushButton("Add Spell")
         self.btn_play_add_selected.setObjectName("PrimaryBtn")
+        apply_button_icon(self.btn_play_add_selected, "plus", size=14)
         self.btn_play_add_selected.clicked.connect(self._add_selected_drawer_spell)
         fit_button(self.btn_play_add_selected)
         self.btn_play_add_selected.hide()
@@ -2160,8 +2163,9 @@ class PlayingTabMixin:
         self.cmb_play_tracker_reset.addItem("Short Rest", "short")
         self.cmb_play_tracker_reset.addItem("Long Rest", "long")
         self.cmb_play_tracker_reset.addItem("Manual", "manual")
-        btn_add_tr = QPushButton("+ Add Tracker")
+        btn_add_tr = QPushButton("Add Tracker")
         btn_add_tr.setObjectName("PrimaryBtn")
+        apply_button_icon(btn_add_tr, "plus", size=14)
         btn_add_tr.clicked.connect(self._add_play_custom_tracker)
         fit_button(btn_add_tr)
         add_row.addWidget(self.txt_play_tracker_name, 2)
@@ -2551,8 +2555,9 @@ class PlayingTabMixin:
             self._play_cond_sig = cond_sig
             clear_layout_widgets(self.play_conditions_layout)
             for cond in self.state.conditions:
-                chip = QPushButton(f"{cond} ×")
+                chip = QPushButton(cond)
                 chip.setObjectName("ConditionChip")
+                apply_button_icon(chip, "x", theme=self.config.theme, size=11)
                 desc = CONDITION_EFFECT_SUMMARIES.get(cond, "")
                 chip.setToolTip(f"{cond}: {desc}\nClick to remove" if desc else f"Click to remove {cond}")
                 chip.clicked.connect(lambda _=False, cname=cond: self._remove_play_condition(cname))
@@ -2811,12 +2816,20 @@ class PlayingTabMixin:
             bl.setSpacing(2)
             lbl_lvl = QLabel(f"<b>L{lvl}</b>")
             bl.addWidget(lbl_lvl)
+            fg, _bg = spell_level_colors(lvl)
             for idx in range(total):
                 is_avail = idx < avail
-                pip = QPushButton("●" if is_avail else "○")
+                pip = QPushButton("")
                 pip.setObjectName("SpellSlotPip")
                 pip.setProperty("available", is_avail)
                 pip.setProperty("spell_level", str(lvl))
+                apply_button_icon(
+                    pip,
+                    "circle-filled" if is_avail else "circle-outline",
+                    theme=self.config.theme,
+                    size=10,
+                    fixed_color="#111214" if is_avail else fg,
+                )
                 pip.setToolTip(
                     f"Click to {'expend' if is_avail else 'restore'} Level {lvl} slot"
                 )
@@ -2841,12 +2854,20 @@ class PlayingTabMixin:
             lbl_p = QLabel(f"Pact L{pact_lvl}")
             lbl_p.setObjectName("AccentText")
             bl.addWidget(lbl_p)
+            fg_p, _bg_p = spell_level_colors(pact_lvl)
             for idx in range(pact_total):
                 is_avail = idx < pact_avail
-                pip = QPushButton("◆" if is_avail else "◇")
+                pip = QPushButton("")
                 pip.setObjectName("SpellSlotPip")
                 pip.setProperty("available", is_avail)
                 pip.setProperty("spell_level", str(pact_lvl))
+                apply_button_icon(
+                    pip,
+                    "diamond-filled" if is_avail else "diamond-outline",
+                    theme=self.config.theme,
+                    size=10,
+                    fixed_color="#111214" if is_avail else fg_p,
+                )
                 pip.setToolTip(
                     f"Click to {'expend' if is_avail else 'restore'} Pact Magic slot (Short Rest)"
                 )
@@ -3229,7 +3250,13 @@ class PlayingTabMixin:
         known_set = set(self.state.known_spells) | set(sc.granted_spell_ids if sc else [])
         already_in = sid in known_set
         self.btn_play_add_selected.setEnabled(not already_in)
-        self.btn_play_add_selected.setText("In Spellbook ✓" if already_in else "+ Add Spell")
+        self.btn_play_add_selected.setText("In Spellbook" if already_in else "Add Spell")
+        apply_button_icon(
+            self.btn_play_add_selected,
+            "check" if already_in else "plus",
+            theme=self.config.theme,
+            size=14,
+        )
         fit_button(self.btn_play_add_selected)
 
         self.txt_play_spell_note.blockSignals(True)
@@ -3493,14 +3520,18 @@ class PlayingTabMixin:
                 ul = QHBoxLayout(use_w)
                 ul.setContentsMargins(3, 2, 3, 2)
                 ul.setSpacing(4)
-                btn_m = QPushButton("-")
+                btn_m = QPushButton("")
                 btn_m.setObjectName("TableStepperBtn")
+                btn_m.setToolTip("Decrease uses")
+                apply_button_icon(btn_m, "minus", theme=self.config.theme, size=11)
                 btn_m.clicked.connect(lambda _=False, fk=fkey: self._adjust_feature_use(fk, -1))
                 lbl_u = QLabel(str(used_cnt))
                 lbl_u.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 lbl_u.setMinimumWidth(22)
-                btn_p = QPushButton("+")
+                btn_p = QPushButton("")
                 btn_p.setObjectName("TableStepperBtn")
+                btn_p.setToolTip("Increase uses")
+                apply_button_icon(btn_p, "plus", theme=self.config.theme, size=11)
                 btn_p.clicked.connect(lambda _=False, fk=fkey: self._adjust_feature_use(fk, 1))
                 ul.addWidget(btn_m)
                 ul.addWidget(lbl_u)
@@ -3560,9 +3591,10 @@ class PlayingTabMixin:
                 btn_rec.setEnabled(tused > 0)
                 btn_rec.clicked.connect(lambda _=False, i=idx: self._step_custom_tracker(i, -1))
                 fit_button(btn_rec)
-                btn_del = QPushButton("×")
+                btn_del = QPushButton("")
                 btn_del.setObjectName("CompactCardBtn")
                 btn_del.setToolTip("Remove tracker")
+                apply_button_icon(btn_del, "x", theme=self.config.theme, size=12)
                 btn_del.clicked.connect(lambda _=False, i=idx: self._delete_custom_tracker(i))
                 fit_button(btn_del)
                 rl.addStretch()
@@ -3730,13 +3762,17 @@ class PlayingTabMixin:
                 cl = QHBoxLayout(chg_w)
                 cl.setContentsMargins(3, 2, 3, 2)
                 cl.setSpacing(4)
-                bm = QPushButton("-")
+                bm = QPushButton("")
                 bm.setObjectName("TableStepperBtn")
+                bm.setToolTip("Spend charge")
+                apply_button_icon(bm, "minus", theme=self.config.theme, size=11)
                 bm.clicked.connect(lambda _=False, i=orig_idx: self._step_item_charge(i, -1))
                 lu = QLabel(f"{inv.charges}/{inv.max_charges}")
                 lu.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                bp = QPushButton("+")
+                bp = QPushButton("")
                 bp.setObjectName("TableStepperBtn")
+                bp.setToolTip("Restore charge")
+                apply_button_icon(bp, "plus", theme=self.config.theme, size=11)
                 bp.clicked.connect(lambda _=False, i=orig_idx: self._step_item_charge(i, 1))
                 cl.addWidget(bm)
                 cl.addWidget(lu, 1)

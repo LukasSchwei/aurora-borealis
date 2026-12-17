@@ -25,7 +25,7 @@ def _resolve_icon_path(name: str) -> Path:
     return fallback
 
 
-@functools.lru_cache(maxsize=64)
+@functools.lru_cache(maxsize=128)
 def _read_svg_template(name: str) -> str:
     path = _resolve_icon_path(name)
     if not path.is_file():
@@ -33,7 +33,7 @@ def _read_svg_template(name: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
-@functools.lru_cache(maxsize=256)
+@functools.lru_cache(maxsize=512)
 def svg_pixmap(name: str, color: str = "#eef0f3", size: int = 18) -> QPixmap:
     """Render an SVG asset tinted to `color` into an exact `(size, size)` QPixmap."""
     px = max(1, int(size))
@@ -54,7 +54,31 @@ def svg_pixmap(name: str, color: str = "#eef0f3", size: int = 18) -> QPixmap:
     return pix
 
 
-@functools.lru_cache(maxsize=256)
+@functools.lru_cache(maxsize=16)
+def _svg_file_pixmap_cached(resolved_path: str, size: int = 24) -> QPixmap:
+    px = max(1, int(size))
+    pix = QPixmap(px, px)
+    pix.fill(Qt.GlobalColor.transparent)
+    path = Path(resolved_path)
+    if not path.is_file():
+        return pix
+    renderer = QSvgRenderer(str(path))
+    if not renderer.isValid():
+        return pix
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    renderer.render(painter, QRectF(0.0, 0.0, float(px), float(px)))
+    painter.end()
+    return pix
+
+
+def svg_file_pixmap(path: Path, size: int = 24) -> QPixmap:
+    """Render a standalone SVG file directly via QSvgRenderer into a transparent QPixmap."""
+    return _svg_file_pixmap_cached(str(Path(path).resolve()), max(1, int(size)))
+
+
+@functools.lru_cache(maxsize=512)
 def svg_icon(name: str, color: str = "#eef0f3", size: int = 18) -> QIcon:
     """Render a crisp multi-DPI QIcon (1x and 2x) from an SVG asset."""
     px = max(1, int(size))
@@ -74,6 +98,8 @@ def theme_icon_color(theme: str, role: str = "default") -> str:
         return "#ffffff" if is_light else "#111214"
     if role == "danger":
         return "#b91c1c" if is_light else "#fca5a5"
+    if role == "warning":
+        return "#92400e" if is_light else "#fcd34d"
     if role == "muted":
         return "#5f6368" if is_light else "#9aa0a6"
     if role == "accent":
@@ -87,6 +113,10 @@ def _button_role(btn: QPushButton) -> str:
         return "primary"
     if obj in ("DangerBtn", "TrashBtn"):
         return "danger"
+    if obj == "ConditionChip":
+        return "warning"
+    if obj == "SaveStatusBtn":
+        return "accent" if str(btn.property("save_state") or "") == "saved" else "primary"
     if obj == "NavTabBtn":
         if bool(btn.property("active")):
             return "primary"
@@ -144,40 +174,39 @@ def apply_button_icon(
     btn.setIconSize(QSize(size_i, size_i))
 
 
+def make_icon_button(
+    icon_name: str,
+    text: str = "",
+    *,
+    object_name: str = "",
+    tooltip: str = "",
+    theme: str = "dark",
+    size: int = 14,
+    fixed_color: Optional[str] = None,
+) -> QPushButton:
+    """Create a QPushButton configured with a themed custom SVG icon."""
+    btn = QPushButton(text)
+    if object_name:
+        btn.setObjectName(object_name)
+    if tooltip:
+        btn.setToolTip(tooltip)
+    apply_button_icon(btn, icon_name, theme=theme, size=size, fixed_color=fixed_color)
+    return btn
+
+
 @functools.lru_cache(maxsize=4)
 def _build_app_icon_cached(resolved_dir: str) -> QIcon:
-    """Build and cache a multi-size QIcon from .ico, .svg, and .png assets."""
+    """Build and cache a multi-size QIcon prioritizing aurora-borealis.svg over .ico/.png fallbacks."""
     assets_dir = Path(resolved_dir)
     icon = QIcon()
     populated_sizes: set[int] = set()
     target_sizes = (16, 24, 32, 48, 64, 128, 256)
-
-    ico_path = assets_dir / "aurora-borealis.ico"
-    if ico_path.is_file():
-        ico_icon = QIcon(str(ico_path))
-        if not ico_icon.isNull():
-            for sz in ico_icon.availableSizes():
-                w = int(sz.width())
-                h = int(sz.height())
-                if w > 0 and h > 0:
-                    pix = ico_icon.pixmap(w, h)
-                    if not pix.isNull():
-                        icon.addPixmap(pix)
-                        populated_sizes.add(w)
-            if not populated_sizes:
-                for sz in target_sizes:
-                    pix = ico_icon.pixmap(sz, sz)
-                    if not pix.isNull():
-                        icon.addPixmap(pix)
-                        populated_sizes.add(sz)
 
     svg_path = assets_dir / "aurora-borealis.svg"
     if svg_path.is_file():
         renderer = QSvgRenderer(str(svg_path))
         if renderer.isValid():
             for sz in target_sizes:
-                if sz in populated_sizes:
-                    continue
                 pix = QPixmap(sz, sz)
                 pix.fill(Qt.GlobalColor.transparent)
                 painter = QPainter(pix)
@@ -189,8 +218,28 @@ def _build_app_icon_cached(resolved_dir: str) -> QIcon:
                     icon.addPixmap(pix)
                     populated_sizes.add(sz)
 
+    ico_path = assets_dir / "aurora-borealis.ico"
+    if ico_path.is_file() and len(populated_sizes) < len(target_sizes):
+        ico_icon = QIcon(str(ico_path))
+        if not ico_icon.isNull():
+            for sz in ico_icon.availableSizes():
+                w = int(sz.width())
+                h = int(sz.height())
+                if w > 0 and h > 0 and w not in populated_sizes:
+                    pix = ico_icon.pixmap(w, h)
+                    if not pix.isNull():
+                        icon.addPixmap(pix)
+                        populated_sizes.add(w)
+            for sz in target_sizes:
+                if sz in populated_sizes:
+                    continue
+                pix = ico_icon.pixmap(sz, sz)
+                if not pix.isNull():
+                    icon.addPixmap(pix)
+                    populated_sizes.add(sz)
+
     png_path = assets_dir / "aurora-borealis.png"
-    if png_path.is_file():
+    if png_path.is_file() and len(populated_sizes) < len(target_sizes):
         png_pix = QPixmap(str(png_path))
         if not png_pix.isNull():
             for sz in target_sizes:
@@ -256,6 +305,44 @@ _STANDARD_PIXMAP_SVGS: dict[QStyle.StandardPixmap, tuple[str, int, Optional[str]
     QStyle.StandardPixmap.SP_TitleBarMaxButton: ("window-maximize", 14, None),
     QStyle.StandardPixmap.SP_TitleBarNormalButton: ("window-restore", 14, None),
     QStyle.StandardPixmap.SP_TitleBarCloseButton: ("window-close", 14, None),
+    QStyle.StandardPixmap.SP_TitleBarMenuButton: ("menu", 14, None),
+    QStyle.StandardPixmap.SP_TitleBarShadeButton: ("chevron-up", 14, None),
+    QStyle.StandardPixmap.SP_TitleBarUnshadeButton: ("chevron-down", 14, None),
+    QStyle.StandardPixmap.SP_DesktopIcon: ("monitor", 15, None),
+    QStyle.StandardPixmap.SP_ComputerIcon: ("monitor", 15, None),
+    QStyle.StandardPixmap.SP_DriveFDIcon: ("hard-drive", 15, None),
+    QStyle.StandardPixmap.SP_DriveHDIcon: ("hard-drive", 15, None),
+    QStyle.StandardPixmap.SP_DriveCDIcon: ("hard-drive", 15, None),
+    QStyle.StandardPixmap.SP_DriveDVDIcon: ("hard-drive", 15, None),
+    QStyle.StandardPixmap.SP_DriveNetIcon: ("hard-drive", 15, None),
+    QStyle.StandardPixmap.SP_DirLinkOpenIcon: ("folder", 15, None),
+    QStyle.StandardPixmap.SP_ToolBarHorizontalExtensionButton: ("chevron-right", 14, None),
+    QStyle.StandardPixmap.SP_ToolBarVerticalExtensionButton: ("chevron-down", 14, None),
+    QStyle.StandardPixmap.SP_FileDialogStart: ("chevron-left", 14, None),
+    QStyle.StandardPixmap.SP_FileDialogEnd: ("chevron-right", 14, None),
+    QStyle.StandardPixmap.SP_FileDialogToParent: ("chevron-up", 14, None),
+    QStyle.StandardPixmap.SP_FileDialogDetailedView: ("list", 15, None),
+    QStyle.StandardPixmap.SP_FileDialogListView: ("list", 15, None),
+    QStyle.StandardPixmap.SP_FileDialogContentsView: ("list", 15, None),
+    QStyle.StandardPixmap.SP_FileDialogInfoView: ("info", 15, None),
+    QStyle.StandardPixmap.SP_FileDialogBack: ("arrow-left", 15, None),
+    QStyle.StandardPixmap.SP_CommandLink: ("arrow-right", 15, None),
+    QStyle.StandardPixmap.SP_VistaShield: ("shield", 15, None),
+    QStyle.StandardPixmap.SP_MediaPlay: ("play", 15, None),
+    QStyle.StandardPixmap.SP_MediaStop: ("stop", 15, None),
+    QStyle.StandardPixmap.SP_MediaPause: ("pause", 15, None),
+    QStyle.StandardPixmap.SP_MediaSkipForward: ("skip-forward", 15, None),
+    QStyle.StandardPixmap.SP_MediaSkipBackward: ("skip-back", 15, None),
+    QStyle.StandardPixmap.SP_MediaSeekForward: ("fast-forward", 15, None),
+    QStyle.StandardPixmap.SP_MediaSeekBackward: ("rewind", 15, None),
+    QStyle.StandardPixmap.SP_MediaVolume: ("volume", 15, None),
+    QStyle.StandardPixmap.SP_MediaVolumeMuted: ("volume-x", 15, None),
+    QStyle.StandardPixmap.SP_RestoreDefaultsButton: ("refresh", 15, None),
+    QStyle.StandardPixmap.SP_TabCloseButton: ("x", 14, None),
+    QStyle.StandardPixmap.SP_TabScrollLeftButton: ("chevron-left", 14, None),
+    QStyle.StandardPixmap.SP_TabScrollRightButton: ("chevron-right", 14, None),
+    QStyle.StandardPixmap.SP_TabScrollUpButton: ("chevron-up", 14, None),
+    QStyle.StandardPixmap.SP_TabScrollDownButton: ("chevron-down", 14, None),
 }
 
 _DIALOG_BUTTON_SVGS: tuple[tuple[QDialogButtonBox.StandardButton, str], ...] = (
@@ -296,7 +383,7 @@ class AuroraProxyStyle(QProxyStyle):
         self,
         standard_pixmap: QStyle.StandardPixmap,
         widget: Optional[QWidget] = None,
-    ) -> Optional[tuple[str, int, str]]:
+    ) -> tuple[str, int, str]:
         is_light = self._theme == "light"
         if standard_pixmap == QStyle.StandardPixmap.SP_MessageBoxWarning:
             return ("warning", 32, "#d97706" if is_light else "#f59e0b")
@@ -309,7 +396,8 @@ class AuroraProxyStyle(QProxyStyle):
 
         spec = _STANDARD_PIXMAP_SVGS.get(standard_pixmap)
         if spec is None:
-            return None
+            role = _button_role(widget) if isinstance(widget, QPushButton) else "default"
+            return ("file", 15, theme_icon_color(self._theme, role))
         icon_name, size, fixed_color = spec
         if fixed_color:
             return (icon_name, size, fixed_color)
@@ -317,18 +405,12 @@ class AuroraProxyStyle(QProxyStyle):
         return (icon_name, size, theme_icon_color(self._theme, role))
 
     def standardIcon(self, standardPixmap, option=None, widget=None) -> QIcon:  # type: ignore[override]
-        resolved = self._resolve_standard_svg(standardPixmap, widget)
-        if resolved is not None:
-            name, size, color = resolved
-            return svg_icon(name, color, size)
-        return super().standardIcon(standardPixmap, option, widget)
+        name, size, color = self._resolve_standard_svg(standardPixmap, widget)
+        return svg_icon(name, color, size)
 
     def standardPixmap(self, standardPixmap, option=None, widget=None) -> QPixmap:  # type: ignore[override]
-        resolved = self._resolve_standard_svg(standardPixmap, widget)
-        if resolved is not None:
-            name, size, color = resolved
-            return svg_pixmap(name, color, size)
-        return super().standardPixmap(standardPixmap, option, widget)
+        name, size, color = self._resolve_standard_svg(standardPixmap, widget)
+        return svg_pixmap(name, color, size)
 
 
 def install_aurora_proxy_style(app: Optional[QApplication], theme: str = "dark") -> None:

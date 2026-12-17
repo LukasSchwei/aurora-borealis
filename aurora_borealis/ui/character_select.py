@@ -136,9 +136,6 @@ class CharacterSelectView(QWidget):
         sub_layout.addWidget(self.btn_comp)
 
         # Library Filters (Ruleset, Class, Sort)
-        lbl_flt = QLabel()
-        lbl_flt.setFixedSize(16, 16)
-        lbl_flt.setToolTip("Filter & Sort Library")
         sub_layout.addSpacing(4)
 
         self.cmb_filter_ruleset = QComboBox()

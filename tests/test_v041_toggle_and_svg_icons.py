@@ -36,29 +36,15 @@ class V041ToggleAndSvgIconsTests(unittest.TestCase):
         install_aurora_proxy_style(cls.app, "dark")
 
     def test_01_all_custom_svg_icons_exist_and_render(self) -> None:
-        expected = (
-            "x",
-            "save",
-            "info",
-            "help-circle",
-            "x-circle",
-            "folder",
-            "file",
-            "chevron-up",
-            "chevron-down",
-            "chevron-left",
-            "chevron-right",
-            "check",
-            "menu",
-            "filter",
-            "plus",
-            "minus",
-            "refresh",
-            "trash",
-            "warning",
-            "settings",
-        )
-        for name in expected:
+        import xml.etree.ElementTree as ET
+        from aurora_borealis.paths import get_assets_dir
+
+        icons_dir = get_assets_dir() / "icons"
+        all_svg_files = sorted(icons_dir.glob("*.svg"))
+        self.assertGreaterEqual(len(all_svg_files), 60)
+        for p in all_svg_files:
+            ET.parse(str(p))
+            name = p.stem
             pix = svg_pixmap(name, "#eef0f3", 18)
             self.assertFalse(pix.isNull(), f"svg_pixmap failed for {name}")
             ic = svg_icon(name, "#eef0f3", 18)
@@ -69,27 +55,12 @@ class V041ToggleAndSvgIconsTests(unittest.TestCase):
         style = self.app.style()
         self.assertIsInstance(style, AuroraProxyStyle)
 
-        std_pixmaps = (
-            QStyle.StandardPixmap.SP_DialogOkButton,
-            QStyle.StandardPixmap.SP_DialogCancelButton,
-            QStyle.StandardPixmap.SP_DialogSaveButton,
-            QStyle.StandardPixmap.SP_DialogCloseButton,
-            QStyle.StandardPixmap.SP_DialogOpenButton,
-            QStyle.StandardPixmap.SP_DialogResetButton,
-            QStyle.StandardPixmap.SP_DialogHelpButton,
-            QStyle.StandardPixmap.SP_MessageBoxWarning,
-            QStyle.StandardPixmap.SP_MessageBoxInformation,
-            QStyle.StandardPixmap.SP_MessageBoxQuestion,
-            QStyle.StandardPixmap.SP_MessageBoxCritical,
-            QStyle.StandardPixmap.SP_ArrowLeft,
-            QStyle.StandardPixmap.SP_ArrowRight,
-            QStyle.StandardPixmap.SP_ArrowUp,
-            QStyle.StandardPixmap.SP_ArrowDown,
-            QStyle.StandardPixmap.SP_DirIcon,
-            QStyle.StandardPixmap.SP_FileIcon,
-            QStyle.StandardPixmap.SP_TrashIcon,
-            QStyle.StandardPixmap.SP_LineEditClearButton,
-        )
+        std_pixmaps = [
+            sp
+            for sp in QStyle.StandardPixmap
+            if sp not in (QStyle.StandardPixmap.SP_CustomBase, QStyle.StandardPixmap.NStandardPixmap)
+        ]
+        self.assertGreaterEqual(len(std_pixmaps), 80)
         for theme in ("dark", "light"):
             set_aurora_proxy_theme(self.app, theme)
             for sp in std_pixmaps:
@@ -99,6 +70,43 @@ class V041ToggleAndSvgIconsTests(unittest.TestCase):
                 self.assertFalse(px.isNull(), f"Null standardPixmap for {sp} in {theme}")
 
         set_aurora_proxy_theme(self.app, "dark")
+
+    def test_02b_item_and_spell_badge_icons_use_svg_and_render_hidpi(self) -> None:
+        from aurora_borealis.ui.widgets.item_icons import (
+            _equip_rarity_icon,
+            _equip_type_icon,
+            _spell_level_icon,
+            _spell_school_icon,
+            _spell_tags_icon,
+        )
+
+        for lvl in ("0", "1", "5", "9"):
+            ic = _spell_level_icon(lvl)
+            self.assertFalse(ic.isNull())
+            self.assertFalse(ic.pixmap(24, 24).isNull())
+
+        for school in (
+            "abjuration",
+            "conjuration",
+            "divination",
+            "enchantment",
+            "evocation",
+            "illusion",
+            "necromancy",
+            "transmutation",
+            "unknown",
+        ):
+            ic = _spell_school_icon(school)
+            self.assertFalse(ic.isNull(), f"Null school icon for {school}")
+
+        self.assertTrue(_spell_tags_icon(False, False).isNull())
+        self.assertFalse(_spell_tags_icon(True, False).isNull())
+        self.assertFalse(_spell_tags_icon(False, True).isNull())
+        self.assertFalse(_spell_tags_icon(True, True).isNull())
+
+        for tp in ("Weapon", "Armor", "Magic Item", "Item"):
+            self.assertFalse(_equip_type_icon(tp).isNull())
+        self.assertFalse(_equip_rarity_icon("L", "#fbbf24", "#451a03").isNull())
 
     def test_03_custom_toggle_switch_and_dialog_button_box_svgs(self) -> None:
         dlg = NewCharacterDialog()

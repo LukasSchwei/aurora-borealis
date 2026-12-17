@@ -30,6 +30,7 @@ from ...companions import (
     save_dndcomp,
 )
 from ...paths import get_os_downloads_dir
+from ..icons import apply_button_icon
 from ..ui_helpers import configure_dropdown_combo, fit_button
 
 
@@ -47,8 +48,9 @@ class CompanionsTabMixin:
 
         cmp_add_row = QHBoxLayout()
         cmp_add_row.setSpacing(6)
-        self.btn_add_companion = QPushButton("+ Add Companion")
+        self.btn_add_companion = QPushButton("Add Companion")
         self.btn_add_companion.setObjectName("PrimaryBtn")
+        apply_button_icon(self.btn_add_companion, "plus", size=14)
         self.btn_add_companion.clicked.connect(self._add_companion_from_template)
         self.btn_import_companion = QPushButton("Import .dndcomp")
         self.btn_import_companion.clicked.connect(self._import_companion_to_character)

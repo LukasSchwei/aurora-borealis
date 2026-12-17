@@ -295,7 +295,8 @@ class SettingsView(QWidget):
         cu_l.addWidget(self.lst_custom_dirs)
 
         cu_btns1 = QHBoxLayout()
-        self.btn_add_custom_dir = QPushButton("+ Add Custom XML Folder")
+        self.btn_add_custom_dir = QPushButton("Add Custom XML Folder")
+        apply_button_icon(self.btn_add_custom_dir, "plus", theme=self._theme, size=14)
         self.btn_add_custom_dir.clicked.connect(self.import_custom_folder_requested.emit)
         self.btn_rem_custom_dir = QPushButton("Remove Selected")
         self.btn_rem_custom_dir.clicked.connect(self._on_remove_custom_dir)

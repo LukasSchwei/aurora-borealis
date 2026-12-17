@@ -54,6 +54,7 @@ from ..loader import ContentRepository
 from ..models import ABILITIES, ABILITY_ABBR, CharacterState, ComputedCharacter, DuplicateEntry, Element, InventoryItem
 from ..paths import get_os_downloads_dir
 from ..persistence import encode_portrait_file
+from .icons import apply_button_icon
 from .ui_helpers import ensure_widgets_fit
 
 
@@ -1123,7 +1124,10 @@ class ManageContainersDialog(QDialog):
         self.txt_new_name = QLineEdit()
         self.txt_new_name.setPlaceholderText("New container name (e.g. Cart, Saddlebags, Camp Chest)…")
         self.chk_new_weightless = QCheckBox("Ignore Weight")
-        btn_add = QPushButton("+ Add")
+        app = QApplication.instance()
+        theme = str(app.property("_aurora_theme") or "dark") if app is not None else "dark"
+        btn_add = QPushButton("Add")
+        apply_button_icon(btn_add, "plus", theme=theme, size=14)
         btn_add.clicked.connect(self._add_container)
         btn_rem = QPushButton("Remove Selected")
         btn_rem.clicked.connect(self._remove_selected)
