@@ -165,24 +165,15 @@ def _spell_tags_icon(is_ritual: bool, is_conc: bool) -> QIcon:
     if not is_ritual and not is_conc:
         return QIcon()
     w = 46 if (is_ritual and is_conc) else 24
-    parts: list[str] = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} 24">']
     overlays: list[tuple[str, str, int, int, int]] = []
-    x = 2
+    x = 1
     if is_ritual:
-        parts.append(
-            f'<circle cx="{x + 10}" cy="12" r="10" fill="#083344" stroke="#22d3ee" stroke-width="1.3"/>'
-        )
-        overlays.append(("badge-ritual", "#22d3ee", x + 3, 5, 14))
+        overlays.append(("badge-ritual", "#22d3ee", x, 1, 22))
         x += 22
     if is_conc:
-        cx = x + 10
-        parts.append(
-            f'<polygon points="{cx},2 {cx + 10},12 {cx},22 {cx - 10},12" '
-            'fill="#451a03" stroke="#fbbf24" stroke-width="1.3" stroke-linejoin="round"/>'
-        )
-        overlays.append(("badge-concentration", "#fbbf24", x + 4, 6, 12))
-    parts.append("</svg>")
-    return _svg_xml_to_icon("".join(parts), w, 24, overlays=tuple(overlays))
+        overlays.append(("badge-concentration", "#fbbf24", x, 1, 22))
+    svg_xml = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} 24"></svg>'
+    return _svg_xml_to_icon(svg_xml, w, 24, overlays=tuple(overlays))
 
 
 @functools.lru_cache(maxsize=16)
