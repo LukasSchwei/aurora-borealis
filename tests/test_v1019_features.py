@@ -398,10 +398,35 @@ class V1019FeaturesTests(unittest.TestCase):
                     for b in win.btn_play_damage.parentWidget().findChildren(QPushButton)
                     if b.objectName() == "HpQuickBtn"
                 ]
-                self.assertEqual(len(quick_btns), 5)
-                for qb in quick_btns:
-                    self.assertGreater(win.spn_play_hp_amount.width(), qb.width())
-                    self.assertGreater(win.spn_play_heal_amount.width(), qb.width())
+                self.assertEqual(len(quick_btns), 1)
+                self.assertIs(quick_btns[0], win.btn_play_hp_full)
+                self.assertEqual(
+                    [
+                        b
+                        for b in win.btn_play_damage.parentWidget().findChildren(QPushButton)
+                        if (b.text() or "").strip() in {"-5", "-1", "+1", "+5"}
+                    ],
+                    [],
+                )
+                self.assertGreater(win.spn_play_hp_amount.width(), win.btn_play_hp_full.width())
+                self.assertGreater(win.spn_play_heal_amount.width(), win.btn_play_hp_full.width())
+
+                # All 5 vital pills are square (width == height)
+                self.assertEqual(len(win.play_vital_pills), 5)
+                for p in win.play_vital_pills:
+                    self.assertEqual(p.width(), p.height())
+
+                # Spell level color coding matches SPELL_LEVEL_COLORS in stylesheet
+                from aurora_borealis.ui.styles import get_stylesheet
+                from aurora_borealis.ui.widgets.item_icons import SPELL_LEVEL_COLORS, spell_level_colors
+
+                qss = get_stylesheet("dark", 1.0)
+                for lv in range(1, 10):
+                    fg, bg = spell_level_colors(lv)
+                    self.assertEqual((fg, bg), SPELL_LEVEL_COLORS[str(lv)])
+                    self.assertIn(f'QFrame#SpellSlotGroup[spell_level="{lv}"]', qss)
+                    self.assertIn(f"background-color: {bg};", qss)
+                    self.assertIn(f'QPushButton#SpellSlotPip[spell_level="{lv}"][available="true"]', qss)
                 win.spn_play_hp_amount.setValue(12)  # consumes 8 temp + 4 real HP
                 win.spn_play_heal_amount.setValue(3)
                 win.btn_play_damage.click()

@@ -407,25 +407,28 @@ class TestUiNoOverlapsOrClipping(unittest.TestCase):
                                     self.assertTrue(inv_use_btns.get("Arrows"))
                                 _flush(app)
                                 if si == 0:
-                                    # Single-row, full-height HP controls & equal-width prominent vital pills
+                                    # Single-row HP controls (Damage, Heal, Full only) & square equal-size vital pills
                                     hp_row_btns = [
                                         win.btn_play_damage,
                                         win.btn_play_heal,
                                         win.btn_play_hp_full,
-                                    ] + [
+                                    ]
+                                    removed_quick = [
                                         b
                                         for b in win.btn_play_damage.parentWidget().findChildren(QAbstractButton)
                                         if (b.text() or "").strip() in {"-5", "-1", "+1", "+5"}
                                     ]
-                                    self.assertEqual(len(hp_row_btns), 7)
+                                    self.assertEqual(removed_quick, [])
                                     ys = [b.geometry().center().y() for b in hp_row_btns]
                                     self.assertLessEqual(max(ys) - min(ys), 4)
                                     for b in hp_row_btns:
                                         self.assertGreaterEqual(b.height(), 28)
                                     self.assertEqual(win.btn_play_init.objectName(), "PlayVitalRollBtn")
-                                    pill_widths = {p.width() for p in win.play_vital_pills}
+                                    pill_sizes = {(p.width(), p.height()) for p in win.play_vital_pills}
                                     self.assertEqual(len(win.play_vital_pills), 5)
-                                    self.assertEqual(len(pill_widths), 1, f"Vital widths differ: {pill_widths}")
+                                    self.assertEqual(len(pill_sizes), 1, f"Vital sizes differ: {pill_sizes}")
+                                    for p in win.play_vital_pills:
+                                        self.assertEqual(p.width(), p.height())
                                     for vlbl in win.play_vital_vals.values():
                                         self.assertEqual(vlbl.objectName(), "PlayVitalValue")
                                         self.assertEqual(vlbl.parentWidget().objectName(), "PlayVitalPill")

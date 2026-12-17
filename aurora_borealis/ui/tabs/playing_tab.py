@@ -1462,16 +1462,6 @@ class PlayingTabMixin:
         hp_ctrl.addWidget(self.btn_play_damage, 2)
         hp_ctrl.addWidget(self.spn_play_heal_amount, 3)
         hp_ctrl.addWidget(self.btn_play_heal, 2)
-        for lbl_q, delta in (("-5", -5), ("-1", -1), ("+1", 1), ("+5", 5)):
-            qb = QPushButton(lbl_q)
-            qb.setObjectName("HpQuickBtn")
-            qb.clicked.connect(
-                lambda _=False, d=delta: (
-                    self._apply_play_damage(-d) if d < 0 else self._apply_play_heal(d)
-                )
-            )
-            fit_button(qb)
-            hp_ctrl.addWidget(qb, 0)
         self.btn_play_hp_full = QPushButton("Full")
         self.btn_play_hp_full.setObjectName("HpQuickBtn")
         self.btn_play_hp_full.clicked.connect(self._restore_play_full_hp)
@@ -1480,15 +1470,16 @@ class PlayingTabMixin:
         hp_l.addLayout(hp_ctrl)
         row1.addWidget(hp_box, 1)
 
-        # Vitals Strip (uniform width cards)
+        # Vitals Strip (square uniform cards)
         vitals_box = QHBoxLayout()
         vitals_box.setSpacing(5)
+        vitals_box.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.play_vital_vals: dict[str, QLabel] = {}
         self.play_vital_pills: list[QFrame] = []
         for key, title in (("ac", "AC"), ("speed", "Speed"), ("prof", "Prof."), ("pp", "Perc.")):
             pill = QFrame()
             pill.setObjectName("PlayVitalPill")
-            pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+            pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             if key == "pp":
                 pill.setToolTip("Passive Perception")
             pl = QVBoxLayout(pill)
@@ -1509,7 +1500,7 @@ class PlayingTabMixin:
 
         init_pill = QFrame()
         init_pill.setObjectName("PlayVitalPill")
-        init_pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        init_pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         il = QVBoxLayout(init_pill)
         il.setContentsMargins(6, 4, 6, 4)
         il.setSpacing(2)
@@ -1841,7 +1832,7 @@ class PlayingTabMixin:
         hc.addWidget(btn_manage_sp)
         v.addWidget(hdr_card)
 
-        # Compact 5-Column Spell Slot & Pact Magic Tracking Grid (scroll-capped so Lv 9 never clips Spellbook)
+        # Single-Row Spell Slot & Pact Magic Tracking Bar (horizontally scrollable if many levels)
         self.play_slots_box = QGroupBox("Spell Slots && Pact Magic Tracking")
         self.play_slots_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         sl_outer = QVBoxLayout(self.play_slots_box)
@@ -1850,13 +1841,14 @@ class PlayingTabMixin:
         self.play_slots_scroll = QScrollArea()
         self.play_slots_scroll.setWidgetResizable(True)
         self.play_slots_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.play_slots_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.play_slots_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.play_slots_scroll.setMaximumHeight(max(78, round(86 * self.config.ui_scale)))
+        self.play_slots_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.play_slots_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.play_slots_scroll.setMaximumHeight(max(48, round(52 * self.config.ui_scale)))
         self.play_slots_container = QWidget()
         self.play_slots_layout = QGridLayout(self.play_slots_container)
         self.play_slots_layout.setContentsMargins(0, 0, 0, 0)
         self.play_slots_layout.setSpacing(4)
+        self.play_slots_layout.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.play_slots_scroll.setWidget(self.play_slots_container)
         sl_outer.addWidget(self.play_slots_scroll)
         v.addWidget(self.play_slots_box)
@@ -2628,15 +2620,36 @@ class PlayingTabMixin:
             return
         s = max(0.8, min(1.2, float(getattr(self.config, "ui_scale", 1.0))))
         widths: list[int] = []
+        heights: list[int] = []
         for pill in pills:
-            pill.setMinimumWidth(0)
-            pill.setMaximumWidth(16777215)
+            pill.setMinimumSize(0, 0)
+            pill.setMaximumSize(16777215, 16777215)
             pill.ensurePolished()
             pill.updateGeometry()
-            widths.append(pill.sizeHint().width())
-        eq_w = max(max(widths, default=68), round(68 * s))
+            hint = pill.sizeHint()
+            widths.append(hint.width())
+            heights.append(hint.height())
+        side = max(max(widths, default=68), max(heights, default=68), round(68 * s))
         for pill in pills:
-            pill.setFixedWidth(eq_w)
+            pill.setFixedSize(side, side)
+        if hasattr(self, "play_slots_scroll"):
+            self._sync_play_slots_height()
+
+    def _sync_play_slots_height(self) -> None:
+        if not hasattr(self, "play_slots_scroll") or not hasattr(self, "play_slots_layout"):
+            return
+        s = max(0.8, min(1.2, float(getattr(self.config, "ui_scale", 1.0))))
+        row_h = max(28, round(30 * s))
+        for i in range(self.play_slots_layout.count()):
+            it = self.play_slots_layout.itemAt(i)
+            w = it.widget() if it is not None else None
+            if w is not None:
+                w.ensurePolished()
+                row_h = max(row_h, w.sizeHint().height())
+        extra = 14 if self.play_slots_layout.count() > 5 else 4
+        target_h = row_h + extra
+        self.play_slots_scroll.setMaximumHeight(target_h)
+        self.play_slots_scroll.setFixedHeight(target_h)
 
     def _layout_play_skills_table(self) -> None:
         s = max(0.8, min(1.2, float(getattr(self.config, "ui_scale", 1.0))))
@@ -2719,11 +2732,13 @@ class PlayingTabMixin:
         self.lbl_play_spell_summary.setText(hdr)
 
         regular, pact_lvl, pact_avail, pact_total = self._slot_availability()
+        scale_pct = round(float(getattr(self.config, "ui_scale", 1.0)) * 100)
         sig = (
             tuple((lvl, av, tot) for lvl, (av, tot) in sorted(regular.items())),
             pact_lvl,
             pact_avail,
             pact_total,
+            scale_pct,
         )
         if sig == self._play_slots_sig:
             return
@@ -2735,17 +2750,18 @@ class PlayingTabMixin:
             lbl = QLabel("Cantrips only (no leveled spell slots at this level).")
             lbl.setObjectName("MutedText")
             self.play_slots_layout.addWidget(lbl, 0, 0)
-            if hasattr(self, "play_slots_scroll"):
-                self.play_slots_scroll.setFixedHeight(max(28, round(28 * self.config.ui_scale)))
+            self._sync_play_slots_height()
             return
 
         grid_idx = 0
         for lvl, (avail, total) in sorted(regular.items()):
             box = QFrame()
             box.setObjectName("SpellSlotGroup")
+            box.setProperty("spell_level", str(lvl))
+            box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             bl = QHBoxLayout(box)
-            bl.setContentsMargins(6, 3, 6, 3)
-            bl.setSpacing(3)
+            bl.setContentsMargins(5, 2, 5, 2)
+            bl.setSpacing(2)
             lbl_lvl = QLabel(f"<b>L{lvl}</b>")
             bl.addWidget(lbl_lvl)
             for idx in range(total):
@@ -2753,6 +2769,7 @@ class PlayingTabMixin:
                 pip = QPushButton("●" if is_avail else "○")
                 pip.setObjectName("SpellSlotPip")
                 pip.setProperty("available", is_avail)
+                pip.setProperty("spell_level", str(lvl))
                 pip.setToolTip(
                     f"Click to {'expend' if is_avail else 'restore'} Level {lvl} slot"
                 )
@@ -2764,25 +2781,25 @@ class PlayingTabMixin:
             cnt_lbl = QLabel(f"{avail}/{total}")
             cnt_lbl.setObjectName("MutedText")
             bl.addWidget(cnt_lbl)
-            bl.addStretch()
-            r, c = divmod(grid_idx, 5)
-            self.play_slots_layout.addWidget(box, r, c)
+            self.play_slots_layout.addWidget(box, 0, grid_idx)
             grid_idx += 1
 
         if pact_total > 0:
             box = QFrame()
             box.setObjectName("SpellSlotGroup")
+            box.setProperty("spell_level", str(pact_lvl))
+            box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             bl = QHBoxLayout(box)
-            bl.setContentsMargins(6, 3, 6, 3)
-            bl.setSpacing(3)
-            lbl_p = QLabel(f"Pact L{pact_lvl}")
-            lbl_p.setObjectName("AccentText")
+            bl.setContentsMargins(5, 2, 5, 2)
+            bl.setSpacing(2)
+            lbl_p = QLabel(f"<b>Pact L{pact_lvl}</b>")
             bl.addWidget(lbl_p)
             for idx in range(pact_total):
                 is_avail = idx < pact_avail
                 pip = QPushButton("◆" if is_avail else "◇")
                 pip.setObjectName("SpellSlotPip")
                 pip.setProperty("available", is_avail)
+                pip.setProperty("spell_level", str(pact_lvl))
                 pip.setToolTip(
                     f"Click to {'expend' if is_avail else 'restore'} Pact Magic slot (Short Rest)"
                 )
@@ -2794,17 +2811,10 @@ class PlayingTabMixin:
             cnt_lbl = QLabel(f"{pact_avail}/{pact_total}")
             cnt_lbl.setObjectName("MutedText")
             bl.addWidget(cnt_lbl)
-            bl.addStretch()
-            r, c = divmod(grid_idx, 5)
-            self.play_slots_layout.addWidget(box, r, c)
+            self.play_slots_layout.addWidget(box, 0, grid_idx)
             grid_idx += 1
 
-        if hasattr(self, "play_slots_scroll"):
-            num_rows = max(1, (grid_idx + 4) // 5)
-            row_px = max(32, round(32 * self.config.ui_scale))
-            max_cap = max(78, round(86 * self.config.ui_scale))
-            needed_h = num_rows * row_px + max(0, num_rows - 1) * 4 + 4
-            self.play_slots_scroll.setFixedHeight(min(max_cap, needed_h))
+        self._sync_play_slots_height()
 
     def _set_play_spell_view_mode(self, mode: str) -> None:
         self._play_spell_view_mode = "catalog" if mode == "catalog" else "spellbook"

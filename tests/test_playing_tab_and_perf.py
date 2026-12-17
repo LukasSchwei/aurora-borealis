@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QGridLayout
+from PySide6.QtWidgets import QApplication, QGridLayout, QPushButton
 
 from aurora_borealis.config import AppConfig, load_config
 from aurora_borealis.engine import RulesEngine
@@ -619,14 +619,29 @@ class PlayingTabAndPerfTests(unittest.TestCase):
                 self.assertEqual(win.state.concentration_spell_id, "")
                 self.assertEqual(win.state.hit_dice_used, {})
 
-                # Level 20 multicaster (Wizard 18 / Warlock 2): all 9 spell levels + Pact Magic fit in 2 compact rows without clipping
+                # Level 20 multicaster (Wizard 18 / Warlock 2): all 9 spell levels + Pact Magic stay on 1 single row and are level color-coded
                 win.state.classes = [ClassLevel("ID_CLASS_WIZARD", 18), ClassLevel("ID_CLASS_WARLOCK", 2)]
                 win.state.sync_from_classes()
                 win._recalculate_and_refresh()
                 self.assertEqual(len(win.computed.spellcasting.slots), 9)
-                self.assertLessEqual(win.play_slots_layout.rowCount(), 2)
-                self.assertLessEqual(win.play_slots_scroll.maximumHeight(), 115)
+                self.assertEqual(win.play_slots_layout.rowCount(), 1)
+                self.assertLessEqual(win.play_slots_scroll.maximumHeight(), 68)
                 self.assertGreaterEqual(win.play_spell_splitter.minimumHeight(), 260)
+                from PySide6.QtWidgets import QFrame
+                from aurora_borealis.ui.widgets.item_icons import SPELL_LEVEL_COLORS
+
+                groups = [
+                    w for w in win.play_slots_container.findChildren(QFrame)
+                    if w.objectName() == "SpellSlotGroup"
+                ]
+                self.assertEqual(len(groups), 10)  # 9 regular + 1 Pact
+                for grp in groups:
+                    lv = str(grp.property("spell_level") or "")
+                    self.assertIn(lv, SPELL_LEVEL_COLORS)
+                    pips = [b for b in grp.findChildren(QPushButton) if b.objectName() == "SpellSlotPip"]
+                    self.assertTrue(pips)
+                    for pip in pips:
+                        self.assertEqual(str(pip.property("spell_level") or ""), lv)
             finally:
                 win._dirty = False
                 win.screen_stack.setCurrentWidget(win.select_view)

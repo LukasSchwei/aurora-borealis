@@ -60,21 +60,28 @@ def _make_magic_sparkles_pixmap(color_hex: str, size: int = 14) -> QPixmap:
     return svg_pixmap("sparkles", color_hex, size)
 
 
+SPELL_LEVEL_COLORS: dict[str, tuple[str, str]] = {
+    "0": ("#94a3b8", "#1e293b"),
+    "1": ("#38bdf8", "#0c2d48"),
+    "2": ("#34d399", "#064e3b"),
+    "3": ("#fb923c", "#3b1d0a"),
+    "4": ("#f472b6", "#500724"),
+    "5": ("#c084fc", "#2e1065"),
+    "6": ("#facc15", "#422006"),
+    "7": ("#f87171", "#450a0a"),
+    "8": ("#2dd4bf", "#042f2e"),
+    "9": ("#fbbf24", "#451a03"),
+}
+
+
+def spell_level_colors(lvl: object) -> tuple[str, str]:
+    """Return (foreground_hex, background_hex) for a spell level (0..9)."""
+    return SPELL_LEVEL_COLORS.get(str(lvl), ("#7dd3fc", "#1e3a5f"))
+
+
 @functools.lru_cache(maxsize=64)
 def _spell_level_icon(lvl: str) -> QIcon:
-    lvl_colors = {
-        "0": ("#94a3b8", "#1e293b"),
-        "1": ("#38bdf8", "#0c2d48"),
-        "2": ("#34d399", "#064e3b"),
-        "3": ("#fb923c", "#3b1d0a"),
-        "4": ("#f472b6", "#500724"),
-        "5": ("#c084fc", "#2e1065"),
-        "6": ("#facc15", "#422006"),
-        "7": ("#f87171", "#450a0a"),
-        "8": ("#2dd4bf", "#042f2e"),
-        "9": ("#fbbf24", "#451a03"),
-    }
-    fg, bg = lvl_colors.get(str(lvl), ("#7dd3fc", "#1e3a5f"))
+    fg, bg = spell_level_colors(lvl)
     pix = QPixmap(24, 24)
     pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..config import snap_ui_scale
 from ..paths import get_assets_dir
+from .widgets.item_icons import SPELL_LEVEL_COLORS
 
 _ASSETS_DIR = get_assets_dir()
 
@@ -97,6 +98,40 @@ def _build_stylesheet(t: dict[str, str], scale: float = 1.0, is_light: bool = Fa
     crit_fg = "#b45309" if is_light else "#facc15"
     fumble_border = "#dc2626" if is_light else "#ef4444"
     fumble_fg = "#dc2626" if is_light else "#f87171"
+    spell_slot_level_qss = "".join(
+        f"""
+QFrame#SpellSlotGroup[spell_level="{lv}"] {{
+    background-color: {bg};
+    border: 1px solid {fg};
+}}
+QFrame#SpellSlotGroup[spell_level="{lv}"] QLabel,
+QFrame#SpellSlotGroup[spell_level="{lv}"] QLabel#MutedText {{
+    color: {fg};
+    font-weight: 700;
+}}
+QPushButton#SpellSlotPip[spell_level="{lv}"] {{
+    background-color: transparent;
+    border: 1.5px solid {fg};
+    color: {fg};
+}}
+QPushButton#SpellSlotPip[spell_level="{lv}"][available="true"] {{
+    background-color: {fg};
+    border-color: {fg};
+    color: #111214;
+}}
+QPushButton#SpellSlotPip[spell_level="{lv}"][available="true"]:hover {{
+    background-color: #ffffff;
+    border-color: {fg};
+    color: #111214;
+}}
+QPushButton#SpellSlotPip[spell_level="{lv}"][available="false"]:hover {{
+    background-color: {bg};
+    border-color: #ffffff;
+}}
+"""
+        for lv in ("1", "2", "3", "4", "5", "6", "7", "8", "9")
+        for fg, bg in (SPELL_LEVEL_COLORS[lv],)
+    )
 
     return f"""
 QMainWindow, QWidget, QDialog {{
@@ -1087,7 +1122,7 @@ QFrame#SpellSlotGroup {{
     background-color: {t["card_elev"]};
     border: 1px solid {t["border_subtle"]};
     border-radius: {px(7)};
-}}
+}}{spell_slot_level_qss}
 QFrame#RollPopupCard {{
     background-color: {t["card"]};
     border: 2px solid {t["accent"]};
