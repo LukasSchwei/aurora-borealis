@@ -70,7 +70,12 @@ class AutoUpdaterCoreTests(unittest.TestCase):
                 "appimage",
             )
             self.assertEqual(detect_install_mode("linux", {}, repo_root=root), "linux_shell")
+            self.assertEqual(detect_install_mode("win32", {}, repo_root=root), "windows_msi")
             self.assertEqual(detect_install_mode("darwin", {}, repo_root=root), "manual")
+
+            (root / "aurora-borealis.bat").write_text("@echo off\n", encoding="utf-8")
+            self.assertEqual(detect_install_mode("win32", {}, repo_root=root), "windows_shell")
+
             (root / ".git").mkdir()
             self.assertEqual(detect_install_mode("linux", {}, repo_root=root), "git")
             self.assertEqual(detect_install_mode("win32", {}, repo_root=root), "git")
@@ -106,6 +111,10 @@ class AutoUpdaterCoreTests(unittest.TestCase):
         shell_asset, shell_sha = select_platform_asset(assets, "linux", "linux_shell")
         self.assertEqual(shell_asset, {})
         self.assertEqual(shell_sha, "https://example.invalid/SHA256SUMS.txt")
+
+        win_shell_asset, win_shell_sha = select_platform_asset(assets, "win32", "windows_shell")
+        self.assertEqual(win_shell_asset, {})
+        self.assertEqual(win_shell_sha, "https://example.invalid/SHA256SUMS.txt")
 
     def test_03_parse_sha256sums_and_check_for_update(self) -> None:
         digest = "a" * 64
@@ -250,9 +259,56 @@ class AutoUpdaterCoreTests(unittest.TestCase):
             msi_path.write_bytes(b"msi")
             popen_calls.clear()
             with patch.object(subprocess, "Popen", side_effect=fake_popen):
-                should_quit, _msg = apply_downloaded_update(msi_path, "windows_msi")
+                should_quit, msg = apply_downloaded_update(msi_path, "windows_msi")
             self.assertTrue(should_quit)
-            self.assertEqual(popen_calls[0][0], ["msiexec", "/i", str(msi_path)])
+            self.assertIn("automatically", msg.lower())
+            ps_cmd = popen_calls[0][0]
+            self.assertEqual(ps_cmd[0], "powershell.exe")
+            self.assertIn("-WindowStyle", ps_cmd)
+            self.assertIn("Hidden", ps_cmd)
+            self.assertIn("-File", ps_cmd)
+            ps_script = Path(ps_cmd[-1])
+            self.assertTrue(ps_script.is_file())
+            ps_text = ps_script.read_text(encoding="utf-8-sig")
+            self.assertIn("msiexec.exe", ps_text)
+            self.assertIn("/passive", ps_text)
+            self.assertIn("/norestart", ps_text)
+            self.assertIn(str(msi_path), ps_text)
+            self.assertIn("WaitForExit", ps_text)
+            self.assertIn("AuroraBorealis.exe", ps_text)
+
+            # Windows PowerShell script update extracts archive and stages install-windows.ps1 auto-runner
+            win_shell_target = root / "win_installed_app"
+            win_shell_target.mkdir()
+            (win_shell_target / "aurora-borealis.bat").write_text("@echo off\n", encoding="utf-8")
+            win_zip = root / "win_release_src.zip"
+            with zipfile.ZipFile(win_zip, "w") as zf:
+                zf.writestr(
+                    "Aurora-Borealis-1.0.25/installer/install-windows.ps1",
+                    "param([string]$InstallDir, [switch]$SkipWinget)\n",
+                )
+            staged_win_shell = stage_downloaded_update(
+                win_zip,
+                "windows_shell",
+                install_dir=win_shell_target,
+            )
+            self.assertTrue(staged_win_shell.can_restart)
+            self.assertTrue(staged_win_shell.is_installer)
+            self.assertTrue(staged_win_shell.auto_launch)
+            self.assertEqual(staged_win_shell.restart_command[0], "powershell.exe")
+            win_runner_path = Path(staged_win_shell.restart_command[-1])
+            self.assertTrue(win_runner_path.is_file())
+            win_runner_text = win_runner_path.read_text(encoding="utf-8-sig")
+            self.assertIn("install-windows.ps1", win_runner_text)
+            self.assertIn(str(win_shell_target), win_runner_text)
+            self.assertIn("-SkipWinget", win_runner_text)
+            self.assertIn("aurora-borealis.bat", win_runner_text)
+
+            evil_win_zip = root / "evil_win.zip"
+            with zipfile.ZipFile(evil_win_zip, "w") as zf:
+                zf.writestr("../escape.txt", "nope")
+            with self.assertRaises(ValueError):
+                stage_downloaded_update(evil_win_zip, "windows_shell", install_dir=win_shell_target)
 
             dl_dir = root / "downloads"
             manual_src_dir = root / "tmp_stage"
@@ -465,6 +521,22 @@ class AutoUpdaterConfigAndUITests(unittest.TestCase):
         )
         self.assertIsNotNone(shell_dlg.btn_install)
         self.assertEqual(shell_dlg.btn_install.text(), "Download and Install")
+
+        win_shell_dlg = UpdateDialog(
+            UpdateInfo(
+                current_version="1.0.24",
+                latest_version="1.0.25",
+                tag_name="v1.0.25",
+                release_url="https://example.invalid/release",
+                release_notes="",
+                published_at="",
+                archive_url="https://example.invalid/archive.zip",
+                install_mode="windows_shell",
+                is_update_available=True,
+            )
+        )
+        self.assertIsNotNone(win_shell_dlg.btn_install)
+        self.assertEqual(win_shell_dlg.btn_install.text(), "Download and Install")
 
         git_dlg = UpdateDialog(
             UpdateInfo(
@@ -700,18 +772,70 @@ class AutoUpdaterConfigAndUITests(unittest.TestCase):
         self.assertEqual(git_dlg.btn_restart.text(), "Restart Now")
         git_dlg.close()
 
-        # 5) Windows installer shows Launch Installer button
+        # 5) Manual installer fallback (auto_launch=False) shows Launch Installer button
         win_dlg = UpdateDialog(info, auto_restart=False)
         win_result = UpdateApplyResult(
             can_restart=True,
             message="Downloaded Windows installer (Aurora.msi).",
             restart_command=("msiexec", "/i", "C:\\Aurora.msi"),
             is_installer=True,
+            auto_launch=False,
         )
         win_dlg._on_download_finished(win_result)
         self.assertFalse(win_dlg.btn_restart.isHidden())
         self.assertEqual(win_dlg.btn_restart.text(), "Launch Installer")
+        self.assertIn("ready to install", win_dlg.lbl_title.text().lower())
         win_dlg.close()
+
+        # 6) Windows auto_launch=True automatically closes parent, runs installer, and quits app
+        win_auto_events: list[str] = []
+        win_parent = _FakeMainWindow(win_auto_events, allow_close=True)
+        win_parent.show()
+        win_auto_dlg = UpdateDialog(info, parent=win_parent, auto_restart=False)
+        win_auto_result = UpdateApplyResult(
+            can_restart=True,
+            message="Ready to install Windows update (Aurora.msi).",
+            restart_command=(
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                "C:\\Temp\\aurora_apply_update.ps1",
+            ),
+            is_installer=True,
+            auto_launch=True,
+        )
+        with (
+            patch(
+                "aurora_borealis.ui.updater_dialog.launch_restart_command",
+                side_effect=lambda cmd, cwd=None: win_auto_events.append(f"launch:{cmd[0]}"),
+            ),
+            patch.object(_APP, "quit", side_effect=lambda: win_auto_events.append("quit")),
+        ):
+            win_auto_dlg._on_download_finished(win_auto_result)
+        self.assertEqual(win_auto_events, ["close_parent", "launch:powershell.exe", "quit"])
+
+        # Cancelled close falls back to showing Launch Installer button safely
+        win_cancel_events: list[str] = []
+        win_cancel_parent = _FakeMainWindow(win_cancel_events, allow_close=False)
+        win_cancel_parent.show()
+        win_cancel_dlg = UpdateDialog(info, parent=win_cancel_parent, auto_restart=False)
+        with (
+            patch("aurora_borealis.ui.updater_dialog.launch_restart_command") as mock_launch,
+            patch.object(_APP, "quit") as mock_quit,
+        ):
+            win_cancel_dlg._on_download_finished(win_auto_result)
+            mock_launch.assert_not_called()
+            mock_quit.assert_not_called()
+        self.assertEqual(win_cancel_events, ["close_parent"])
+        self.assertFalse(win_cancel_dlg.btn_restart.isHidden())
+        self.assertEqual(win_cancel_dlg.btn_restart.text(), "Launch Installer")
+        win_cancel_parent._allow_close = True
+        win_cancel_parent.close()
+        win_cancel_dlg.close()
 
 
 if __name__ == "__main__":

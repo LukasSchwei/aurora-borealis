@@ -78,7 +78,8 @@ def detect_install_mode(
 ) -> str:
     """Determine how updates should be applied on the current machine.
 
-    Returns one of: ``'appimage'``, ``'windows_msi'``, ``'git'``, ``'linux_shell'``, ``'manual'``.
+    Returns one of:
+    ``'appimage'``, ``'windows_msi'``, ``'windows_shell'``, ``'git'``, ``'linux_shell'``, ``'manual'``.
     """
     plat = platform_name or sys.platform
     environ = env if env is not None else os.environ
@@ -98,6 +99,10 @@ def detect_install_mode(
     if plat.startswith("linux"):
         return "linux_shell"
     if plat.startswith("win"):
+        if (root / "installer" / "install-windows.ps1").is_file() or (
+            root / "aurora-borealis.bat"
+        ).is_file():
+            return "windows_shell"
         return "windows_msi"
     return "manual"
 
@@ -128,7 +133,7 @@ def select_platform_asset(
         else:
             valid_assets.append(asset)
 
-    if mode in ("git", "linux_shell"):
+    if mode in ("git", "linux_shell", "windows_shell"):
         return ({}, sha256_url)
 
     preferred_exts: tuple[str, ...]
@@ -335,6 +340,156 @@ def _resolve_linux_install_dir(
     return data_home / "aurora-borealis" / "app"
 
 
+def _resolve_windows_install_dir(
+    install_dir: Optional[Path] = None,
+    repo_root: Optional[Path] = None,
+    env: Optional[dict[str, str]] = None,
+) -> Path:
+    """Resolve the active Windows installation folder for PowerShell updates."""
+    if install_dir is not None:
+        return Path(install_dir)
+    root = repo_root or Path(__file__).resolve().parent.parent
+    if (root / "installer" / "install-windows.ps1").is_file() or (
+        root / "aurora-borealis.bat"
+    ).is_file():
+        return root
+    environ = env if env is not None else os.environ
+    local_app_data = str(
+        environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")
+    )
+    return Path(local_app_data) / "Aurora Borealis" / "app"
+
+
+def _ps_single_quote(value: object) -> str:
+    """Safely single-quote a value for inclusion in a PowerShell script."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _write_windows_msi_installer_script(
+    msi_path: Path,
+    *,
+    wait_pid: int,
+    relaunch_exe: str = "",
+    install_dir: str = "",
+) -> Path:
+    """Write a detached PowerShell script that waits for exit, installs the MSI, and relaunches."""
+    clean_install_dir = str(install_dir or "").rstrip("\\/")
+    script_path = msi_path.parent / "aurora_apply_update.ps1"
+    ps_code = f"""$ErrorActionPreference = 'Stop'
+$targetPid = {int(wait_pid)}
+$msi = {_ps_single_quote(str(msi_path))}
+$installDir = {_ps_single_quote(clean_install_dir)}
+$relaunch = {_ps_single_quote(str(relaunch_exe or ""))}
+
+try {{
+    $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+    if ($proc) {{
+        $null = $proc.WaitForExit(30000)
+    }}
+}} catch {{}}
+Start-Sleep -Milliseconds 500
+
+try {{
+    $msiArgs = @('/i', ('"' + $msi + '"'), '/passive', '/norestart')
+    if ($installDir) {{
+        $msiArgs += ('INSTALLFOLDER="' + $installDir + '"')
+    }}
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList $msiArgs -Wait -PassThru
+    if ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010) {{
+        if ($relaunch -and (Test-Path -LiteralPath $relaunch)) {{
+            Start-Process -FilePath $relaunch
+        }} else {{
+            $cand = Join-Path $env:ProgramFiles 'Aurora Borealis\\AuroraBorealis.exe'
+            if (Test-Path -LiteralPath $cand) {{
+                Start-Process -FilePath $cand
+            }}
+        }}
+    }} elseif ($p.ExitCode -ne 1602) {{
+        Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', ('"' + $msi + '"'))
+    }}
+}} finally {{
+    if ($MyInvocation.MyCommand.Path) {{
+        Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+    }}
+}}
+"""
+    script_path.write_text(ps_code, encoding="utf-8-sig")
+    return script_path
+
+
+def _write_windows_exe_installer_script(
+    exe_path: Path,
+    *,
+    wait_pid: int,
+) -> Path:
+    """Write a detached PowerShell script that waits for exit and runs an .exe installer."""
+    script_path = exe_path.parent / "aurora_apply_update.ps1"
+    ps_code = f"""$ErrorActionPreference = 'Stop'
+$targetPid = {int(wait_pid)}
+$exe = {_ps_single_quote(str(exe_path))}
+
+try {{
+    $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+    if ($proc) {{
+        $null = $proc.WaitForExit(30000)
+    }}
+}} catch {{}}
+Start-Sleep -Milliseconds 500
+
+try {{
+    $null = Start-Process -FilePath $exe -Wait
+}} finally {{
+    if ($MyInvocation.MyCommand.Path) {{
+        Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+    }}
+}}
+"""
+    script_path.write_text(ps_code, encoding="utf-8-sig")
+    return script_path
+
+
+def _write_windows_shell_updater_script(
+    script_path: Path,
+    target_dir: Path,
+    extract_dir: Path,
+    *,
+    wait_pid: int,
+) -> Path:
+    """Write a detached PowerShell script that updates via install-windows.ps1 and relaunches."""
+    runner_path = extract_dir.parent / f"aurora_apply_update_{extract_dir.name}.ps1"
+    ps_code = f"""$ErrorActionPreference = 'Stop'
+$targetPid = {int(wait_pid)}
+$installerScript = {_ps_single_quote(str(script_path))}
+$targetDir = {_ps_single_quote(str(target_dir))}
+$extractDir = {_ps_single_quote(str(extract_dir))}
+
+try {{
+    $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+    if ($proc) {{
+        $null = $proc.WaitForExit(30000)
+    }}
+}} catch {{}}
+Start-Sleep -Milliseconds 500
+
+try {{
+    & $installerScript -InstallDir $targetDir -SkipWinget
+    $launcher = Join-Path $targetDir 'aurora-borealis.bat'
+    if (Test-Path -LiteralPath $launcher) {{
+        Start-Process -FilePath $launcher -WorkingDirectory $targetDir
+    }}
+}} finally {{
+    if (Test-Path -LiteralPath $extractDir) {{
+        Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+    }}
+    if ($MyInvocation.MyCommand.Path) {{
+        Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+    }}
+}}
+"""
+    runner_path.write_text(ps_code, encoding="utf-8-sig")
+    return runner_path
+
+
 @dataclass(frozen=True)
 class UpdateApplyResult:
     can_restart: bool
@@ -343,6 +498,7 @@ class UpdateApplyResult:
     restart_cwd: str = ""
     is_installer: bool = False
     launch_message: str = ""
+    auto_launch: bool = False
 
 
 def launch_restart_command(
@@ -356,6 +512,9 @@ def launch_restart_command(
     kwargs: dict[str, object] = {}
     if os.name == "nt":
         kwargs["close_fds"] = True
+        kwargs["creationflags"] = getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        ) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         kwargs["start_new_session"] = True
     if cwd:
@@ -388,6 +547,7 @@ def stage_downloaded_update(
     downloads_dir: Optional[Path] = None,
     platform_name: Optional[str] = None,
     install_dir: Optional[Path] = None,
+    wait_pid: Optional[int] = None,
 ) -> UpdateApplyResult:
     """Stage or install the downloaded update package without launching it yet."""
     path = Path(downloaded_path)
@@ -395,6 +555,7 @@ def stage_downloaded_update(
     plat = platform_name or sys.platform
     lname = path.name.lower()
     is_archive = lname.endswith((".zip", ".tar.gz"))
+    pid = int(wait_pid) if wait_pid is not None else os.getpid()
 
     if install_mode == "appimage" and not is_archive:
         current_appimage = str(environ.get("APPIMAGE") or "").strip()
@@ -441,12 +602,75 @@ def stage_downloaded_update(
         )
 
     if install_mode == "windows_msi" and not is_archive:
+        if lname.endswith(".exe"):
+            helper_ps1 = _write_windows_exe_installer_script(path, wait_pid=pid)
+        else:
+            is_frozen_win = bool(getattr(sys, "frozen", False))
+            relaunch_exe = sys.executable if is_frozen_win else ""
+            target_install_dir = (
+                str(install_dir)
+                if install_dir is not None
+                else (str(Path(sys.executable).parent) if is_frozen_win else "")
+            )
+            helper_ps1 = _write_windows_msi_installer_script(
+                path,
+                wait_pid=pid,
+                relaunch_exe=relaunch_exe,
+                install_dir=target_install_dir,
+            )
         return UpdateApplyResult(
             can_restart=True,
-            message=f"Downloaded Windows installer ({path.name}).",
-            restart_command=("msiexec", "/i", str(path)),
+            message=f"Ready to install Windows update ({path.name}).",
+            restart_command=(
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(helper_ps1),
+            ),
             is_installer=True,
-            launch_message="Launched Windows installer. Closing Aurora Borealis…",
+            auto_launch=True,
+            launch_message=f"Installing {path.name} automatically. Closing Aurora Borealis…",
+        )
+
+    if install_mode == "windows_shell":
+        extract_dir = Path(tempfile.mkdtemp(prefix="aurora_win_update_"))
+        try:
+            _safe_extract_zip(path, extract_dir)
+            script_path = extract_dir / "installer" / "install-windows.ps1"
+            if not script_path.is_file():
+                script_path = next(extract_dir.glob("*/installer/install-windows.ps1"), Path())
+            if not script_path or not script_path.is_file():
+                raise RuntimeError("installer/install-windows.ps1 not found in release archive.")
+            target_dir = _resolve_windows_install_dir(install_dir=install_dir, env=environ)
+            helper_ps1 = _write_windows_shell_updater_script(
+                script_path,
+                target_dir,
+                extract_dir,
+                wait_pid=pid,
+            )
+        except Exception:
+            shutil.rmtree(extract_dir, ignore_errors=True)
+            raise
+        return UpdateApplyResult(
+            can_restart=True,
+            message=f"Ready to install update into {target_dir} via install-windows.ps1.",
+            restart_command=(
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(helper_ps1),
+            ),
+            is_installer=True,
+            auto_launch=True,
+            launch_message="Installing update via install-windows.ps1. Closing Aurora Borealis…",
         )
 
     if install_mode == "linux_shell":
@@ -515,20 +739,42 @@ def stage_downloaded_update(
             launch_message=f"Saved {final_path.name} to {final_path.parent} and launched it.",
         )
     if lname.endswith(".msi") and plat.startswith("win"):
+        helper_ps1 = _write_windows_msi_installer_script(final_path, wait_pid=pid)
         return UpdateApplyResult(
             can_restart=True,
             message=f"Saved Windows installer ({final_path.name}) to {final_path.parent}.",
-            restart_command=("msiexec", "/i", str(final_path)),
+            restart_command=(
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(helper_ps1),
+            ),
             is_installer=True,
-            launch_message=f"Launched Windows installer ({final_path.name}). Closing Aurora Borealis…",
+            auto_launch=True,
+            launch_message=f"Installing {final_path.name} automatically. Closing Aurora Borealis…",
         )
     if lname.endswith(".exe") and plat.startswith("win"):
+        helper_ps1 = _write_windows_exe_installer_script(final_path, wait_pid=pid)
         return UpdateApplyResult(
             can_restart=True,
             message=f"Saved installer ({final_path.name}) to {final_path.parent}.",
-            restart_command=(str(final_path),),
+            restart_command=(
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(helper_ps1),
+            ),
             is_installer=True,
-            launch_message=f"Launched installer ({final_path.name}). Closing Aurora Borealis…",
+            auto_launch=True,
+            launch_message=f"Installing {final_path.name} automatically. Closing Aurora Borealis…",
         )
 
     return UpdateApplyResult(

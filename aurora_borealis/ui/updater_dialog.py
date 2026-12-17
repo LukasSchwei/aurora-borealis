@@ -77,11 +77,13 @@ class UpdateDownloadWorker(QThread):
                 progress_cb=lambda done, total: self.progress.emit(done, total),
             )
             self.progress.emit(0, 0)
-            self.status_changed.emit(
-                "Installing update via install-linux.sh…"
-                if self.info.install_mode == "linux_shell"
-                else "Applying update…"
-            )
+            if self.info.install_mode == "linux_shell":
+                stage_msg = "Installing update via install-linux.sh…"
+            elif self.info.install_mode in ("windows_msi", "windows_shell"):
+                stage_msg = "Preparing automatic Windows update installation…"
+            else:
+                stage_msg = "Applying update…"
+            self.status_changed.emit(stage_msg)
             result = stage_downloaded_update(
                 path,
                 install_mode=self.info.install_mode,
@@ -186,7 +188,8 @@ class UpdateDialog(QDialog):
         btn_row.addWidget(self.btn_later)
 
         if self.info.asset_url or (
-            self.info.install_mode == "linux_shell" and self.info.archive_url
+            self.info.install_mode in ("linux_shell", "windows_shell")
+            and self.info.archive_url
         ):
             self.btn_install = QPushButton("Download and Install")
             self.btn_install.setObjectName("PrimaryBtn")
@@ -293,7 +296,7 @@ class UpdateDialog(QDialog):
 
     def _handle_apply_result(self, result: UpdateApplyResult) -> None:
         if result.can_restart and result.restart_command:
-            if self.auto_restart and self._perform_restart(result):
+            if (self.auto_restart or result.auto_launch) and self._perform_restart(result):
                 return
             self._enter_restart_ready_state(result)
             return
@@ -303,7 +306,8 @@ class UpdateDialog(QDialog):
         self._pending_restart = result
         self.setWindowTitle(f"Update Ready — {__app_name__}")
         self.lbl_title.setText(
-            f"<b>{__app_name__} v{self.info.latest_version} is installed</b>"
+            f"<b>{__app_name__} v{self.info.latest_version} "
+            f"{'is ready to install' if result.is_installer else 'is installed'}</b>"
         )
         action_hint = (
             "Click 'Launch Installer' to close Aurora Borealis and run the installer."
