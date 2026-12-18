@@ -416,12 +416,12 @@ class V1019FeaturesTests(unittest.TestCase):
                 for p in win.play_vital_pills:
                     self.assertEqual(p.width(), p.height())
 
-                # Playing sub-tabs use short clean labels
+                # Playing sub-tabs use short clean labels (Wild Shape hidden for non-Wild-Shape Fighter)
                 tab_titles = [
                     win.play_right_tabs.tabText(i)
                     for i in range(win.play_right_tabs.count())
                 ]
-                self.assertEqual(tab_titles, ["Spellbook", "Actions", "Inventory", "Features"])
+                self.assertEqual(tab_titles, ["Actions", "Spells", "Inventory", "Trackers", "Features", "Notes"])
 
                 # Wider Full button
                 self.assertGreaterEqual(win.btn_play_hp_full.width(), 58)

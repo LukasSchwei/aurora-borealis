@@ -52,6 +52,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...animal_forms import (
+    all_animal_forms,
+    compute_active_wildshape_overlay,
+    compute_animal_form_access,
+    compute_transformed_stats,
+    find_animal_form,
+    has_wildshape_feature,
+    is_form_eligible,
+    render_animal_form_html,
+    wildshape_max_uses,
+)
 from ...engine import (
     CONDITION_EFFECT_SUMMARIES,
     INCAPACITATING_CONDITIONS,
@@ -75,6 +86,7 @@ from ...pdf_export import (
     _compute_weapon_attack_and_damage,
     _ordered_weapons,
     abbreviate_damage_type,
+    categorize_proficiencies,
     full_damage_type,
     is_pdf_clutter_feature,
     weapon_range_text,
@@ -1399,10 +1411,13 @@ class PlayingTabMixin:
         self._play_roll_mode = "normal"
         self._play_roll_history: list[str] = []
         self._play_selected_spell_id: str = ""
+        self._play_selected_ws_id: str = ""
         self._play_spell_view_mode: str = "spellbook"  # "spellbook" or "catalog"
         self._play_slots_sig: Optional[tuple] = None
         self._play_cond_sig: Optional[tuple] = None
         self._play_trackers_sig: Optional[tuple] = None
+        self._play_limited_sig: Optional[tuple] = None
+        self._play_ws_sig: Optional[tuple] = None
 
         root = QWidget()
         self.playing_tab_root = root
@@ -1693,6 +1708,32 @@ class PlayingTabMixin:
         row2.addWidget(self.play_conc_banner)
 
         top_v.addLayout(row2)
+
+        # Row 3: Active Wild Shape Banner (hidden unless transformed)
+        self.play_ws_banner = QFrame()
+        self.play_ws_banner.setObjectName("WildShapeBanner")
+        ws_bl = QHBoxLayout(self.play_ws_banner)
+        ws_bl.setContentsMargins(10, 4, 8, 4)
+        ws_bl.setSpacing(8)
+        self.lbl_play_ws_banner = QLabel("Wild Shape Active")
+        self.lbl_play_ws_banner.setObjectName("AccentText")
+        self.lbl_play_ws_banner.setWordWrap(True)
+        self.btn_play_ws_banner_switch = QPushButton("Wild Shapes")
+        self.btn_play_ws_banner_switch.setObjectName("CompactCardBtn")
+        apply_button_icon(self.btn_play_ws_banner_switch, "paw", size=14)
+        self.btn_play_ws_banner_switch.clicked.connect(self._focus_play_wildshape_tab)
+        fit_button(self.btn_play_ws_banner_switch)
+        self.btn_play_ws_banner_revert = QPushButton("Revert")
+        self.btn_play_ws_banner_revert.setObjectName("DangerBtn")
+        self.btn_play_ws_banner_revert.setProperty("compact", True)
+        self.btn_play_ws_banner_revert.clicked.connect(lambda: self._revert_play_wildshape())
+        fit_button(self.btn_play_ws_banner_revert)
+        ws_bl.addWidget(self.lbl_play_ws_banner, 1)
+        ws_bl.addWidget(self.btn_play_ws_banner_switch)
+        ws_bl.addWidget(self.btn_play_ws_banner_revert)
+        self.play_ws_banner.hide()
+        top_v.addWidget(self.play_ws_banner)
+
         outer.addWidget(top_card)
 
         # --------------------------------------------------------------
@@ -1714,6 +1755,7 @@ class PlayingTabMixin:
 
         # Abilities 3x2 Grid
         ab_box = QGroupBox("Abilities")
+        self.play_ab_box = ab_box
         ab_grid = QGridLayout(ab_box)
         ab_grid.setSpacing(5)
         self.play_ab_btns: dict[str, QPushButton] = {}
@@ -1827,10 +1869,20 @@ class PlayingTabMixin:
         self.play_right_tabs = QTabWidget()
         self.play_right_tabs.setElideMode(Qt.TextElideMode.ElideNone)
         self.play_right_tabs.setUsesScrollButtons(True)
-        self.play_right_tabs.addTab(self._build_play_spells_subtab(), "Spellbook")
-        self.play_right_tabs.addTab(self._build_play_actions_subtab(), "Actions")
-        self.play_right_tabs.addTab(self._build_play_inventory_subtab(), "Inventory")
-        self.play_right_tabs.addTab(self._build_play_features_subtab(), "Features")
+        self._play_actions_tab_widget = self._build_play_actions_subtab()
+        self._play_spells_tab_widget = self._build_play_spells_subtab()
+        self._play_wildshape_tab_widget = self._build_play_wildshape_subtab()
+        self._play_inventory_tab_widget = self._build_play_inventory_subtab()
+        self._play_trackers_tab_widget = self._build_play_trackers_subtab()
+        self._play_features_tab_widget = self._build_play_features_subtab()
+        self._play_notes_tab_widget = self._build_play_notes_subtab()
+
+        self.play_right_tabs.addTab(self._play_actions_tab_widget, "Actions")
+        self.play_right_tabs.addTab(self._play_spells_tab_widget, "Spells")
+        self.play_right_tabs.addTab(self._play_inventory_tab_widget, "Inventory")
+        self.play_right_tabs.addTab(self._play_trackers_tab_widget, "Trackers")
+        self.play_right_tabs.addTab(self._play_features_tab_widget, "Features")
+        self.play_right_tabs.addTab(self._play_notes_tab_widget, "Notes")
 
         body_split.addWidget(self.play_right_tabs)
         body_split.setSizes([340, 1025])
@@ -2082,17 +2134,11 @@ class PlayingTabMixin:
 
         self.play_actions_splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        # Left Pane: Weapons + Actions/Features + Custom Trackers
-        act_left_scroll = QScrollArea()
-        act_left_scroll.setWidgetResizable(True)
-        act_left_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        act_left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        act_left = QWidget()
-        v = QVBoxLayout(act_left)
-        v.setContentsMargins(0, 0, 4, 0)
-        v.setSpacing(8)
+        # Left Pane: Vertical Splitter with Weapons / Wild Shape Attacks (Top) + Actions & Features (Bottom)
+        self.play_actions_left_splitter = QSplitter(Qt.Orientation.Vertical)
 
         wpn_box = QGroupBox("Weapon Attacks")
+        self.play_wpn_box = wpn_box
         wl = QVBoxLayout(wpn_box)
         self.tbl_play_weapons = QTableWidget(0, 5)
         self.tbl_play_weapons.setObjectName("CompactScoreTable")
@@ -2104,14 +2150,14 @@ class PlayingTabMixin:
         wh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         wh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_play_weapons.setColumnWidth(3, 68)
-        self.tbl_play_weapons.setMinimumHeight(140)
+        self.tbl_play_weapons.setMinimumHeight(125)
         self.tbl_play_weapons.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tbl_play_weapons.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tbl_play_weapons.verticalHeader().setVisible(False)
         self.tbl_play_weapons.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tbl_play_weapons.currentCellChanged.connect(self._on_play_weapon_selected)
         wl.addWidget(self.tbl_play_weapons)
-        v.addWidget(wpn_box, 1)
+        self.play_actions_left_splitter.addWidget(wpn_box)
 
         act_box = QGroupBox("Actions, Bonus Actions && Features")
         al = QVBoxLayout(act_box)
@@ -2141,46 +2187,15 @@ class PlayingTabMixin:
         ah.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         ah.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         self.tbl_play_actions.setColumnWidth(3, 128)
-        self.tbl_play_actions.setMinimumHeight(175)
+        self.tbl_play_actions.setMinimumHeight(165)
         self.tbl_play_actions.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tbl_play_actions.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tbl_play_actions.verticalHeader().setVisible(False)
         self.tbl_play_actions.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tbl_play_actions.currentCellChanged.connect(self._on_play_action_selected)
         al.addWidget(self.tbl_play_actions, 1)
-        v.addWidget(act_box, 2)
-
-        tr_box = QGroupBox("Resource Trackers (Ki, Sorcery Points, Rage, Bardic Inspiration…)")
-        tl = QVBoxLayout(tr_box)
-        add_row = QHBoxLayout()
-        self.txt_play_tracker_name = QLineEdit()
-        self.txt_play_tracker_name.setPlaceholderText("Resource name (e.g. Ki Points)…")
-        self.spn_play_tracker_max = QSpinBox()
-        self.spn_play_tracker_max.setRange(1, 50)
-        self.spn_play_tracker_max.setValue(3)
-        self.spn_play_tracker_max.setFixedWidth(70)
-        self.cmb_play_tracker_reset = QComboBox()
-        self.cmb_play_tracker_reset.addItem("Short Rest", "short")
-        self.cmb_play_tracker_reset.addItem("Long Rest", "long")
-        self.cmb_play_tracker_reset.addItem("Manual", "manual")
-        btn_add_tr = QPushButton("Add Tracker")
-        btn_add_tr.setObjectName("PrimaryBtn")
-        apply_button_icon(btn_add_tr, "plus", size=14)
-        btn_add_tr.clicked.connect(self._add_play_custom_tracker)
-        fit_button(btn_add_tr)
-        add_row.addWidget(self.txt_play_tracker_name, 2)
-        add_row.addWidget(QLabel("Max:"))
-        add_row.addWidget(self.spn_play_tracker_max)
-        add_row.addWidget(self.cmb_play_tracker_reset)
-        add_row.addWidget(btn_add_tr)
-        tl.addLayout(add_row)
-
-        self.play_trackers_host = QWidget()
-        self.play_trackers_layout = QVBoxLayout(self.play_trackers_host)
-        self.play_trackers_layout.setContentsMargins(0, 0, 0, 0)
-        self.play_trackers_layout.setSpacing(4)
-        tl.addWidget(self.play_trackers_host)
-        v.addWidget(tr_box)
+        self.play_actions_left_splitter.addWidget(act_box)
+        self.play_actions_left_splitter.setSizes([195, 310])
 
         # Right Pane: Spacious Action & Feature Description Inspector
         act_right = QGroupBox("Action && Feature Description")
@@ -2225,14 +2240,143 @@ class PlayingTabMixin:
         act_foot.addStretch()
         ar_l.addLayout(act_foot)
 
-        act_left_scroll.setWidget(act_left)
         act_right.setMinimumWidth(300)
-        self.play_actions_splitter.addWidget(act_left_scroll)
+        self.play_actions_splitter.addWidget(self.play_actions_left_splitter)
         self.play_actions_splitter.addWidget(act_right)
         self.play_actions_splitter.setStretchFactor(0, 3)
         self.play_actions_splitter.setStretchFactor(1, 1)
         self.play_actions_splitter.setSizes([920, 310])
         outer.addWidget(self.play_actions_splitter, 1)
+        return w
+
+    def _build_play_wildshape_subtab(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(8, 8, 8, 8)
+        v.setSpacing(8)
+
+        hdr_card = QFrame()
+        hdr_card.setObjectName("SidebarCard")
+        hc = QHBoxLayout(hdr_card)
+        hc.setContentsMargins(10, 7, 10, 7)
+        hc.setSpacing(8)
+        self.lbl_play_ws_summary = QLabel("Wild Shape")
+        self.lbl_play_ws_summary.setObjectName("AccentText")
+        self.lbl_play_ws_summary.setWordWrap(True)
+        hc.addWidget(self.lbl_play_ws_summary, 1)
+
+        self.play_ws_uses_host = QWidget()
+        ul = QHBoxLayout(self.play_ws_uses_host)
+        ul.setContentsMargins(0, 0, 0, 0)
+        ul.setSpacing(4)
+        self.lbl_play_ws_uses = QLabel("Uses: 2/2")
+        self.lbl_play_ws_uses.setObjectName("AccentText")
+        self.btn_play_ws_use_minus = QPushButton("")
+        self.btn_play_ws_use_minus.setObjectName("TableStepperBtn")
+        self.btn_play_ws_use_minus.setToolTip("Spend 1 Wild Shape use")
+        apply_button_icon(self.btn_play_ws_use_minus, "minus", size=11)
+        self.btn_play_ws_use_minus.clicked.connect(lambda: self._adjust_feature_use("wild_shape", 1))
+        self.btn_play_ws_use_plus = QPushButton("")
+        self.btn_play_ws_use_plus.setObjectName("TableStepperBtn")
+        self.btn_play_ws_use_plus.setToolTip("Restore 1 Wild Shape use")
+        apply_button_icon(self.btn_play_ws_use_plus, "plus", size=11)
+        self.btn_play_ws_use_plus.clicked.connect(lambda: self._adjust_feature_use("wild_shape", -1))
+        ul.addWidget(self.lbl_play_ws_uses)
+        ul.addWidget(self.btn_play_ws_use_minus)
+        ul.addWidget(self.btn_play_ws_use_plus)
+        hc.addWidget(self.play_ws_uses_host)
+
+        self.btn_play_ws_revert = QPushButton("Revert Form")
+        self.btn_play_ws_revert.setObjectName("DangerBtn")
+        self.btn_play_ws_revert.setProperty("compact", True)
+        self.btn_play_ws_revert.clicked.connect(lambda: self._revert_play_wildshape())
+        fit_button(self.btn_play_ws_revert)
+        hc.addWidget(self.btn_play_ws_revert)
+
+        self.btn_play_ws_manage = QPushButton("Manage Forms")
+        self.btn_play_ws_manage.setObjectName("CompactCardBtn")
+        self.btn_play_ws_manage.clicked.connect(self._open_manage_animal_forms)
+        fit_button(self.btn_play_ws_manage)
+        hc.addWidget(self.btn_play_ws_manage)
+        v.addWidget(hdr_card)
+
+        self.play_ws_splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        ws_left = QWidget()
+        wsl = QVBoxLayout(ws_left)
+        wsl.setContentsMargins(0, 0, 4, 0)
+        wsl.setSpacing(6)
+
+        flt = QHBoxLayout()
+        flt.setSpacing(6)
+        self.txt_play_ws_search = QLineEdit()
+        self.txt_play_ws_search.setPlaceholderText("Search wild shapes…")
+        self.txt_play_ws_search.textChanged.connect(self._refresh_play_wildshape_table)
+        self.cmb_play_ws_filter = QComboBox()
+        self.cmb_play_ws_filter.addItem("Known & Eligible", "eligible")
+        self.cmb_play_ws_filter.addItem("Known Forms Only", "known")
+        self.cmb_play_ws_filter.addItem("All Forms", "all")
+        configure_dropdown_combo(self.cmb_play_ws_filter, max_visible=6)
+        self.cmb_play_ws_filter.currentIndexChanged.connect(self._refresh_play_wildshape_table)
+        flt.addWidget(self.txt_play_ws_search, 2)
+        flt.addWidget(self.cmb_play_ws_filter, 1)
+        wsl.addLayout(flt)
+
+        self.tbl_play_ws_forms = QTableWidget(0, 5)
+        self.tbl_play_ws_forms.setObjectName("CompactScoreTable")
+        self.tbl_play_ws_forms.setHorizontalHeaderLabels(["Form", "CR", "AC", "HP", "Action"])
+        wsh = self.tbl_play_ws_forms.horizontalHeader()
+        wsh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        wsh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        wsh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        wsh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        wsh.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.tbl_play_ws_forms.setColumnWidth(4, 86)
+        self.tbl_play_ws_forms.verticalHeader().setVisible(False)
+        self.tbl_play_ws_forms.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tbl_play_ws_forms.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.tbl_play_ws_forms.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.tbl_play_ws_forms.currentCellChanged.connect(self._on_play_ws_form_selected)
+        wsl.addWidget(self.tbl_play_ws_forms, 1)
+
+        ws_right = QGroupBox("Wild Shape Statblock")
+        wsr = QVBoxLayout(ws_right)
+        wsr.setSpacing(6)
+        self.lbl_play_ws_title = QLabel("Select a Form")
+        self.lbl_play_ws_title.setObjectName("TitleText")
+        self.lbl_play_ws_title.setWordWrap(True)
+        self.lbl_play_ws_sub = QLabel("")
+        self.lbl_play_ws_sub.setObjectName("AccentText")
+        self.lbl_play_ws_sub.setWordWrap(True)
+        wsr.addWidget(self.lbl_play_ws_title)
+        wsr.addWidget(self.lbl_play_ws_sub)
+
+        self.play_ws_desc = QTextBrowser()
+        self.play_ws_desc.document().setDefaultStyleSheet(
+            "body { font-size: 10.5pt; line-height: 1.4; } p { margin-bottom: 6px; }"
+        )
+        wsr.addWidget(self.play_ws_desc, 1)
+
+        ws_foot = QHBoxLayout()
+        ws_foot.setSpacing(6)
+        self.btn_play_ws_enter = QPushButton("Enter Wild Shape")
+        self.btn_play_ws_enter.setObjectName("PrimaryBtn")
+        apply_button_icon(self.btn_play_ws_enter, "paw", size=14)
+        self.btn_play_ws_enter.clicked.connect(self._toggle_selected_play_wildshape)
+        fit_button(self.btn_play_ws_enter)
+        self.btn_play_ws_toggle_known = QPushButton("Add Known")
+        self.btn_play_ws_toggle_known.setObjectName("CompactCardBtn")
+        self.btn_play_ws_toggle_known.clicked.connect(self._toggle_selected_play_ws_known)
+        fit_button(self.btn_play_ws_toggle_known)
+        ws_foot.addWidget(self.btn_play_ws_enter)
+        ws_foot.addWidget(self.btn_play_ws_toggle_known)
+        ws_foot.addStretch()
+        wsr.addLayout(ws_foot)
+
+        self.play_ws_splitter.addWidget(ws_left)
+        self.play_ws_splitter.addWidget(ws_right)
+        self.play_ws_splitter.setSizes([540, 440])
+        v.addWidget(self.play_ws_splitter, 1)
         return w
 
     def _build_play_inventory_subtab(self) -> QWidget:
@@ -2358,18 +2502,100 @@ class PlayingTabMixin:
         v.addWidget(self.play_inventory_splitter, 1)
         return w
 
+    def _build_play_trackers_subtab(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(8, 8, 8, 8)
+        v.setSpacing(8)
+
+        hd_card = QFrame()
+        hd_card.setObjectName("SidebarCard")
+        hdl = QHBoxLayout(hd_card)
+        hdl.setContentsMargins(10, 7, 10, 7)
+        hdl.setSpacing(8)
+        self.lbl_play_hit_dice_summary = QLabel("Hit Dice: —")
+        self.lbl_play_hit_dice_summary.setObjectName("AccentText")
+        self.lbl_play_hit_dice_summary.setWordWrap(True)
+        hdl.addWidget(self.lbl_play_hit_dice_summary, 1)
+        v.addWidget(hd_card)
+
+        self.play_trackers_splitter = QSplitter(Qt.Orientation.Vertical)
+
+        tr_box = QGroupBox("Custom Resource Trackers (Ki, Sorcery Points, Rage, Bardic Inspiration…)")
+        tl = QVBoxLayout(tr_box)
+        add_row = QHBoxLayout()
+        add_row.setSpacing(6)
+        self.txt_play_tracker_name = QLineEdit()
+        self.txt_play_tracker_name.setPlaceholderText("Resource name (e.g. Ki Points)…")
+        self.spn_play_tracker_max = QSpinBox()
+        self.spn_play_tracker_max.setRange(1, 50)
+        self.spn_play_tracker_max.setValue(3)
+        self.spn_play_tracker_max.setFixedWidth(70)
+        self.cmb_play_tracker_reset = QComboBox()
+        self.cmb_play_tracker_reset.addItem("Short Rest", "short")
+        self.cmb_play_tracker_reset.addItem("Long Rest", "long")
+        self.cmb_play_tracker_reset.addItem("Manual", "manual")
+        btn_add_tr = QPushButton("Add Tracker")
+        btn_add_tr.setObjectName("PrimaryBtn")
+        apply_button_icon(btn_add_tr, "plus", size=14)
+        btn_add_tr.clicked.connect(self._add_play_custom_tracker)
+        fit_button(btn_add_tr)
+        add_row.addWidget(self.txt_play_tracker_name, 2)
+        add_row.addWidget(QLabel("Max:"))
+        add_row.addWidget(self.spn_play_tracker_max)
+        add_row.addWidget(self.cmb_play_tracker_reset)
+        add_row.addWidget(btn_add_tr)
+        tl.addLayout(add_row)
+
+        tr_scroll = QScrollArea()
+        tr_scroll.setWidgetResizable(True)
+        tr_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        tr_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.play_trackers_host = QWidget()
+        self.play_trackers_layout = QVBoxLayout(self.play_trackers_host)
+        self.play_trackers_layout.setContentsMargins(0, 0, 0, 0)
+        self.play_trackers_layout.setSpacing(4)
+        self.play_trackers_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        tr_scroll.setWidget(self.play_trackers_host)
+        tl.addWidget(tr_scroll, 1)
+        self.play_trackers_splitter.addWidget(tr_box)
+
+        lim_box = QGroupBox("Limited-Use Features")
+        ll = QVBoxLayout(lim_box)
+        self.tbl_play_limited_uses = QTableWidget(0, 3)
+        self.tbl_play_limited_uses.setObjectName("CompactScoreTable")
+        self.tbl_play_limited_uses.setHorizontalHeaderLabels(["Feature", "Usage", "Uses Used"])
+        lh = self.tbl_play_limited_uses.horizontalHeader()
+        lh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        lh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        lh.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.tbl_play_limited_uses.setColumnWidth(2, 128)
+        self.tbl_play_limited_uses.verticalHeader().setVisible(False)
+        self.tbl_play_limited_uses.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tbl_play_limited_uses.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.tbl_play_limited_uses.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        ll.addWidget(self.tbl_play_limited_uses, 1)
+        self.play_trackers_splitter.addWidget(lim_box)
+        self.play_trackers_splitter.setSizes([240, 260])
+        v.addWidget(self.play_trackers_splitter, 1)
+        return w
+
     def _build_play_features_subtab(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(8, 8, 8, 8)
         v.setSpacing(8)
 
+        def_card = QFrame()
+        def_card.setObjectName("SidebarCard")
+        dl = QVBoxLayout(def_card)
+        dl.setContentsMargins(10, 7, 10, 7)
         self.lbl_play_defenses = QLabel("")
         self.lbl_play_defenses.setWordWrap(True)
         self.lbl_play_defenses.setObjectName("AccentText")
-        v.addWidget(self.lbl_play_defenses)
+        dl.addWidget(self.lbl_play_defenses)
+        v.addWidget(def_card)
 
-        split = QSplitter(Qt.Orientation.Vertical)
         feat_box = QGroupBox("Features, Traits && Proficiencies")
         fl = QVBoxLayout(feat_box)
         self.txt_play_feat_search = QLineEdit()
@@ -2383,9 +2609,16 @@ class PlayingTabMixin:
         self.play_feat_desc = QTextBrowser()
         feat_split.addWidget(self.lst_play_features)
         feat_split.addWidget(self.play_feat_desc)
-        feat_split.setSizes([240, 420])
+        feat_split.setSizes([260, 480])
         fl.addWidget(feat_split, 1)
-        split.addWidget(feat_box)
+        v.addWidget(feat_box, 1)
+        return w
+
+    def _build_play_notes_subtab(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(8, 8, 8, 8)
+        v.setSpacing(8)
 
         notes_box = QGroupBox("Live Session Notes")
         nl = QVBoxLayout(notes_box)
@@ -2393,20 +2626,21 @@ class PlayingTabMixin:
         self.txt_play_notes.setPlaceholderText("Quick session notes, NPCs, loot, reminders…")
         self.txt_play_notes.textChanged.connect(self._on_play_notes_changed)
         nl.addWidget(self.txt_play_notes)
-        split.addWidget(notes_box)
-        split.setSizes([340, 160])
-        v.addWidget(split, 1)
+        v.addWidget(notes_box, 1)
         return w
 
     def _reset_playing_transient_state(self) -> None:
         self._play_roll_history = []
         self._play_selected_spell_id = ""
+        self._play_selected_ws_id = ""
         self._play_selected_action_key = ""
         self._play_selected_action_track_key = ""
         self._play_selected_inv_idx = -1
         self._play_slots_sig = None
         self._play_cond_sig = None
         self._play_trackers_sig = None
+        self._play_limited_sig = None
+        self._play_ws_sig = None
         if hasattr(self, "play_roll_popup"):
             self.play_roll_popup.hide()
         if hasattr(self, "btn_play_log_dialog"):
@@ -2416,11 +2650,30 @@ class PlayingTabMixin:
     # ------------------------------------------------------------------
     # State Sync & Lightweight Live Updates
     # --------------------------------------------------------------
-    def _effective_current_hp(self) -> int:
+    def _active_wildshape_overlay(self) -> Optional[dict]:
+        fid = (getattr(self.state, "active_animal_form_id", "") or "").strip()
+        if not fid:
+            return None
+        form = find_animal_form(fid, self.state)
+        if form is None:
+            return None
+        access = compute_animal_form_access(self.state, self.computed, self.repo)
+        return compute_active_wildshape_overlay(form, self.state, self.computed, access)
+
+    def _effective_normal_hp(self) -> int:
         max_hp = max(1, int(self.computed.max_hp or 1))
         if self.state.current_hp is None:
             return max_hp
         return max(0, min(max_hp, int(self.state.current_hp)))
+
+    def _effective_current_hp(self) -> int:
+        ws = self._active_wildshape_overlay()
+        if ws is not None and ws["uses_form_hp"]:
+            b_max = max(1, int(ws["max_hp"]))
+            if self.state.active_animal_form_hp is None:
+                return b_max
+            return max(0, min(b_max, int(self.state.active_animal_form_hp)))
+        return self._effective_normal_hp()
 
     def _sync_playing_short_rest_tooltip(self) -> None:
         if not hasattr(self, "btn_play_short_rest"):
@@ -2435,6 +2688,20 @@ class PlayingTabMixin:
                 "Short Rest: heals half Max HP, clears Temp HP, restores Pact Magic & Short-Rest trackers (Hit Dice toggleable in Settings)"
             )
 
+    def _sync_playing_scale(self) -> None:
+        if hasattr(self, "play_vital_pills"):
+            self._sync_play_vital_pill_widths()
+        if hasattr(self, "tbl_play_skills"):
+            self._layout_play_skills_table()
+        if hasattr(self, "tbl_play_weapons"):
+            self._sync_playing_actions()
+        if hasattr(self, "tbl_play_ws_forms"):
+            self._sync_playing_wildshape_tab()
+        if hasattr(self, "tbl_play_inventory"):
+            self._sync_playing_inventory()
+        if hasattr(self, "tbl_play_limited_uses"):
+            self._sync_playing_trackers()
+
     def _sync_playing_tab(self) -> None:
         if not hasattr(self, "play_hp_bar"):
             return
@@ -2447,7 +2714,9 @@ class PlayingTabMixin:
             self._sync_playing_spell_slots()
             self._sync_playing_spellbook_table()
             self._sync_playing_actions()
+            self._sync_playing_wildshape_tab()
             self._sync_playing_inventory()
+            self._sync_playing_trackers()
             self._sync_playing_features()
         finally:
             self._updating = was_updating
@@ -2460,12 +2729,16 @@ class PlayingTabMixin:
         self._updating = True
         try:
             self._sync_playing_vitals_bar()
+            self._sync_playing_left_column()
             self._sync_playing_spell_slots()
             self._sync_playing_spellbook_table()
             self._sync_playing_actions()
+            self._sync_playing_wildshape_tab()
             self._sync_playing_inventory()
+            self._sync_playing_trackers()
+            self._sync_playing_features()
             if hasattr(self, "stat_labels") and "hp" in self.stat_labels:
-                cur_hp = self._effective_current_hp()
+                cur_hp = self._effective_normal_hp()
                 max_hp = max(1, int(self.computed.max_hp or 1))
                 self.stat_labels["hp"].setText(
                     f"{cur_hp}/{max_hp}" if cur_hp != max_hp else str(max_hp)
@@ -2475,10 +2748,14 @@ class PlayingTabMixin:
 
     def _sync_playing_vitals_bar(self) -> None:
         c = self.computed
-        max_hp = max(1, int(c.max_hp or 1))
+        ws = self._active_wildshape_overlay()
+        max_hp = int(ws["max_hp"]) if (ws is not None and ws["uses_form_hp"]) else max(1, int(c.max_hp or 1))
         cur_hp = self._effective_current_hp()
         temp_hp = max(0, int(self.state.temp_hp or 0))
-        self.lbl_play_hp.setText(f"HP: {cur_hp} / {max_hp}")
+        if ws is not None and ws["uses_form_hp"]:
+            self.lbl_play_hp.setText(f"{ws['form'].name} HP: {cur_hp} / {max_hp}")
+        else:
+            self.lbl_play_hp.setText(f"HP: {cur_hp} / {max_hp}")
         self.lbl_play_temp_hp.setText(f"+{temp_hp} Temp" if temp_hp > 0 else "")
         self.spn_play_temp_hp.setValue(temp_hp)
 
@@ -2489,20 +2766,55 @@ class PlayingTabMixin:
             theme=str(getattr(self.config, "theme", "dark")),
         )
 
-        self.play_vital_vals["ac"].setText(str(c.armor_class))
-        self.play_vital_vals["speed"].setText(f"{c.speed} ft")
-        if len(c.speeds) > 1:
-            self.play_vital_vals["speed"].setToolTip(
-                " | ".join(f"{k.title()}: {v} ft" for k, v in c.speeds.items())
+        if ws is not None:
+            self.play_vital_vals["ac"].setText(str(ws["ac"]))
+            self.play_vital_vals["ac"].setToolTip(
+                f"Wild Shape AC ({ws['form'].name}) • Normal AC {c.armor_class}"
             )
+            self.play_vital_vals["speed"].setText(ws["primary_speed_label"])
+            self.play_vital_vals["speed"].setToolTip(ws["speed_text"])
+            self.play_vital_vals["prof"].setText(f"+{c.proficiency_bonus}")
+            pp_val = ws["passive_perception"]
+            self.play_vital_vals["pp"].setText(str(pp_val))
+            self.play_vital_vals["pp"].setToolTip(
+                f"Perc {pp_val} | Inv {ws['passive_investigation']} | Ins {ws['passive_insight']}"
+            )
+            eff_init = int(ws["initiative"])
+            if hasattr(self, "play_ws_banner"):
+                extra_hp_txt = (
+                    f" • Normal HP {self._effective_normal_hp()}/{max(1, int(c.max_hp or 1))}"
+                    if ws["uses_form_hp"]
+                    else f" • Temp HP +{temp_hp}"
+                )
+                self.lbl_play_ws_banner.setText(
+                    f"Wild Shape: {ws['form'].name} ({ws['form'].size} {ws['form'].creature_type}, CR {ws['form'].cr_label})"
+                    f" • AC {ws['ac']} • {ws['speed_text']}{extra_hp_txt}"
+                )
+                theme = str(getattr(self.config, "theme", "dark")).lower()
+                apply_button_icon(self.btn_play_ws_banner_switch, "paw", theme=theme, size=14)
+                fit_button(self.btn_play_ws_banner_switch)
+                fit_button(self.btn_play_ws_banner_revert)
+                self.play_ws_banner.show()
         else:
-            self.play_vital_vals["speed"].setToolTip("")
-        self.play_vital_vals["prof"].setText(f"+{c.proficiency_bonus}")
-        self.play_vital_vals["pp"].setText(str(c.passive_perception))
-        self.play_vital_vals["pp"].setToolTip(
-            f"Perc {c.passive_perception} | Inv {c.passive_investigation} | Ins {c.passive_insight}"
-        )
-        self.btn_play_init.setText(_fmt_mod(c.initiative))
+            self.play_vital_vals["ac"].setText(str(c.armor_class))
+            self.play_vital_vals["ac"].setToolTip("")
+            self.play_vital_vals["speed"].setText(f"{c.speed} ft")
+            if len(c.speeds) > 1:
+                self.play_vital_vals["speed"].setToolTip(
+                    " | ".join(f"{k.title()}: {v} ft" for k, v in c.speeds.items())
+                )
+            else:
+                self.play_vital_vals["speed"].setToolTip("")
+            self.play_vital_vals["prof"].setText(f"+{c.proficiency_bonus}")
+            self.play_vital_vals["pp"].setText(str(c.passive_perception))
+            self.play_vital_vals["pp"].setToolTip(
+                f"Perc {c.passive_perception} | Inv {c.passive_investigation} | Ins {c.passive_insight}"
+            )
+            eff_init = int(c.initiative)
+            if hasattr(self, "play_ws_banner"):
+                self.play_ws_banner.hide()
+
+        self.btn_play_init.setText(_fmt_mod(eff_init))
         init_mod = evaluate_roll_modifiers(
             ruleset=self.state.ruleset,
             exhaustion_level=self.state.exhaustion_level,
@@ -2511,7 +2823,7 @@ class PlayingTabMixin:
             ability="dexterity",
             manual_mode="normal",
         )
-        init_tip = f"Roll Initiative (1d20{_fmt_mod(c.initiative)})"
+        init_tip = f"Roll Initiative (1d20{_fmt_mod(eff_init)})"
         if init_mod["notes"]:
             init_tip += " • " + " | ".join(init_mod["notes"])
         self.btn_play_init.setToolTip(init_tip)
@@ -2576,12 +2888,23 @@ class PlayingTabMixin:
 
     def _sync_playing_left_column(self) -> None:
         c = self.computed
+        ws = self._active_wildshape_overlay()
+        ab_totals = ws["abilities"] if ws is not None else c.ability_totals
+        ab_mods = ws["ability_modifiers"] if ws is not None else c.ability_modifiers
+        saves_map = ws["saving_throws"] if ws is not None else c.saving_throws
+        skills_map = ws["skills"] if ws is not None else c.skills
+        p_perc = ws["passive_perception"] if ws is not None else c.passive_perception
+        p_inv = ws["passive_investigation"] if ws is not None else c.passive_investigation
+        p_ins = ws["passive_insight"] if ws is not None else c.passive_insight
+        if hasattr(self, "play_ab_box"):
+            self.play_ab_box.setTitle(f"Abilities — {ws['form'].name}" if ws is not None else "Abilities")
+
         exh_val = max(0, min(6, int(self.state.exhaustion_level or 0)))
         rs = self.state.ruleset
         conds = self.state.conditions
         for ab in ABILITIES:
-            ab_tot = c.ability_totals[ab]
-            ab_mod = c.ability_modifiers[ab]
+            ab_tot = ab_totals[ab]
+            ab_mod = ab_mods[ab]
             eff_ab_mod = ab_mod + c.exhaustion_d20_penalty
             self.play_ab_btns[ab].setText(_fmt_mod(eff_ab_mod))
             chk_mod = evaluate_roll_modifiers(
@@ -2600,7 +2923,7 @@ class PlayingTabMixin:
             )
             fit_button(self.play_ab_btns[ab])
             self.play_ab_scores[ab].setText(f"Score {ab_tot}")
-            sv = c.saving_throws[ab]
+            sv = saves_map[ab]
             mark = "●" if sv.proficient else "○"
             sv_mod = evaluate_roll_modifiers(
                 ruleset=rs,
@@ -2624,11 +2947,11 @@ class PlayingTabMixin:
             fit_button(self.play_save_btns[ab])
 
         for r_idx, (sk_name, _sk_ab) in enumerate(SKILLS):
-            sk = c.skills[sk_name]
+            sk = skills_map[sk_name]
             mark = "◆" if sk.expertise else ("●" if sk.proficient else "○")
             passive = 10 + sk.bonus
-            ab_tot = c.ability_totals[sk.ability]
-            ab_mod = c.ability_modifiers[sk.ability]
+            ab_tot = ab_totals[sk.ability]
+            ab_mod = ab_mods[sk.ability]
             sk_mod = evaluate_roll_modifiers(
                 ruleset=rs,
                 exhaustion_level=exh_val,
@@ -2661,9 +2984,9 @@ class PlayingTabMixin:
             fit_button(self.play_skill_btns[sk_name])
         if hasattr(self, "lbl_play_passives"):
             self.lbl_play_passives.setText(
-                f"Passives — Perc: {c.passive_perception} • "
-                f"Inv: {c.passive_investigation} • "
-                f"Ins: {c.passive_insight}"
+                f"Passives — Perc: {p_perc} • "
+                f"Inv: {p_inv} • "
+                f"Ins: {p_ins}"
             )
         self._layout_play_skills_table()
 
@@ -3309,101 +3632,189 @@ class PlayingTabMixin:
         if not hasattr(self, "tbl_play_weapons"):
             return
         c = self.computed
-        weapons = [w for w in _ordered_weapons(self.state) if w.equipped] or _ordered_weapons(self.state)
-        self.tbl_play_weapons.setUpdatesEnabled(False)
-        clear_table_cell_widgets(self.tbl_play_weapons, (3, 4))
-        self.tbl_play_weapons.setRowCount(0)
-        self.tbl_play_weapons.setRowCount(len(weapons))
-        row_h = max(30, round(30 * self.config.ui_scale))
+        ws = self._active_wildshape_overlay()
         exh_pen = int(getattr(c, "exhaustion_d20_penalty", 0) or 0)
+        row_h = max(30, round(30 * self.config.ui_scale))
         max_atk_btn_w = max(58, round(60 * self.config.ui_scale))
         max_dmg_btn_w = max(76, round(78 * self.config.ui_scale))
         wpn_row_h = row_h
-        for r_idx, wpn in enumerate(weapons):
-            el = self.repo.get(wpn.element_id)
-            atk_b, dmg_s, dmg_t = _compute_weapon_attack_and_damage(wpn, el, c, self.repo)
-            eff_atk = atk_b + exh_pen
-            rng_txt = weapon_range_text(wpn, el)
-            dmg_full = full_damage_type(dmg_t, el)
-            dmg_short = abbreviate_damage_type(dmg_full, el)
-            eq_tag = " [Eq]" if wpn.equipped else ""
-            name_it = QTableWidgetItem(f"{wpn.name}{eq_tag}")
-            name_it.setData(
-                Qt.ItemDataRole.UserRole,
-                {
-                    "kind": "weapon",
-                    "name": wpn.name,
-                    "element_id": wpn.element_id,
-                    "atk": eff_atk,
-                    "dmg": dmg_s,
-                    "dmg_type": dmg_short,
-                    "dmg_type_short": dmg_short,
-                    "dmg_type_full": dmg_full,
-                    "range": rng_txt,
-                    "enchantment": wpn.enchantment,
-                    "notes": wpn.notes,
-                    "equipped": wpn.equipped,
-                },
-            )
-            self.tbl_play_weapons.setItem(r_idx, 0, name_it)
-            rng_it = QTableWidgetItem(rng_txt)
-            rng_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.tbl_play_weapons.setItem(r_idx, 1, rng_it)
 
-            notes_parts = [p for p in (wpn.enchantment, wpn.notes) if p]
-            if self.state.ruleset == "5.5e":
-                m_prop = get_weapon_mastery(wpn.name)
-                if m_prop and m_prop not in " ".join(notes_parts):
-                    notes_parts.append(f"Mastery: {m_prop}")
-            self.tbl_play_weapons.setItem(r_idx, 2, QTableWidgetItem(" • ".join(notes_parts) or "—"))
+        self.tbl_play_weapons.setUpdatesEnabled(False)
+        clear_table_cell_widgets(self.tbl_play_weapons, (3, 4))
+        self.tbl_play_weapons.setRowCount(0)
 
-            atk_mod_info = evaluate_roll_modifiers(
-                ruleset=self.state.ruleset,
-                exhaustion_level=self.state.exhaustion_level,
-                conditions=self.state.conditions,
-                roll_kind="attack",
-                manual_mode="normal",
-            )
-            atk_notes = [n for n in atk_mod_info["notes"] if not n.startswith("Exhaustion Lv")]
-            btn_atk = QPushButton(_fmt_mod(eff_atk))
-            btn_atk.setObjectName("PlayTableRollBtn")
-            btn_atk.setToolTip(
-                f"Roll {wpn.name} Attack ({_fmt_mod(eff_atk)})"
-                + (f" • Range {rng_txt}" if rng_txt else "")
-                + (f" • Exhaustion {exh_pen}" if exh_pen else "")
-                + ((" • " + " | ".join(atk_notes)) if atk_notes else "")
-            )
-            btn_atk.clicked.connect(
-                lambda _=False, wn=wpn.name, ab=eff_atk: self._roll_and_log(
-                    f"{wn} Attack", f"1d20{_fmt_mod(ab)}", roll_kind="attack"
+        if ws is not None:
+            form = ws["form"]
+            if hasattr(self, "play_wpn_box"):
+                self.play_wpn_box.setTitle(f"Wild Shape Attacks — {form.name}")
+            self.tbl_play_weapons.setHorizontalHeaderLabels(["Attack", "Range", "Notes", "To Hit", "Damage"])
+            beast_atks = ws["attacks"]
+            self.tbl_play_weapons.setRowCount(len(beast_atks))
+            for r_idx, atk in enumerate(beast_atks):
+                eff_atk = int(atk["to_hit"]) + exh_pen
+                rng_txt = str(atk.get("range") or "5 ft")
+                dmg_expr = str(atk.get("damage") or "").strip()
+                dmg_full = str(atk.get("damage_type") or "").strip()
+                dmg_short = abbreviate_damage_type(dmg_full) if dmg_full else ""
+                name_it = QTableWidgetItem(atk["name"])
+                name_it.setData(
+                    Qt.ItemDataRole.UserRole,
+                    {
+                        "kind": "wildshape_attack",
+                        "form_name": form.name,
+                        "name": atk["name"],
+                        "atk": eff_atk,
+                        "dmg": dmg_expr,
+                        "dmg_type": dmg_short,
+                        "dmg_type_short": dmg_short,
+                        "dmg_type_full": dmg_full,
+                        "range": rng_txt,
+                        "notes": atk.get("notes", ""),
+                        "raw": atk.get("raw", ""),
+                    },
                 )
-            )
-            fit_button(btn_atk)
-            max_atk_btn_w = max(max_atk_btn_w, btn_atk.minimumWidth() + 10)
-            wpn_row_h = max(wpn_row_h, btn_atk.sizeHint().height() + 6)
-            self.tbl_play_weapons.setCellWidget(r_idx, 3, btn_atk)
+                self.tbl_play_weapons.setItem(r_idx, 0, name_it)
+                rng_it = QTableWidgetItem(rng_txt)
+                rng_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.tbl_play_weapons.setItem(r_idx, 1, rng_it)
+                self.tbl_play_weapons.setItem(r_idx, 2, QTableWidgetItem(atk.get("notes") or "—"))
 
-            dmg_expr = dmg_s or "1"
-            dmg_btn_lbl = f"{dmg_expr} {dmg_short}".strip()
-            btn_dmg = QPushButton(dmg_btn_lbl)
-            btn_dmg.setObjectName("PlayTableDmgBtn")
-            btn_dmg.setToolTip(
-                f"Roll {wpn.name} Damage ({dmg_expr}"
-                + (f" {dmg_full}" if dmg_full else "")
-                + ")"
-            )
-            btn_dmg.clicked.connect(
-                lambda _=False, wn=wpn.name, de=dmg_expr, dt=dmg_full: self._roll_and_log(
-                    f"{wn} Damage{' (' + dt + ')' if dt else ''}",
-                    de,
-                    ignore_adv=True,
-                    roll_kind="damage",
+                btn_atk = QPushButton(_fmt_mod(eff_atk))
+                btn_atk.setObjectName("PlayTableRollBtn")
+                btn_atk.setToolTip(
+                    f"Roll {form.name} {atk['name']} Attack ({_fmt_mod(eff_atk)})"
+                    + (f" • Range {rng_txt}" if rng_txt else "")
+                    + (f" • Exhaustion {exh_pen}" if exh_pen else "")
                 )
-            )
-            fit_button(btn_dmg)
-            max_dmg_btn_w = max(max_dmg_btn_w, btn_dmg.minimumWidth() + 10)
-            wpn_row_h = max(wpn_row_h, btn_dmg.sizeHint().height() + 6)
-            self.tbl_play_weapons.setCellWidget(r_idx, 4, btn_dmg)
+                btn_atk.clicked.connect(
+                    lambda _=False, wn=f"{form.name} {atk['name']}", ab=eff_atk: self._roll_and_log(
+                        f"{wn} Attack", f"1d20{_fmt_mod(ab)}", roll_kind="attack"
+                    )
+                )
+                fit_button(btn_atk)
+                max_atk_btn_w = max(max_atk_btn_w, btn_atk.minimumWidth() + 10)
+                wpn_row_h = max(wpn_row_h, btn_atk.sizeHint().height() + 6)
+                self.tbl_play_weapons.setCellWidget(r_idx, 3, btn_atk)
+
+                if dmg_expr:
+                    dmg_btn_lbl = f"{dmg_expr} {dmg_short}".strip()
+                    btn_dmg = QPushButton(dmg_btn_lbl)
+                    btn_dmg.setObjectName("PlayTableDmgBtn")
+                    btn_dmg.setToolTip(
+                        f"Roll {form.name} {atk['name']} Damage ({dmg_expr}"
+                        + (f" {dmg_full}" if dmg_full else "")
+                        + ")"
+                    )
+                    btn_dmg.clicked.connect(
+                        lambda _=False, wn=f"{form.name} {atk['name']}", de=dmg_expr, dt=dmg_full: self._roll_and_log(
+                            f"{wn} Damage{' (' + dt + ')' if dt else ''}",
+                            de,
+                            ignore_adv=True,
+                            roll_kind="damage",
+                        )
+                    )
+                    fit_button(btn_dmg)
+                    max_dmg_btn_w = max(max_dmg_btn_w, btn_dmg.minimumWidth() + 10)
+                    wpn_row_h = max(wpn_row_h, btn_dmg.sizeHint().height() + 6)
+                    self.tbl_play_weapons.setCellWidget(r_idx, 4, btn_dmg)
+                else:
+                    dash_dmg = QTableWidgetItem(atk.get("notes") or "—")
+                    dash_dmg.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    self.tbl_play_weapons.setItem(r_idx, 4, dash_dmg)
+            row_count_wpn = len(beast_atks)
+        else:
+            if hasattr(self, "play_wpn_box"):
+                self.play_wpn_box.setTitle("Weapon Attacks")
+            self.tbl_play_weapons.setHorizontalHeaderLabels(["Weapon", "Range", "Notes", "To Hit", "Damage"])
+            weapons = [w for w in _ordered_weapons(self.state) if w.equipped] or _ordered_weapons(self.state)
+            self.tbl_play_weapons.setRowCount(len(weapons))
+            for r_idx, wpn in enumerate(weapons):
+                el = self.repo.get(wpn.element_id)
+                atk_b, dmg_s, dmg_t = _compute_weapon_attack_and_damage(wpn, el, c, self.repo)
+                eff_atk = atk_b + exh_pen
+                rng_txt = weapon_range_text(wpn, el)
+                dmg_full = full_damage_type(dmg_t, el)
+                dmg_short = abbreviate_damage_type(dmg_full, el)
+                eq_tag = " [Eq]" if wpn.equipped else ""
+                name_it = QTableWidgetItem(f"{wpn.name}{eq_tag}")
+                name_it.setData(
+                    Qt.ItemDataRole.UserRole,
+                    {
+                        "kind": "weapon",
+                        "name": wpn.name,
+                        "element_id": wpn.element_id,
+                        "atk": eff_atk,
+                        "dmg": dmg_s,
+                        "dmg_type": dmg_short,
+                        "dmg_type_short": dmg_short,
+                        "dmg_type_full": dmg_full,
+                        "range": rng_txt,
+                        "enchantment": wpn.enchantment,
+                        "notes": wpn.notes,
+                        "equipped": wpn.equipped,
+                    },
+                )
+                self.tbl_play_weapons.setItem(r_idx, 0, name_it)
+                rng_it = QTableWidgetItem(rng_txt)
+                rng_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.tbl_play_weapons.setItem(r_idx, 1, rng_it)
+
+                notes_parts = [p for p in (wpn.enchantment, wpn.notes) if p]
+                if self.state.ruleset == "5.5e":
+                    m_prop = get_weapon_mastery(wpn.name)
+                    if m_prop and m_prop not in " ".join(notes_parts):
+                        notes_parts.append(f"Mastery: {m_prop}")
+                self.tbl_play_weapons.setItem(r_idx, 2, QTableWidgetItem(" • ".join(notes_parts) or "—"))
+
+                atk_mod_info = evaluate_roll_modifiers(
+                    ruleset=self.state.ruleset,
+                    exhaustion_level=self.state.exhaustion_level,
+                    conditions=self.state.conditions,
+                    roll_kind="attack",
+                    manual_mode="normal",
+                )
+                atk_notes = [n for n in atk_mod_info["notes"] if not n.startswith("Exhaustion Lv")]
+                btn_atk = QPushButton(_fmt_mod(eff_atk))
+                btn_atk.setObjectName("PlayTableRollBtn")
+                btn_atk.setToolTip(
+                    f"Roll {wpn.name} Attack ({_fmt_mod(eff_atk)})"
+                    + (f" • Range {rng_txt}" if rng_txt else "")
+                    + (f" • Exhaustion {exh_pen}" if exh_pen else "")
+                    + ((" • " + " | ".join(atk_notes)) if atk_notes else "")
+                )
+                btn_atk.clicked.connect(
+                    lambda _=False, wn=wpn.name, ab=eff_atk: self._roll_and_log(
+                        f"{wn} Attack", f"1d20{_fmt_mod(ab)}", roll_kind="attack"
+                    )
+                )
+                fit_button(btn_atk)
+                max_atk_btn_w = max(max_atk_btn_w, btn_atk.minimumWidth() + 10)
+                wpn_row_h = max(wpn_row_h, btn_atk.sizeHint().height() + 6)
+                self.tbl_play_weapons.setCellWidget(r_idx, 3, btn_atk)
+
+                dmg_expr = dmg_s or "1"
+                dmg_btn_lbl = f"{dmg_expr} {dmg_short}".strip()
+                btn_dmg = QPushButton(dmg_btn_lbl)
+                btn_dmg.setObjectName("PlayTableDmgBtn")
+                btn_dmg.setToolTip(
+                    f"Roll {wpn.name} Damage ({dmg_expr}"
+                    + (f" {dmg_full}" if dmg_full else "")
+                    + ")"
+                )
+                btn_dmg.clicked.connect(
+                    lambda _=False, wn=wpn.name, de=dmg_expr, dt=dmg_full: self._roll_and_log(
+                        f"{wn} Damage{' (' + dt + ')' if dt else ''}",
+                        de,
+                        ignore_adv=True,
+                        roll_kind="damage",
+                    )
+                )
+                fit_button(btn_dmg)
+                max_dmg_btn_w = max(max_dmg_btn_w, btn_dmg.minimumWidth() + 10)
+                wpn_row_h = max(wpn_row_h, btn_dmg.sizeHint().height() + 6)
+                self.tbl_play_weapons.setCellWidget(r_idx, 4, btn_dmg)
+            row_count_wpn = len(weapons)
+
         self.tbl_play_weapons.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         self.tbl_play_weapons.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         self.tbl_play_weapons.setColumnWidth(3, max_atk_btn_w)
@@ -3411,12 +3822,45 @@ class PlayingTabMixin:
         wpn_vh = self.tbl_play_weapons.verticalHeader()
         wpn_vh.setMinimumSectionSize(wpn_row_h)
         wpn_vh.setDefaultSectionSize(wpn_row_h)
-        for r_idx in range(len(weapons)):
+        for r_idx in range(row_count_wpn):
             self.tbl_play_weapons.setRowHeight(r_idx, wpn_row_h)
         self.tbl_play_weapons.setUpdatesEnabled(True)
 
         # Build unified Actions & Features list
         entries: list[dict] = []
+        if ws is not None:
+            form = ws["form"]
+            for sa_idx, sa in enumerate(ws["special_actions"]):
+                entries.append(
+                    {
+                        "kind": "action",
+                        "ws_active": True,
+                        "key": f"ws_act::{form.id}::{sa_idx}",
+                        "name": sa["name"],
+                        "action": "Beast Action",
+                        "usage": "Wild Shape",
+                        "source_element_id": "",
+                        "category": "Wild Shape",
+                        "source": form.name,
+                        "description": f"<p><b>{html.escape(form.name)} Special Action:</b> {html.escape(sa['description'])}</p>",
+                    }
+                )
+            for tr_idx, tr_name in enumerate(ws["traits"]):
+                entries.append(
+                    {
+                        "kind": "action",
+                        "ws_active": True,
+                        "key": f"ws_trait::{form.id}::{tr_idx}",
+                        "name": tr_name,
+                        "action": "Beast Trait",
+                        "usage": "Wild Shape",
+                        "source_element_id": "",
+                        "category": "Wild Shape",
+                        "source": form.name,
+                        "description": f"<p><b>{html.escape(form.name)} Trait:</b> {html.escape(tr_name)}</p>",
+                    }
+                )
+
         seen_eids: set[str] = set()
         for sa in c.sheet_actions:
             src_el = self.repo.get(sa.source_element_id) if sa.source_element_id else None
@@ -3473,14 +3917,16 @@ class PlayingTabMixin:
                 }
             )
 
+        self._play_cached_action_entries = entries
         q = self.txt_play_action_search.text().strip().lower() if hasattr(self, "txt_play_action_search") else ""
         flt_mode = self.cmb_play_action_filter.currentData() if hasattr(self, "cmb_play_action_filter") else "important"
         filtered_entries: list[dict] = []
         for ent in entries:
             if flt_mode == "important":
-                src_el = self.repo.get(ent["source_element_id"]) if ent.get("source_element_id") else None
-                if not is_important_action_entry(ent, src_el):
-                    continue
+                if not ent.get("ws_active"):
+                    src_el = self.repo.get(ent["source_element_id"]) if ent.get("source_element_id") else None
+                    if not is_important_action_entry(ent, src_el):
+                        continue
             elif flt_mode == "actions" and ent["kind"] != "action":
                 continue
             elif flt_mode == "class" and ent["category"] not in ("Class Feature", "Archetype", "Archetype Feature"):
@@ -3560,48 +4006,462 @@ class PlayingTabMixin:
             self.tbl_play_actions.setCurrentCell(0, 0)
             self._show_play_action_detail(filtered_entries[0])
 
-        tr_sig = tuple(
-            (tr.get("name", ""), int(tr.get("max", 1)), int(tr.get("used", 0)), tr.get("reset", "long"))
-            for tr in self.state.custom_trackers
-            if isinstance(tr, dict)
+    def _sync_playing_trackers(self) -> None:
+        if hasattr(self, "lbl_play_hit_dice_summary"):
+            pools = self._hit_dice_pools()
+            hd_txt = ", ".join(f"{lbl} {rem}/{tot}" for _k, lbl, rem, tot in pools) or "None"
+            self.lbl_play_hit_dice_summary.setText(
+                f"Hit Dice: {hd_txt}  •  Reset Short-Rest resources with Short Rest, all rest resources with Long Rest."
+            )
+
+        if hasattr(self, "play_trackers_layout"):
+            tr_sig = tuple(
+                (tr.get("name", ""), int(tr.get("max", 1)), int(tr.get("used", 0)), tr.get("reset", "long"))
+                for tr in self.state.custom_trackers
+                if isinstance(tr, dict)
+            ) + (str(getattr(self.config, "theme", "dark")),)
+            if tr_sig != self._play_trackers_sig:
+                self._play_trackers_sig = tr_sig
+                clear_layout_widgets(self.play_trackers_layout)
+                for idx, tr in enumerate(self.state.custom_trackers):
+                    if not isinstance(tr, dict):
+                        continue
+                    tname = str(tr.get("name") or "Resource")
+                    tmax = max(1, int(tr.get("max", 1) or 1))
+                    tused = max(0, min(tmax, int(tr.get("used", 0) or 0)))
+                    tavail = tmax - tused
+                    treset = str(tr.get("reset") or "long")
+                    row_w = QWidget()
+                    rl = QHBoxLayout(row_w)
+                    rl.setContentsMargins(0, 2, 0, 2)
+                    rl.setSpacing(6)
+                    rl.addWidget(QLabel(f"<b>{html.escape(tname)}</b> ({tavail}/{tmax}) [{treset.title()}]"))
+                    btn_use = QPushButton("Use")
+                    btn_use.setObjectName("CompactCardBtn")
+                    btn_use.setEnabled(tavail > 0)
+                    btn_use.clicked.connect(lambda _=False, i=idx: self._step_custom_tracker(i, 1))
+                    fit_button(btn_use)
+                    btn_rec = QPushButton("Recover")
+                    btn_rec.setObjectName("CompactCardBtn")
+                    btn_rec.setEnabled(tused > 0)
+                    btn_rec.clicked.connect(lambda _=False, i=idx: self._step_custom_tracker(i, -1))
+                    fit_button(btn_rec)
+                    btn_del = QPushButton("")
+                    btn_del.setObjectName("CompactCardBtn")
+                    btn_del.setToolTip("Remove tracker")
+                    apply_button_icon(btn_del, "x", theme=self.config.theme, size=12)
+                    btn_del.clicked.connect(lambda _=False, i=idx: self._delete_custom_tracker(i))
+                    fit_button(btn_del)
+                    rl.addStretch()
+                    rl.addWidget(btn_use)
+                    rl.addWidget(btn_rec)
+                    rl.addWidget(btn_del)
+                    self.play_trackers_layout.addWidget(row_w)
+
+        if hasattr(self, "tbl_play_limited_uses"):
+            entries = getattr(self, "_play_cached_action_entries", [])
+            limited: list[tuple[str, str, str, int]] = []
+            for ent in entries:
+                fkey = ent["key"]
+                used_cnt = max(0, int(self.state.feature_uses.get(fkey, 0) or 0))
+                src_el = self.repo.get(ent["source_element_id"]) if ent.get("source_element_id") else None
+                if is_consumable_action_entry(ent, src_el, used_cnt):
+                    limited.append((fkey, ent["name"], ent["usage"], used_cnt))
+            lim_sig = (
+                tuple(limited),
+                round(float(getattr(self.config, "ui_scale", 1.0)) * 100),
+                str(getattr(self.config, "theme", "dark")),
+            )
+            if lim_sig != self._play_limited_sig:
+                self._play_limited_sig = lim_sig
+                self.tbl_play_limited_uses.setUpdatesEnabled(False)
+                clear_table_cell_widgets(self.tbl_play_limited_uses, (2,))
+                self.tbl_play_limited_uses.setRowCount(0)
+                self.tbl_play_limited_uses.setRowCount(len(limited))
+                lim_row_h = max(30, round(30 * self.config.ui_scale))
+                max_lim_w = max(112, round(114 * self.config.ui_scale))
+                for r_idx, (fkey, fname, fusage, used_cnt) in enumerate(limited):
+                    self.tbl_play_limited_uses.setItem(r_idx, 0, QTableWidgetItem(fname))
+                    self.tbl_play_limited_uses.setItem(r_idx, 1, QTableWidgetItem(fusage))
+                    use_w = QWidget()
+                    use_w.setStyleSheet("background:transparent;")
+                    ul = QHBoxLayout(use_w)
+                    ul.setContentsMargins(3, 2, 3, 2)
+                    ul.setSpacing(4)
+                    bm = QPushButton("")
+                    bm.setObjectName("TableStepperBtn")
+                    bm.setToolTip("Decrease uses")
+                    apply_button_icon(bm, "minus", theme=self.config.theme, size=11)
+                    bm.clicked.connect(lambda _=False, fk=fkey: self._adjust_feature_use(fk, -1))
+                    lu = QLabel(str(used_cnt))
+                    lu.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    lu.setMinimumWidth(22)
+                    bp = QPushButton("")
+                    bp.setObjectName("TableStepperBtn")
+                    bp.setToolTip("Increase uses")
+                    apply_button_icon(bp, "plus", theme=self.config.theme, size=11)
+                    bp.clicked.connect(lambda _=False, fk=fkey: self._adjust_feature_use(fk, 1))
+                    ul.addWidget(bm)
+                    ul.addWidget(lu)
+                    ul.addWidget(bp)
+                    ul.addStretch()
+                    use_w.ensurePolished()
+                    uh = use_w.sizeHint()
+                    lim_row_h = max(lim_row_h, uh.height() + 4)
+                    max_lim_w = max(max_lim_w, uh.width() + 8)
+                    self.tbl_play_limited_uses.setCellWidget(r_idx, 2, use_w)
+                vh = self.tbl_play_limited_uses.verticalHeader()
+                vh.setMinimumSectionSize(lim_row_h)
+                vh.setDefaultSectionSize(lim_row_h)
+                self.tbl_play_limited_uses.setColumnWidth(2, max_lim_w)
+                for r_idx in range(len(limited)):
+                    self.tbl_play_limited_uses.setRowHeight(r_idx, lim_row_h)
+                self.tbl_play_limited_uses.setUpdatesEnabled(True)
+
+    def _sync_playing_wildshape_tab(self) -> None:
+        if not hasattr(self, "play_right_tabs") or not hasattr(self, "_play_wildshape_tab_widget"):
+            return
+        access = compute_animal_form_access(self.state, self.computed, self.repo)
+        show_ws = has_wildshape_feature(self.state, self.computed, self.repo, access=access)
+        cur_idx = self.play_right_tabs.indexOf(self._play_wildshape_tab_widget)
+        if show_ws and cur_idx < 0:
+            self.play_right_tabs.insertTab(2, self._play_wildshape_tab_widget, "Wild Shape")
+        elif not show_ws and cur_idx >= 0:
+            was_on_ws = self.play_right_tabs.currentWidget() is self._play_wildshape_tab_widget
+            self.play_right_tabs.removeTab(cur_idx)
+            if was_on_ws and self.play_right_tabs.count() > 0:
+                self.play_right_tabs.setCurrentIndex(0)
+        if not show_ws:
+            return
+
+        active_id = (self.state.active_animal_form_id or "").strip()
+        active_form = find_animal_form(active_id, self.state) if active_id else None
+        summary = access.source_summary
+        if active_form is not None:
+            summary += f"  •  ACTIVE: {active_form.name}"
+        self.lbl_play_ws_summary.setText(summary)
+
+        max_uses = wildshape_max_uses(access)
+        if access.druid_level >= 2:
+            self.play_ws_uses_host.show()
+            if max_uses is None:
+                self.lbl_play_ws_uses.setText("Uses: Unlimited")
+                self.btn_play_ws_use_minus.hide()
+                self.btn_play_ws_use_plus.hide()
+            else:
+                used = max(0, min(max_uses, int(self.state.feature_uses.get("wild_shape", 0) or 0)))
+                avail = max(0, max_uses - used)
+                self.lbl_play_ws_uses.setText(f"Uses: {avail}/{max_uses}")
+                self.btn_play_ws_use_minus.show()
+                self.btn_play_ws_use_plus.show()
+                self.btn_play_ws_use_minus.setEnabled(avail > 0)
+                self.btn_play_ws_use_plus.setEnabled(used > 0)
+        else:
+            self.play_ws_uses_host.hide()
+
+        self.btn_play_ws_revert.setEnabled(active_form is not None)
+        fit_button(self.btn_play_ws_revert)
+        fit_button(self.btn_play_ws_manage)
+        self._refresh_play_wildshape_table()
+
+    def _refresh_play_wildshape_table(self) -> None:
+        if not hasattr(self, "tbl_play_ws_forms"):
+            return
+        access = compute_animal_form_access(self.state, self.computed, self.repo)
+        ov_all = self.state.has_override("allow_all_animal_forms")
+        custom_ids = {
+            str(d.get("id") or "").strip()
+            for d in self.state.custom_animal_forms
+            if isinstance(d, dict) and str(d.get("id") or "").strip()
+        }
+        known_set = set(self.state.animal_forms)
+        active_id = (self.state.active_animal_form_id or "").strip()
+        query = self.txt_play_ws_search.text().strip().lower() if hasattr(self, "txt_play_ws_search") else ""
+        flt_mode = (self.cmb_play_ws_filter.currentData() if hasattr(self, "cmb_play_ws_filter") else "eligible") or "eligible"
+
+        rows: list[tuple[int, float, str, object, bool, bool, bool, str, dict]] = []
+        for form in all_animal_forms(self.state):
+            is_custom = form.id in custom_ids
+            is_known = form.id in known_set
+            is_active = form.id == active_id
+            if is_custom:
+                eligible, reason = True, "Custom Form"
+            else:
+                eligible, reason = is_form_eligible(form, access, override_all=ov_all)
+            if flt_mode == "known" and not is_known and not is_active and not is_custom:
+                continue
+            if flt_mode == "eligible" and not eligible and not is_known and not is_custom and not is_active:
+                continue
+            if (
+                query
+                and query not in form.name.lower()
+                and query not in form.category.lower()
+                and query not in form.creature_type.lower()
+            ):
+                continue
+            transformed = compute_transformed_stats(form, self.state, self.computed, access)
+            rank = 0 if is_active else (1 if (is_known or is_custom) else (2 if eligible else 3))
+            rows.append((rank, form.cr, form.name.lower(), form, eligible, is_known, is_custom, reason, transformed))
+
+        rows.sort(key=lambda r: (r[0], r[1], r[2]))
+
+        prev_sel = getattr(self, "_play_selected_ws_id", "") or active_id
+        sel_row = -1
+        row_h = max(30, round(30 * self.config.ui_scale))
+        max_act_w = max(84, round(86 * self.config.ui_scale))
+
+        self.tbl_play_ws_forms.setUpdatesEnabled(False)
+        clear_table_cell_widgets(self.tbl_play_ws_forms, (4,))
+        self.tbl_play_ws_forms.setRowCount(0)
+        self.tbl_play_ws_forms.setRowCount(len(rows))
+        for r_idx, (_rk, _cr, _nm, form, eligible, is_known, is_custom, reason, transformed) in enumerate(rows):
+            if form.id == prev_sel:
+                sel_row = r_idx
+            is_active = form.id == active_id
+            prefix = "★ " if is_known else ""
+            suffix_parts = []
+            if is_active:
+                suffix_parts.append("Active")
+            if is_custom:
+                suffix_parts.append("Custom")
+            suffix = f" [{', '.join(suffix_parts)}]" if suffix_parts else ""
+            n_it = QTableWidgetItem(f"{prefix}{form.name}{suffix}")
+            n_it.setData(Qt.ItemDataRole.UserRole, form.id)
+            n_it.setToolTip(f"{form.size} {form.creature_type} • {form.speed} • {reason}")
+            self.tbl_play_ws_forms.setItem(r_idx, 0, n_it)
+
+            cr_it = QTableWidgetItem(form.cr_label)
+            cr_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.tbl_play_ws_forms.setItem(r_idx, 1, cr_it)
+
+            ac_it = QTableWidgetItem(str(transformed["ac"]))
+            ac_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.tbl_play_ws_forms.setItem(r_idx, 2, ac_it)
+
+            hp_txt = f"+{access.temp_hp_55e} Tmp" if (self.state.ruleset == "5.5e" and access.druid_level >= 2) else str(form.hp)
+            hp_it = QTableWidgetItem(hp_txt)
+            hp_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.tbl_play_ws_forms.setItem(r_idx, 3, hp_it)
+
+            if is_active:
+                act_btn = QPushButton("Revert")
+                act_btn.setObjectName("DangerBtn")
+                act_btn.setProperty("compact", True)
+                act_btn.clicked.connect(lambda _=False: self._revert_play_wildshape())
+            else:
+                can_enter = eligible or is_known or is_custom or ov_all
+                act_btn = QPushButton("Enter" if can_enter else "Locked")
+                act_btn.setObjectName("CastSpellBtn" if can_enter else "CompactCardBtn")
+                act_btn.setEnabled(can_enter)
+                act_btn.setToolTip("Transform into this form" if can_enter else reason)
+                act_btn.clicked.connect(lambda _=False, fid=form.id: self._activate_play_wildshape(fid))
+            fit_button(act_btn)
+            wrap_act = _wrap_table_btn(act_btn)
+            ah = wrap_act.sizeHint()
+            row_h = max(row_h, ah.height() + 4)
+            max_act_w = max(max_act_w, ah.width() + 8)
+            self.tbl_play_ws_forms.setCellWidget(r_idx, 4, wrap_act)
+
+        vh = self.tbl_play_ws_forms.verticalHeader()
+        vh.setMinimumSectionSize(row_h)
+        vh.setDefaultSectionSize(row_h)
+        self.tbl_play_ws_forms.setColumnWidth(4, max_act_w)
+        for r_idx in range(len(rows)):
+            self.tbl_play_ws_forms.setRowHeight(r_idx, row_h)
+        self.tbl_play_ws_forms.setUpdatesEnabled(True)
+
+        if sel_row >= 0:
+            self.tbl_play_ws_forms.selectRow(sel_row)
+            self._refresh_play_wildshape_detail(rows[sel_row][3].id)
+        elif rows:
+            self.tbl_play_ws_forms.selectRow(0)
+            self._refresh_play_wildshape_detail(rows[0][3].id)
+        else:
+            self._refresh_play_wildshape_detail("")
+
+    def _on_play_ws_form_selected(
+        self, row: int, _col: int, _prev_row: int = -1, _prev_col: int = -1
+    ) -> None:
+        if 0 <= row < self.tbl_play_ws_forms.rowCount():
+            it = self.tbl_play_ws_forms.item(row, 0)
+            fid = str(it.data(Qt.ItemDataRole.UserRole) or "") if it else ""
+            if fid:
+                self._refresh_play_wildshape_detail(fid)
+
+    def _refresh_play_wildshape_detail(self, form_id: str) -> None:
+        if not hasattr(self, "play_ws_desc"):
+            return
+        self._play_selected_ws_id = form_id
+        form = find_animal_form(form_id, self.state) if form_id else None
+        if form is None:
+            self.lbl_play_ws_title.setText("Select a Wild Shape Form")
+            self.lbl_play_ws_sub.setText("")
+            self.play_ws_desc.setHtml(
+                "<p style='color:#9aa0a6;'>Select a Beast or Elemental form on the left to inspect its transformed stats, attacks, and traits.</p>"
+            )
+            self.btn_play_ws_enter.setEnabled(False)
+            self.btn_play_ws_toggle_known.setEnabled(False)
+            return
+
+        access = compute_animal_form_access(self.state, self.computed, self.repo)
+        ov_all = self.state.has_override("allow_all_animal_forms")
+        custom_ids = {
+            str(d.get("id") or "").strip()
+            for d in self.state.custom_animal_forms
+            if isinstance(d, dict) and str(d.get("id") or "").strip()
+        }
+        is_custom = form.id in custom_ids
+        is_known = form.id in self.state.animal_forms
+        is_active = form.id == (self.state.active_animal_form_id or "").strip()
+        eligible, reason = (True, "Custom Form") if is_custom else is_form_eligible(form, access, override_all=ov_all)
+        can_enter = is_active or eligible or is_known or is_custom or ov_all
+
+        transformed = compute_transformed_stats(form, self.state, self.computed, access)
+        self.lbl_play_ws_title.setText(form.name)
+        status_tag = "ACTIVE FORM" if is_active else ("Known Form" if is_known else reason)
+        self.lbl_play_ws_sub.setText(
+            f"{form.size} {form.creature_type}  •  CR {form.cr_label}  •  {status_tag}"
         )
-        if tr_sig != self._play_trackers_sig:
-            self._play_trackers_sig = tr_sig
-            clear_layout_widgets(self.play_trackers_layout)
-            for idx, tr in enumerate(self.state.custom_trackers):
-                if not isinstance(tr, dict):
-                    continue
-                tname = str(tr.get("name") or "Resource")
-                tmax = max(1, int(tr.get("max", 1) or 1))
-                tused = max(0, min(tmax, int(tr.get("used", 0) or 0)))
-                tavail = tmax - tused
-                treset = str(tr.get("reset") or "long")
-                row_w = QWidget()
-                rl = QHBoxLayout(row_w)
-                rl.setContentsMargins(0, 2, 0, 2)
-                rl.setSpacing(6)
-                rl.addWidget(QLabel(f"<b>{html.escape(tname)}</b> ({tavail}/{tmax}) [{treset.title()}]"))
-                btn_use = QPushButton("Use")
-                btn_use.setObjectName("CompactCardBtn")
-                btn_use.setEnabled(tavail > 0)
-                btn_use.clicked.connect(lambda _=False, i=idx: self._step_custom_tracker(i, 1))
-                fit_button(btn_use)
-                btn_rec = QPushButton("Recover")
-                btn_rec.setObjectName("CompactCardBtn")
-                btn_rec.setEnabled(tused > 0)
-                btn_rec.clicked.connect(lambda _=False, i=idx: self._step_custom_tracker(i, -1))
-                fit_button(btn_rec)
-                btn_del = QPushButton("")
-                btn_del.setObjectName("CompactCardBtn")
-                btn_del.setToolTip("Remove tracker")
-                apply_button_icon(btn_del, "x", theme=self.config.theme, size=12)
-                btn_del.clicked.connect(lambda _=False, i=idx: self._delete_custom_tracker(i))
-                fit_button(btn_del)
-                rl.addStretch()
-                rl.addWidget(btn_use)
-                rl.addWidget(btn_rec)
-                rl.addWidget(btn_del)
-                self.play_trackers_layout.addWidget(row_w)
+        self.play_ws_desc.setHtml(render_animal_form_html(form, transformed))
+
+        theme = _active_ui_theme(self.btn_play_ws_enter)
+        if is_active:
+            self.btn_play_ws_enter.setText("Revert to Normal")
+            self.btn_play_ws_enter.setObjectName("DangerBtn")
+        else:
+            self.btn_play_ws_enter.setText("Enter Wild Shape")
+            self.btn_play_ws_enter.setObjectName("PrimaryBtn")
+        self.btn_play_ws_enter.style().unpolish(self.btn_play_ws_enter)
+        self.btn_play_ws_enter.style().polish(self.btn_play_ws_enter)
+        apply_button_icon(self.btn_play_ws_enter, "paw", theme=theme, size=14)
+        self.btn_play_ws_enter.setEnabled(can_enter)
+        fit_button(self.btn_play_ws_enter)
+
+        self.btn_play_ws_toggle_known.setText("Remove Known" if is_known else "Add Known")
+        self.btn_play_ws_toggle_known.setEnabled(True)
+        fit_button(self.btn_play_ws_toggle_known)
+
+    def _activate_play_wildshape(self, form_id: str) -> bool:
+        fid = (form_id or "").strip()
+        form = find_animal_form(fid, self.state)
+        if form is None:
+            return False
+        access = compute_animal_form_access(self.state, self.computed, self.repo)
+        ov_all = self.state.has_override("allow_all_animal_forms")
+        custom_ids = {
+            str(d.get("id") or "").strip()
+            for d in self.state.custom_animal_forms
+            if isinstance(d, dict) and str(d.get("id") or "").strip()
+        }
+        is_custom = fid in custom_ids
+        is_known = fid in self.state.animal_forms
+        if not is_custom and not is_known:
+            eligible, reason = is_form_eligible(form, access, override_all=ov_all)
+            if not eligible:
+                QMessageBox.information(self, "Form Restricted", reason)
+                return False
+
+        self.state.active_animal_form_id = fid
+        if self.state.ruleset == "5.5e" and access.druid_level >= 2:
+            self.state.active_animal_form_hp = None
+            self.state.temp_hp = max(int(self.state.temp_hp or 0), int(access.temp_hp_55e or 0))
+            hp_note = f"+{self.state.temp_hp} Temp HP"
+        else:
+            self.state.active_animal_form_hp = max(1, int(form.hp))
+            hp_note = f"{self.state.active_animal_form_hp} Beast HP"
+
+        if access.druid_level >= 2:
+            max_u = wildshape_max_uses(access)
+            if max_u is not None:
+                cur_u = max(0, int(self.state.feature_uses.get("wild_shape", 0) or 0))
+                if cur_u < max_u:
+                    self.state.feature_uses["wild_shape"] = cur_u + 1
+
+        self._play_selected_ws_id = fid
+        self._append_play_log(f"Entered Wild Shape: <b>{html.escape(form.name)}</b> ({hp_note})")
+        if hasattr(self, "play_roll_popup"):
+            self.play_roll_popup.show_notice("Wild Shape Active", f"{form.name} ({hp_note})")
+        self._mark_dirty()
+        self._sync_playing_tab()
+        if hasattr(self, "_sync_animal_forms_tab"):
+            self._sync_animal_forms_tab()
+        return True
+
+    def _revert_play_wildshape(self, reason: str = "") -> None:
+        old_id = (self.state.active_animal_form_id or "").strip()
+        if not old_id:
+            return
+        old_form = find_animal_form(old_id, self.state)
+        old_name = old_form.name if old_form is not None else old_id
+        self.state.active_animal_form_id = ""
+        self.state.active_animal_form_hp = None
+        msg = f"Reverted from <b>{html.escape(old_name)}</b>" + (f" ({html.escape(reason)})" if reason else "")
+        self._append_play_log(msg)
+        if not reason and hasattr(self, "play_roll_popup"):
+            self.play_roll_popup.show_notice("Wild Shape Reverted", f"Returned to normal form from {old_name}.")
+        self._mark_dirty()
+        self._sync_playing_tab()
+        if hasattr(self, "_sync_animal_forms_tab"):
+            self._sync_animal_forms_tab()
+
+    def _toggle_selected_play_wildshape(self) -> None:
+        fid = getattr(self, "_play_selected_ws_id", "") or (self.state.active_animal_form_id or "")
+        if not fid:
+            return
+        if fid == (self.state.active_animal_form_id or "").strip():
+            self._revert_play_wildshape()
+        else:
+            self._activate_play_wildshape(fid)
+
+    def _toggle_selected_play_ws_known(self) -> None:
+        fid = getattr(self, "_play_selected_ws_id", "")
+        if not fid:
+            return
+        if fid in self.state.animal_forms:
+            self.state.animal_forms.remove(fid)
+        else:
+            form = find_animal_form(fid, self.state)
+            if form is None:
+                return
+            access = compute_animal_form_access(self.state, self.computed, self.repo)
+            ov_all = self.state.has_override("allow_all_animal_forms")
+            custom_ids = {
+                str(d.get("id") or "").strip()
+                for d in self.state.custom_animal_forms
+                if isinstance(d, dict) and str(d.get("id") or "").strip()
+            }
+            if fid not in custom_ids:
+                eligible, reason = is_form_eligible(form, access, override_all=ov_all)
+                if not eligible:
+                    QMessageBox.information(self, "Form Not Eligible", reason)
+                    return
+                if (
+                    not ov_all
+                    and access.known_forms_limit is not None
+                    and len(self.state.animal_forms) >= access.known_forms_limit
+                ):
+                    QMessageBox.information(
+                        self,
+                        "Known Forms Limit Reached",
+                        f"5.5e Druid Known Forms limit ({access.known_forms_limit}) reached.",
+                    )
+                    return
+            self.state.animal_forms.append(fid)
+        self._mark_dirty()
+        self._sync_playing_wildshape_tab()
+        if hasattr(self, "_sync_animal_forms_tab"):
+            self._sync_animal_forms_tab()
+
+    def _focus_play_wildshape_tab(self) -> None:
+        if hasattr(self, "play_right_tabs") and hasattr(self, "_play_wildshape_tab_widget"):
+            idx = self.play_right_tabs.indexOf(self._play_wildshape_tab_widget)
+            if idx >= 0:
+                self.play_right_tabs.setCurrentIndex(idx)
+
+    def _open_manage_animal_forms(self) -> None:
+        self._switch_builder_tab(6)
+        if hasattr(self, "tab6_right_tabs"):
+            self.tab6_right_tabs.setCurrentIndex(2)
 
     def _on_play_weapon_selected(self, row: int, _col: int) -> None:
         if not (0 <= row < self.tbl_play_weapons.rowCount()):
@@ -3610,6 +4470,43 @@ class PlayingTabMixin:
         data = it.data(Qt.ItemDataRole.UserRole) if it else None
         if not isinstance(data, dict):
             return
+        if data.get("kind") == "wildshape_attack":
+            form_name = str(data.get("form_name") or "Wild Shape")
+            self._play_selected_action_key = f"ws_wpn::{form_name}::{data['name']}"
+            self._play_selected_action_track_key = ""
+            dmg_expr = str(data.get("dmg") or "").strip()
+            dmg_full = str(data.get("dmg_type_full") or "").strip()
+            dmg_str = f"{dmg_expr} {dmg_full}".strip() or str(data.get("notes") or "Special")
+            rng_txt = str(data.get("range") or "5 ft")
+            self.lbl_play_action_title.setText(f"{data['name']} ({form_name})")
+            self.lbl_play_action_sub.setText(
+                f"Wild Shape Attack  •  Range {rng_txt}  •  To Hit {_fmt_mod(data['atk'])}  •  Effect {dmg_str}"
+            )
+            summary_bits = [
+                f"<b>Form:</b> {html.escape(form_name)}",
+                f"<b>Range:</b> {html.escape(rng_txt)}",
+                f"<b>To Hit:</b> {html.escape(_fmt_mod(data['atk']))}",
+                f"<b>Damage / Effect:</b> {html.escape(dmg_str)}",
+            ]
+            parts = [f"<p>{' &nbsp;•&nbsp; '.join(summary_bits)}</p>"]
+            if data.get("notes"):
+                parts.append(f"<p><b>Notes:</b> {html.escape(str(data['notes']))}</p>")
+            if data.get("raw"):
+                parts.append(f"<p><b>Statblock Entry:</b> {html.escape(str(data['raw']))}</p>")
+            self.play_action_desc.setHtml("".join(parts))
+            self.btn_play_action_roll_dice.setEnabled(bool(dmg_expr))
+            self.btn_play_action_roll_dice.setText(f"Roll {dmg_expr}" if dmg_expr else "Roll Dice")
+            self.btn_play_action_roll_dice.setProperty("_formula", dmg_expr)
+            self.btn_play_action_roll_dice.setProperty(
+                "_label", f"{form_name} {data['name']} Damage{' (' + dmg_full + ')' if dmg_full else ''}"
+            )
+            _apply_roll_button_die(self.btn_play_action_roll_dice, dmg_expr, _active_ui_theme(self.btn_play_action_roll_dice))
+            fit_button(self.btn_play_action_roll_dice)
+            self.btn_play_action_use.setEnabled(False)
+            self.btn_play_action_use.setVisible(False)
+            fit_button(self.btn_play_action_use)
+            return
+
         self._play_selected_action_key = f"wpn::{data['name']}"
         self._play_selected_action_track_key = ""
         el = self.repo.get(data.get("element_id", "")) if data.get("element_id") else None
@@ -4033,7 +4930,12 @@ class PlayingTabMixin:
         if not hasattr(self, "lst_play_features"):
             return
         c = self.computed
+        ws = self._active_wildshape_overlay()
         parts = []
+        if ws is not None:
+            parts.append(f"Wild Shape: {ws['form'].name} (Senses: {ws['senses']})")
+            if ws["traits"]:
+                parts.append("Beast Traits: " + ", ".join(ws["traits"]))
         if c.senses:
             parts.append("Senses: " + ", ".join(f"{k.title()} {v} ft" for k, v in c.senses.items()))
         if c.damage_resistances:
@@ -4042,6 +4944,15 @@ class PlayingTabMixin:
             parts.append("Immunities: " + ", ".join(c.damage_immunities))
         if c.condition_immunities:
             parts.append("Cond. Immunities: " + ", ".join(c.condition_immunities))
+        cats = categorize_proficiencies(c.proficiencies)
+        if c.languages:
+            parts.append("Languages: " + ", ".join(c.languages))
+        if cats["armor"]:
+            parts.append("Armor: " + ", ".join(cats["armor"]))
+        if cats["weapons"]:
+            parts.append("Weapons: " + ", ".join(cats["weapons"]))
+        if cats["tools"]:
+            parts.append("Tools: " + ", ".join(cats["tools"]))
         self.lbl_play_defenses.setText("  •  ".join(parts) if parts else "No special senses or damage resistances.")
 
         q = self.txt_play_feat_search.text().strip().lower()
@@ -4069,13 +4980,53 @@ class PlayingTabMixin:
         dmg = max(0, int(amount))
         if dmg <= 0:
             return
-        cur_hp = self._effective_current_hp()
+        ws = self._active_wildshape_overlay()
         temp_hp = max(0, int(self.state.temp_hp or 0))
         absorbed = min(temp_hp, dmg)
         temp_hp -= absorbed
         rem = dmg - absorbed
-        new_hp = max(0, cur_hp - rem)
         self.state.temp_hp = temp_hp
+
+        if ws is not None and ws["uses_form_hp"]:
+            form = ws["form"]
+            beast_hp = self._effective_current_hp()
+            if rem >= beast_hp:
+                overflow = rem - beast_hp
+                norm_hp = self._effective_normal_hp()
+                new_norm = max(0, norm_hp - overflow)
+                self.state.active_animal_form_id = ""
+                self.state.active_animal_form_hp = None
+                self.state.current_hp = new_norm
+                over_msg = (
+                    f" and {overflow} overflow damage → Normal HP {new_norm}/{self.computed.max_hp}"
+                    if overflow > 0
+                    else f" → Normal HP {new_norm}/{self.computed.max_hp}"
+                )
+                self._append_play_log(
+                    f"Took <b>{dmg}</b> damage in <b>{html.escape(form.name)}</b> → Reverted at 0 HP{over_msg}"
+                )
+                if hasattr(self, "play_roll_popup"):
+                    self.play_roll_popup.show_notice(
+                        f"{form.name} Reverted",
+                        f"Dropped to 0 Beast HP" + (f" ({overflow} overflow damage)" if overflow > 0 else ""),
+                    )
+                self._mark_dirty()
+                self._sync_playing_tab()
+                if hasattr(self, "_sync_animal_forms_tab"):
+                    self._sync_animal_forms_tab()
+                return
+            new_beast = beast_hp - rem
+            self.state.active_animal_form_hp = new_beast
+            self._append_play_log(
+                f"Took <b>{dmg}</b> damage → {html.escape(form.name)} HP {new_beast}/{ws['max_hp']}"
+                + (f" (+{temp_hp} Temp)" if temp_hp else "")
+            )
+            self._mark_dirty()
+            self._sync_playing_live_only()
+            return
+
+        cur_hp = self._effective_normal_hp()
+        new_hp = max(0, cur_hp - rem)
         self.state.current_hp = new_hp
         self._append_play_log(f"Took <b>{dmg}</b> damage → HP {new_hp}/{self.computed.max_hp}" + (f" (+{temp_hp} Temp)" if temp_hp else ""))
         self._mark_dirty()
@@ -4085,8 +5036,18 @@ class PlayingTabMixin:
         heal = max(0, int(amount))
         if heal <= 0:
             return
+        ws = self._active_wildshape_overlay()
+        if ws is not None and ws["uses_form_hp"]:
+            b_max = max(1, int(ws["max_hp"]))
+            b_cur = self._effective_current_hp()
+            new_b = min(b_max, b_cur + heal)
+            self.state.active_animal_form_hp = new_b
+            self._append_play_log(f"Healed <b>{heal}</b> → {html.escape(ws['form'].name)} HP {new_b}/{b_max}")
+            self._mark_dirty()
+            self._sync_playing_live_only()
+            return
         max_hp = max(1, int(self.computed.max_hp or 1))
-        cur_hp = self._effective_current_hp()
+        cur_hp = self._effective_normal_hp()
         new_hp = min(max_hp, cur_hp + heal)
         self.state.current_hp = new_hp
         if new_hp > 0:
@@ -4097,6 +5058,14 @@ class PlayingTabMixin:
         self._sync_playing_live_only()
 
     def _restore_play_full_hp(self) -> None:
+        ws = self._active_wildshape_overlay()
+        if ws is not None and ws["uses_form_hp"]:
+            b_max = max(1, int(ws["max_hp"]))
+            self.state.active_animal_form_hp = b_max
+            self._append_play_log(f"Restored Full {html.escape(ws['form'].name)} HP ({b_max}/{b_max})")
+            self._mark_dirty()
+            self._sync_playing_live_only()
+            return
         max_hp = max(1, int(self.computed.max_hp or 1))
         self.state.current_hp = max_hp
         self.state.death_save_successes = 0
@@ -4516,7 +5485,7 @@ class PlayingTabMixin:
         gen = rng if rng is not None else random
         healed_total = 0
         max_hp = max(1, int(self.computed.max_hp or 1))
-        cur_hp = self._effective_current_hp()
+        cur_hp = self._effective_normal_hp()
         use_hd = bool(getattr(self.config, "short_rest_use_hit_dice", False))
 
         if spend_hit_dice is not None:
@@ -4548,12 +5517,22 @@ class PlayingTabMixin:
         if hasattr(self, "spn_play_temp_hp"):
             self.spn_play_temp_hp.clearFocus()
         self.state.expended_pact_slots = 0
+        access = compute_animal_form_access(self.state, self.computed, self.repo)
+        if access.druid_level >= 2:
+            cur_ws_used = int(self.state.feature_uses.get("wild_shape", 0) or 0)
+            if access.is_55e:
+                if cur_ws_used > 1:
+                    self.state.feature_uses["wild_shape"] = cur_ws_used - 1
+                else:
+                    self.state.feature_uses.pop("wild_shape", None)
+            else:
+                self.state.feature_uses.pop("wild_shape", None)
         for tr in self.state.custom_trackers:
             if isinstance(tr, dict) and str(tr.get("reset") or "").lower() == "short":
                 tr["used"] = 0
 
         summary = (
-            f"Healed +{healed_total} HP ({self._effective_current_hp()}/{max_hp}), "
+            f"Healed +{healed_total} HP ({self._effective_normal_hp()}/{max_hp}), "
             "restored Pact Magic & Short-Rest trackers."
             + (" Temp HP cleared." if had_temp > 0 else "")
         )
@@ -4571,6 +5550,9 @@ class PlayingTabMixin:
         self.state.temp_hp = 0
         if hasattr(self, "spn_play_temp_hp"):
             self.spn_play_temp_hp.clearFocus()
+        was_ws = bool((self.state.active_animal_form_id or "").strip())
+        self.state.active_animal_form_id = ""
+        self.state.active_animal_form_hp = None
         self.state.death_save_successes = 0
         self.state.death_save_failures = 0
         self.state.expended_spell_slots.clear()
@@ -4601,6 +5583,7 @@ class PlayingTabMixin:
         summary = (
             f"Full HP ({max_hp}/{max_hp}), all Spell & Pact slots, half Hit Dice & trackers restored."
             + (" Temp HP cleared." if had_temp > 0 else "")
+            + (" Wild Shape reverted." if was_ws else "")
         )
         self._append_play_log(f"<b>Long Rest</b> — {summary}")
         if hasattr(self, "play_roll_popup"):
@@ -4790,15 +5773,19 @@ class PlayingTabMixin:
         return res
 
     def _roll_play_initiative(self) -> None:
+        ws = self._active_wildshape_overlay()
+        init_bonus = ws["initiative"] if ws is not None else self.computed.initiative
         self._roll_and_log(
             "Initiative",
-            f"1d20{_fmt_mod(self.computed.initiative)}",
+            f"1d20{_fmt_mod(init_bonus)}",
             roll_kind="initiative",
             ability="dexterity",
         )
 
     def _roll_play_ability(self, ability: str) -> None:
-        mod = self.computed.ability_modifiers.get(ability, 0) + self.computed.exhaustion_d20_penalty
+        ws = self._active_wildshape_overlay()
+        ab_mods = ws["ability_modifiers"] if ws is not None else self.computed.ability_modifiers
+        mod = ab_mods.get(ability, 0) + self.computed.exhaustion_d20_penalty
         self._roll_and_log(
             f"{ability.title()} Check",
             f"1d20{_fmt_mod(mod)}",
@@ -4807,7 +5794,9 @@ class PlayingTabMixin:
         )
 
     def _roll_play_save(self, ability: str, label: Optional[str] = None) -> None:
-        sv = self.computed.saving_throws.get(ability)
+        ws = self._active_wildshape_overlay()
+        saves_map = ws["saving_throws"] if ws is not None else self.computed.saving_throws
+        sv = saves_map.get(ability)
         bonus = sv.bonus if sv is not None else 0
         self._roll_and_log(
             label or f"{ability.title()} Save",
@@ -4817,7 +5806,9 @@ class PlayingTabMixin:
         )
 
     def _roll_play_skill(self, skill_name: str) -> None:
-        sk = self.computed.skills.get(skill_name)
+        ws = self._active_wildshape_overlay()
+        skills_map = ws["skills"] if ws is not None else self.computed.skills
+        sk = skills_map.get(skill_name)
         bonus = sk.bonus if sk is not None else 0
         ab = sk.ability if sk is not None else ""
         self._roll_and_log(

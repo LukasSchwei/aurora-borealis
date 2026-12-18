@@ -463,10 +463,18 @@ def serialize_character_xml(
             etree.SubElement(ov_node, "override", key=k, value="true" if v else "false")
 
     # Animal Forms / Wild Shape
-    if state.animal_forms or state.active_animal_form_id or state.custom_animal_forms:
+    if (
+        state.animal_forms
+        or state.active_animal_form_id
+        or state.active_animal_form_hp is not None
+        or state.custom_animal_forms
+    ):
         import json
 
-        af_node = etree.SubElement(build, "animal-forms", active=state.active_animal_form_id)
+        af_attrs = {"active": state.active_animal_form_id}
+        if state.active_animal_form_hp is not None:
+            af_attrs["form-hp"] = str(max(0, int(state.active_animal_form_hp)))
+        af_node = etree.SubElement(build, "animal-forms", **af_attrs)
         for fid in state.animal_forms:
             if fid:
                 etree.SubElement(af_node, "form", id=fid)
@@ -1299,6 +1307,8 @@ def parse_character_xml(
         import json
 
         state.active_animal_form_id = (af_node.get("active") or "").strip()
+        fhp_s = (af_node.get("form-hp") or "").strip()
+        state.active_animal_form_hp = max(0, int(fhp_s)) if fhp_s.isdigit() else None
         state.animal_forms = [
             (fn.get("id") or "").strip()
             for fn in af_node.findall("form")

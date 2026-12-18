@@ -457,13 +457,15 @@ class FeatureSuiteTests(unittest.TestCase):
             app.processEvents()
             self.assertTrue(win.state.has_override("allow_all_animal_forms"))
             self.assertGreater(win.tbl_animal_forms.rowCount(), 10)
+            self.assertFalse(hasattr(win, "btn_toggle_active_form"))
             win.tbl_animal_forms.selectRow(0)
             win._add_selected_animal_form()
             self.assertEqual(len(win.state.animal_forms), 1)
-            win._toggle_active_animal_form()
+            win._activate_play_wildshape(win.state.animal_forms[0])
             self.assertEqual(win.state.active_animal_form_id, win.state.animal_forms[0])
             win._remove_selected_animal_form()
             self.assertEqual(win.state.animal_forms, [])
+            self.assertEqual(win.state.active_animal_form_id, "")
             win._dirty = False
             win.current_file = p / "dummy.dnd5e"
             win.close()
@@ -645,7 +647,7 @@ class FeatureSuiteTests(unittest.TestCase):
             self.assertIsNotNone(find_animal_form(custom_form.id, win.state))
             win._select_animal_form_row_by_id(custom_form.id)
             self.assertEqual(win._selected_animal_form_id(), custom_form.id)
-            win._toggle_active_animal_form()
+            win._activate_play_wildshape(custom_form.id)
             self.assertEqual(win.state.active_animal_form_id, custom_form.id)
 
             save_path = p / "frost_druid.dnd55e"

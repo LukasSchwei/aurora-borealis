@@ -984,6 +984,11 @@ QFrame#ConcentrationBanner {{
     border: 1.5px solid {t["accent_border"]};
     border-radius: {px(10)};
 }}
+QFrame#WildShapeBanner {{
+    background-color: {t["accent_soft"]};
+    border: 1.5px solid {t["accent"]};
+    border-radius: {px(10)};
+}}
 QPushButton#PlayRollBtn {{
     background-color: {t["card_elev"]};
     color: {t["accent"]};

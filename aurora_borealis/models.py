@@ -220,6 +220,7 @@ class CharacterState:
     primal_order_55e: str = ""
     animal_forms: list[str] = field(default_factory=list)
     active_animal_form_id: str = ""
+    active_animal_form_hp: Optional[int] = None
     custom_animal_forms: list[dict] = field(default_factory=list)
     companions: list[dict] = field(default_factory=list)
 

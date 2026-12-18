@@ -367,9 +367,10 @@ class TestUiNoOverlapsOrClipping(unittest.TestCase):
                             for si in range(win.play_right_tabs.count()):
                                 win.play_right_tabs.setCurrentIndex(si)
                                 _flush(app)
-                                if si == 0 and win.tbl_play_spells.rowCount() > 0:
+                                tab_lbl = win.play_right_tabs.tabText(si)
+                                if tab_lbl == "Spells" and win.tbl_play_spells.rowCount() > 0:
                                     win.tbl_play_spells.selectRow(0)
-                                if si == 1:
+                                elif tab_lbl == "Actions":
                                     if win.tbl_play_weapons.rowCount() > 0:
                                         atk_btn = win.tbl_play_weapons.cellWidget(0, 3)
                                         dmg_btn = win.tbl_play_weapons.cellWidget(0, 4)
@@ -394,7 +395,7 @@ class TestUiNoOverlapsOrClipping(unittest.TestCase):
                                         act_sizes[1] * 2,
                                         f"Expected wider Actions left pane at {scale}%: {act_sizes}",
                                     )
-                                elif si == 2:
+                                elif tab_lbl == "Inventory":
                                     inv_use_btns = {
                                         win.tbl_play_inventory.item(r_inv, 0).text(): (
                                             win.tbl_play_inventory.cellWidget(r_inv, 4) is not None

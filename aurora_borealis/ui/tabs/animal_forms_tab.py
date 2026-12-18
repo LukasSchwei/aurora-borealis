@@ -77,8 +77,6 @@ class AnimalFormsTabMixin:
         self.btn_add_animal_form.clicked.connect(self._add_selected_animal_form)
         self.btn_rem_animal_form = QPushButton("Remove Form")
         self.btn_rem_animal_form.clicked.connect(self._remove_selected_animal_form)
-        self.btn_toggle_active_form = QPushButton("Activate / Revert Wild Shape")
-        self.btn_toggle_active_form.clicked.connect(self._toggle_active_animal_form)
         self.btn_custom_animal_form = QPushButton("Custom Form")
         apply_button_icon(self.btn_custom_animal_form, "plus", size=14)
         self.btn_custom_animal_form.clicked.connect(self._create_custom_animal_form)
@@ -87,7 +85,6 @@ class AnimalFormsTabMixin:
         for btn in (
             self.btn_add_animal_form,
             self.btn_rem_animal_form,
-            self.btn_toggle_active_form,
             self.btn_custom_animal_form,
             self.btn_edit_custom_animal_form,
         ):
@@ -96,12 +93,6 @@ class AnimalFormsTabMixin:
         af_btns.addWidget(self.btn_rem_animal_form)
         af_btns.addStretch()
         fw_l.addLayout(af_btns)
-
-        af_btns2 = QHBoxLayout()
-        af_btns2.setSpacing(6)
-        af_btns2.addWidget(self.btn_toggle_active_form)
-        af_btns2.addStretch()
-        fw_l.addLayout(af_btns2)
 
         af_custom_btns = QHBoxLayout()
         af_custom_btns.setSpacing(6)
@@ -247,6 +238,8 @@ class AnimalFormsTabMixin:
             self.state.animal_forms.append(form.id)
         self._mark_dirty()
         self._sync_animal_forms_tab()
+        if hasattr(self, "_sync_playing_tab"):
+            self._sync_playing_tab()
         self._select_animal_form_row_by_id(form.id)
 
     def _edit_selected_custom_animal_form(self) -> None:
@@ -278,6 +271,8 @@ class AnimalFormsTabMixin:
             self.state.animal_forms.append(updated.id)
         self._mark_dirty()
         self._sync_animal_forms_tab()
+        if hasattr(self, "_sync_playing_tab"):
+            self._sync_playing_tab()
         self._select_animal_form_row_by_id(updated.id)
 
     def _add_selected_animal_form(self) -> None:
@@ -312,6 +307,8 @@ class AnimalFormsTabMixin:
         self.state.animal_forms.append(fid)
         self._mark_dirty()
         self._sync_animal_forms_tab()
+        if hasattr(self, "_sync_playing_tab"):
+            self._sync_playing_tab()
 
     def _remove_selected_animal_form(self) -> None:
         fid = self._selected_animal_form_id()
@@ -329,27 +326,8 @@ class AnimalFormsTabMixin:
         if changed:
             if self.state.active_animal_form_id == fid:
                 self.state.active_animal_form_id = ""
+                self.state.active_animal_form_hp = None
             self._mark_dirty()
             self._sync_animal_forms_tab()
-
-    def _toggle_active_animal_form(self) -> None:
-        fid = self._selected_animal_form_id()
-        if not fid:
-            return
-        if self.state.active_animal_form_id == fid:
-            self.state.active_animal_form_id = ""
-        else:
-            form = find_animal_form(fid, self.state)
-            is_custom = fid in self._custom_animal_form_ids()
-            access = compute_animal_form_access(self.state, self.computed, self.repo)
-            ov_all = self.state.has_override("allow_all_animal_forms")
-            if not is_custom:
-                eligible, reason = is_form_eligible(form, access, override_all=ov_all) if form else (False, "Unknown form")
-                if not eligible and fid not in self.state.animal_forms:
-                    QMessageBox.information(self, "Form Restricted", reason)
-                    return
-            self.state.active_animal_form_id = fid
-            if fid not in self.state.animal_forms:
-                self.state.animal_forms.append(fid)
-        self._mark_dirty()
-        self._sync_animal_forms_tab()
+            if hasattr(self, "_sync_playing_tab"):
+                self._sync_playing_tab()

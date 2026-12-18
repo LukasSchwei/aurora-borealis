@@ -213,7 +213,7 @@ class SpellScrollsTests(unittest.TestCase):
 
                 # Playing Tab Inventory shows the '-1' consume button and extracts '8d6' for rolling
                 win._switch_builder_tab(10)
-                win.play_right_tabs.setCurrentIndex(2)
+                win.play_right_tabs.setCurrentWidget(win._play_inventory_tab_widget)
                 app.processEvents()
                 self.assertEqual(win.tbl_play_inventory.rowCount(), 1)
                 self.assertIsNotNone(win.tbl_play_inventory.cellWidget(0, 4))

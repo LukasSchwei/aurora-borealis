@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from .loader import ContentRepository
-from .models import ABILITIES, ABILITY_ABBR, CharacterState, ComputedCharacter
+from .models import ABILITIES, ABILITY_ABBR, CharacterState, ComputedCharacter, SavingThrowValue, SkillValue
 
 
 @dataclass(frozen=True)
@@ -59,12 +59,12 @@ ANIMAL_FORMS: list[AnimalForm] = [
     AnimalForm("panther", "Panther", 0.25, "1/4", "Medium", "Beast", 12, 13, "50 ft., climb 40 ft.", 50, 0, 0, _ab(14, 15, 10, 3, 14, 7), "PP 14", ["Keen Smell", "Pounce"], ["Bite (+4, 1d6+2 piercing)", "Claw (+4, 1d4+2 slashing)"]),
     AnimalForm("riding_horse", "Riding Horse", 0.25, "1/4", "Large", "Beast", 10, 13, "60 ft.", 60, 0, 0, _ab(16, 10, 12, 2, 11, 7), "PP 10", [], ["Hooves (+5, 2d4+3 bludgeoning)"]),
     AnimalForm("elk", "Elk", 0.25, "1/4", "Large", "Beast", 10, 13, "50 ft.", 50, 0, 0, _ab(16, 10, 12, 2, 10, 6), "PP 10", ["Charge (+2d6 & prone)"], ["Ram (+5, 1d6+3 bludgeoning)", "Hooves (+5, 2d4+3 bludgeoning)"]),
-    AnimalForm("giant_badger", "Giant Badger", 0.25, "1/4", "Medium", "Beast", 10, 13, "30 ft., burrow 10 ft.", 30, 0, 0, _ab(13, 10, 15, 2, 12, 5), "Darkvision 30 ft., PP 11", ["Keen Smell"], ["Multiattack (Bite + Claws)"]),
+    AnimalForm("giant_badger", "Giant Badger", 0.25, "1/4", "Medium", "Beast", 10, 13, "30 ft., burrow 10 ft.", 30, 0, 0, _ab(13, 10, 15, 2, 12, 5), "Darkvision 30 ft., PP 11", ["Keen Smell"], ["Multiattack (Bite +3, 1d6+1 piercing & Claws +3, 2d4+1 slashing)"]),
     AnimalForm("giant_frog", "Giant Frog", 0.25, "1/4", "Medium", "Beast", 11, 18, "30 ft., swim 30 ft.", 30, 30, 0, _ab(12, 13, 11, 2, 10, 3), "Darkvision 30 ft., PP 10", ["Amphibious", "Standing Leap"], ["Bite (+3, 1d6+1 piercing + grapple)", "Swallow"]),
     AnimalForm("giant_owl", "Giant Owl", 0.25, "1/4", "Large", "Beast", 12, 19, "5 ft., fly 60 ft.", 5, 0, 60, _ab(13, 15, 12, 8, 13, 10), "Darkvision 120 ft., PP 15", ["Flyby", "Keen Hearing and Sight"], ["Talons (+3, 2d6+1 slashing)"]),
     AnimalForm("boar", "Boar", 0.25, "1/4", "Medium", "Beast", 11, 11, "40 ft.", 40, 0, 0, _ab(13, 11, 12, 2, 9, 5), "PP 9", ["Charge", "Relentless"], ["Tusk (+3, 1d6+1 slashing)"]),
     AnimalForm("constrictor_snake", "Constrictor Snake", 0.25, "1/4", "Large", "Beast", 12, 13, "30 ft., swim 30 ft.", 30, 30, 0, _ab(15, 14, 12, 1, 10, 3), "Blindsight 10 ft., PP 10", [], ["Bite (+4, 1d6+2 piercing)", "Constrict (+4, 1d8+2 bludgeoning + grapple)"]),
-    AnimalForm("black_bear", "Black Bear", 0.5, "1/2", "Medium", "Beast", 11, 19, "40 ft., climb 30 ft.", 40, 0, 0, _ab(15, 10, 14, 2, 12, 7), "PP 13", ["Keen Smell"], ["Multiattack (Bite + Claws)"]),
+    AnimalForm("black_bear", "Black Bear", 0.5, "1/2", "Medium", "Beast", 11, 19, "40 ft., climb 30 ft.", 40, 0, 0, _ab(15, 10, 14, 2, 12, 7), "PP 13", ["Keen Smell"], ["Multiattack (Bite +4, 1d6+2 piercing & Claws +4, 2d4+2 slashing)"]),
     AnimalForm("crocodile", "Crocodile", 0.5, "1/2", "Large", "Beast", 12, 19, "20 ft., swim 30 ft.", 20, 30, 0, _ab(15, 10, 13, 2, 10, 5), "PP 10", ["Hold Breath"], ["Bite (+4, 1d10+2 piercing + grapple)"]),
     AnimalForm("reef_shark", "Reef Shark", 0.5, "1/2", "Medium", "Beast", 12, 22, "0 ft., swim 40 ft.", 0, 40, 0, _ab(14, 13, 13, 1, 10, 4), "Blindsight 30 ft., PP 12", ["Pack Tactics", "Water Breathing"], ["Bite (+4, 1d8+2 piercing)"]),
     AnimalForm("warhorse", "Warhorse", 0.5, "1/2", "Large", "Beast", 11, 19, "60 ft.", 60, 0, 0, _ab(18, 12, 13, 2, 12, 7), "PP 11", ["Trampling Charge"], ["Hooves (+6, 2d6+4 bludgeoning)"]),
@@ -82,7 +82,7 @@ ANIMAL_FORMS: list[AnimalForm] = [
     AnimalForm("giant_elk", "Giant Elk", 2.0, "2", "Huge", "Beast", 14, 42, "60 ft.", 60, 0, 0, _ab(19, 16, 14, 7, 14, 10), "PP 14", ["Charge"], ["Ram (+6, 2d6+4)", "Hooves (+6, 4d8+4)"]),
     AnimalForm("polar_bear", "Polar Bear", 2.0, "2", "Large", "Beast", 12, 42, "40 ft., swim 30 ft.", 40, 30, 0, _ab(20, 10, 16, 2, 13, 7), "PP 13", ["Keen Smell"], ["Multiattack (Bite +7, 1d8+5 & Claws +7, 2d6+5)"]),
     AnimalForm("saber_toothed_tiger", "Saber-Toothed Tiger", 2.0, "2", "Large", "Beast", 12, 52, "40 ft.", 40, 0, 0, _ab(18, 14, 15, 3, 12, 8), "PP 13", ["Keen Smell", "Pounce"], ["Bite (+6, 1d10+5)", "Claw (+6, 2d6+5)"]),
-    AnimalForm("giant_scorpion", "Giant Scorpion", 3.0, "3", "Large", "Beast", 15, 52, "40 ft.", 40, 0, 0, _ab(15, 13, 15, 1, 9, 3), "Blindsight 60 ft., PP 9", [], ["Multiattack (2x Claw +4 & Sting +4 + 4d10 poison)"]),
+    AnimalForm("giant_scorpion", "Giant Scorpion", 3.0, "3", "Large", "Beast", 15, 52, "40 ft.", 40, 0, 0, _ab(15, 13, 15, 1, 9, 3), "Blindsight 60 ft., PP 9", [], ["Multiattack (2x Claw +4, 1d8+2 bludgeoning & Sting +4, 1d10+2 piercing + 4d10 poison)"]),
     AnimalForm("killer_whale", "Killer Whale", 3.0, "3", "Huge", "Beast", 12, 90, "0 ft., swim 60 ft.", 0, 60, 0, _ab(19, 10, 13, 3, 12, 7), "Blindsight 120 ft., PP 13", ["Echolocation", "Hold Breath", "Keen Hearing"], ["Bite (+6, 5d6+4 piercing)"]),
     AnimalForm("elephant", "Elephant", 4.0, "4", "Huge", "Beast", 12, 76, "40 ft.", 40, 0, 0, _ab(22, 9, 17, 3, 11, 6), "PP 10", ["Trampling Charge"], ["Gore (+8, 3d8+6)", "Stomp (+8, 3d10+6)"]),
     AnimalForm("giant_crocodile", "Giant Crocodile", 5.0, "5", "Huge", "Beast", 14, 85, "30 ft., swim 50 ft.", 30, 50, 0, _ab(21, 9, 17, 2, 10, 7), "PP 10", ["Hold Breath"], ["Multiattack (Bite +8, 3d10+5 & Tail +8, 2d8+5)"]),
@@ -400,3 +400,223 @@ def render_animal_form_html(form: AnimalForm, transformed: Optional[dict] = None
         f"<h4>Traits</h4><ul>{traits_html}</ul>"
         f"<h4>Actions</h4><ul>{actions_html}</ul>"
     )
+
+
+def has_wildshape_feature(
+    state: CharacterState,
+    computed: ComputedCharacter,
+    repo: ContentRepository,
+    access: Optional[AnimalFormAccess] = None,
+) -> bool:
+    """Return True if the character can use Wild Shape / Animal Forms."""
+    acc = access if access is not None else compute_animal_form_access(state, computed, repo)
+    src_l = (acc.source_summary or "").lower()
+    return bool(
+        acc.druid_level >= 2
+        or (acc.has_access and ("polymorph" in src_l or "shapechange" in src_l))
+        or state.animal_forms
+        or state.custom_animal_forms
+        or state.active_animal_form_id
+        or state.has_override("allow_all_animal_forms")
+    )
+
+
+def wildshape_max_uses(access: AnimalFormAccess) -> Optional[int]:
+    """Return maximum Wild Shape uses per rest (None means Unlimited or non-Druid)."""
+    if access.druid_level < 2:
+        return None
+    if access.is_55e:
+        if access.druid_level >= 17:
+            return 4
+        if access.druid_level >= 6:
+            return 3
+        return 2
+    if access.druid_level >= 20:
+        return None
+    return 2
+
+
+_BEAST_ATK_HDR_RE = re.compile(r"^\s*(?:(\d+)\s*x\s+)?(.+?)\s+([+-]\d+)\s*(?:,\s*(.*))?$", re.IGNORECASE)
+_BEAST_OUTER_ATK_RE = re.compile(r"^\s*(.+?)\s*\(\s*([+-]\d+)\s*(?:,\s*(.*?))?\s*\)\s*$")
+_BEAST_DMG_SEGMENT_RE = re.compile(
+    r"(\d+d\d+(?:\s*[+-]\s*\d+)?|\b\d+\b)(?:\s+([a-zA-Z]+))?",
+    re.IGNORECASE,
+)
+_BEAST_PP_RE = re.compile(r"\bPP\s+(\d+)\b", re.IGNORECASE)
+
+
+def _parse_single_beast_attack(raw_expr: str, raw_full: str, multi_prefix: str = "") -> Optional[dict]:
+    text = (raw_expr or "").strip()
+    if not text:
+        return None
+    m = _BEAST_OUTER_ATK_RE.match(text)
+    if m:
+        count_prefix = ""
+        name = m.group(1).strip()
+        to_hit = int(m.group(2))
+        rest = (m.group(3) or "").strip()
+    else:
+        m2 = _BEAST_ATK_HDR_RE.match(text)
+        if not m2:
+            return None
+        count_prefix = f"{m2.group(1)}x " if m2.group(1) else ""
+        name = m2.group(2).strip()
+        to_hit = int(m2.group(3))
+        rest = (m2.group(4) or "").strip()
+
+    dmg_terms: list[str] = []
+    dmg_types: list[str] = []
+    notes_parts: list[str] = []
+    if multi_prefix or count_prefix:
+        note_tag = f"Multiattack ({count_prefix.strip()})" if count_prefix else multi_prefix
+        notes_parts.append(note_tag)
+
+    segments = [seg.strip() for seg in rest.split(",") if seg.strip()] if rest else []
+    for seg_idx, seg in enumerate(segments):
+        if seg_idx == 0:
+            plus_parts = [p.strip() for p in re.split(r"\s+\+\s+", seg) if p.strip()]
+            consumed_any = False
+            for p_idx, part in enumerate(plus_parts):
+                dm = _BEAST_DMG_SEGMENT_RE.match(part)
+                if dm and not re.match(r"^DC\b", part, re.IGNORECASE):
+                    expr = re.sub(r"\s+", "", dm.group(1))
+                    dtype = (dm.group(2) or "").strip().lower()
+                    dmg_terms.append(expr)
+                    if dtype:
+                        dmg_types.append(dtype)
+                    tail = part[dm.end() :].strip(" ,")
+                    if tail:
+                        notes_parts.append(tail)
+                    consumed_any = True
+                elif consumed_any or p_idx > 0:
+                    notes_parts.append(part)
+                else:
+                    notes_parts.append(part)
+        else:
+            notes_parts.append(seg)
+
+    damage_expr = ""
+    if dmg_terms:
+        damage_expr = dmg_terms[0]
+        for extra in dmg_terms[1:]:
+            damage_expr += extra if extra.startswith(("+", "-")) else f"+{extra}"
+
+    dmg_type_str = " + ".join(dict.fromkeys(dmg_types))
+    name_low = name.lower()
+    rng_txt = "30/60 ft" if any(k in name_low for k in ("rock", "web")) else "5 ft"
+    return {
+        "name": name,
+        "to_hit": to_hit,
+        "damage": damage_expr,
+        "damage_type": dmg_type_str,
+        "range": rng_txt,
+        "notes": " • ".join(p for p in notes_parts if p),
+        "raw": raw_full,
+    }
+
+
+def parse_animal_form_attacks(form: AnimalForm) -> tuple[list[dict], list[dict]]:
+    """Parse an AnimalForm's actions list into rollable attack dicts and special non-attack actions."""
+    attacks: list[dict] = []
+    specials: list[dict] = []
+    for raw_act in form.actions:
+        act = (raw_act or "").strip()
+        if not act:
+            continue
+        multi_m = re.match(r"^Multiattack\s*\((.+)\)\s*$", act, re.IGNORECASE)
+        if multi_m:
+            inner = multi_m.group(1).strip()
+            sub_parts = [p.strip() for p in inner.split("&") if p.strip()]
+            parsed_any = False
+            for sp in sub_parts:
+                parsed = _parse_single_beast_attack(sp, act, multi_prefix="Multiattack")
+                if parsed is not None:
+                    attacks.append(parsed)
+                    parsed_any = True
+            if not parsed_any:
+                specials.append({"name": act, "description": act})
+            continue
+
+        parsed = _parse_single_beast_attack(act, act)
+        if parsed is not None:
+            attacks.append(parsed)
+        else:
+            specials.append({"name": act, "description": act})
+    return attacks, specials
+
+
+def compute_active_wildshape_overlay(
+    form: AnimalForm,
+    state: CharacterState,
+    computed: ComputedCharacter,
+    access: AnimalFormAccess,
+) -> dict:
+    """Compute full live Wild Shape stats (abilities, saves, skills, AC, HP, speed, attacks)."""
+    transformed = compute_transformed_stats(form, state, computed, access)
+    abilities: dict[str, int] = dict(transformed["abilities"])
+    ability_modifiers: dict[str, int] = {ab: (score - 10) // 2 for ab, score in abilities.items()}
+
+    uses_form_hp = not (state.ruleset == "5.5e" and access.druid_level >= 2)
+    max_hp = max(1, int(form.hp)) if uses_form_hp else max(1, int(computed.max_hp or 1))
+    exh_pen = int(getattr(computed, "exhaustion_d20_penalty", 0) or 0)
+    prof_b = int(computed.proficiency_bonus or 0)
+
+    init_extra = int(computed.initiative) - int(computed.ability_modifiers.get("dexterity", 0))
+    initiative = ability_modifiers["dexterity"] + init_extra
+
+    saving_throws: dict[str, SavingThrowValue] = {}
+    for ab in ABILITIES:
+        base_sv = computed.saving_throws[ab]
+        base_ab_mod = int(computed.ability_modifiers.get(ab, 0))
+        prof_part = prof_b if base_sv.proficient else 0
+        extra = int(base_sv.bonus) - (base_ab_mod + prof_part + exh_pen)
+        new_bonus = ability_modifiers[ab] + prof_part + exh_pen + extra
+        saving_throws[ab] = SavingThrowValue(ab, new_bonus, base_sv.proficient)
+
+    skills: dict[str, SkillValue] = {}
+    for sk_name, base_sk in computed.skills.items():
+        base_ab_mod = int(computed.ability_modifiers.get(base_sk.ability, 0))
+        prof_mult = 2 if base_sk.expertise else (1 if base_sk.proficient else 0)
+        prof_part = prof_mult * prof_b
+        extra = int(base_sk.bonus) - (base_ab_mod + prof_part + exh_pen)
+        new_bonus = ability_modifiers[base_sk.ability] + prof_part + exh_pen + extra
+        skills[sk_name] = SkillValue(sk_name, base_sk.ability, new_bonus, base_sk.proficient, base_sk.expertise)
+
+    pp_match = _BEAST_PP_RE.search(form.senses or "")
+    beast_pp = int(pp_match.group(1)) if pp_match else 0
+    passive_perception = max(10 + skills["Perception"].bonus, beast_pp) if "Perception" in skills else max(10, beast_pp)
+    passive_investigation = 10 + skills["Investigation"].bonus if "Investigation" in skills else 10
+    passive_insight = 10 + skills["Insight"].bonus if "Insight" in skills else 10
+
+    if form.walk_speed > 0:
+        primary_speed_label = f"{form.walk_speed} ft"
+    elif form.fly_speed > 0:
+        primary_speed_label = f"{form.fly_speed} ft"
+    elif form.swim_speed > 0:
+        primary_speed_label = f"{form.swim_speed} ft"
+    else:
+        primary_speed_label = "0 ft"
+
+    attacks, special_actions = parse_animal_form_attacks(form)
+    return {
+        "form": form,
+        "access": access,
+        "uses_form_hp": uses_form_hp,
+        "max_hp": max_hp,
+        "ac": int(transformed["ac"]),
+        "hp_display": transformed["hp_display"],
+        "speed_text": form.speed,
+        "primary_speed_label": primary_speed_label,
+        "abilities": abilities,
+        "ability_modifiers": ability_modifiers,
+        "initiative": initiative,
+        "saving_throws": saving_throws,
+        "skills": skills,
+        "passive_perception": passive_perception,
+        "passive_investigation": passive_investigation,
+        "passive_insight": passive_insight,
+        "attacks": attacks,
+        "special_actions": special_actions,
+        "senses": form.senses,
+        "traits": list(form.traits),
+    }
