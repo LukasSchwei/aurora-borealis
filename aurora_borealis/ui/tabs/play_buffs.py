@@ -25,10 +25,28 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...engine import CONDITION_EFFECT_SUMMARIES
 from ...loader import ContentRepository
 from ...models import CharacterState, ComputedCharacter
 from ..icons import apply_button_icon
 from ..ui_helpers import clear_layout_widgets, ensure_widgets_fit, fit_button
+
+STANDARD_CONDITIONS: tuple[str, ...] = (
+    "Blinded",
+    "Charmed",
+    "Deafened",
+    "Frightened",
+    "Grappled",
+    "Incapacitated",
+    "Invisible",
+    "Paralyzed",
+    "Petrified",
+    "Poisoned",
+    "Prone",
+    "Restrained",
+    "Stunned",
+    "Unconscious",
+)
 
 BUILTIN_COMBAT_BUFFS: list[dict] = [
     {"id": "rage", "name": "Rage", "hint": "Scaled melee dmg (+2/+3/+4), Adv STR checks/saves, phys. resist"},
@@ -297,11 +315,24 @@ class CustomBuffDialog(QDialog):
 
 
 class PlayBuffsMixin:
-    """Live combat buff toggles and custom modifiers for the Playing tab."""
+    """Unified live conditions, combat buff toggles, and custom modifiers for the Playing tab."""
 
-    def _open_play_buffs_menu(self) -> None:
+    def _build_play_conditions_menu(self) -> QMenu:
         menu = QMenu(self)
+        active_conds = set(getattr(self.state, "conditions", None) or [])
+        menu.addSection("Conditions")
+        for cond in STANDARD_CONDITIONS:
+            act = QAction(cond, menu)
+            act.setCheckable(True)
+            act.setChecked(cond in active_conds)
+            desc = CONDITION_EFFECT_SUMMARIES.get(cond, "")
+            if desc:
+                act.setToolTip(desc)
+            act.triggered.connect(lambda _=False, _cond=cond: self._toggle_play_condition(_cond))
+            menu.addAction(act)
+
         active_ids = set(getattr(self.state, "active_buffs", None) or [])
+        menu.addSection("Combat Buffs")
         for buff in BUILTIN_COMBAT_BUFFS:
             bid = buff["id"]
             act = QAction(buff["name"], menu)
@@ -312,29 +343,37 @@ class PlayBuffsMixin:
             menu.addAction(act)
 
         custom_list = list(getattr(self.state, "custom_buffs", None) or [])
+        has_active_custom = False
         if custom_list:
-            menu.addSeparator()
+            menu.addSection("Custom Effects")
             for cb in custom_list:
                 if not isinstance(cb, dict):
                     continue
                 cid = str(cb.get("id") or "")
-                cname = str(cb.get("name") or "Custom Buff")
+                cname = str(cb.get("name") or "Custom Effect")
+                is_on = bool(cb.get("active", True))
+                if is_on:
+                    has_active_custom = True
                 act = QAction(cname, menu)
                 act.setCheckable(True)
-                act.setChecked(bool(cb.get("active", True)))
+                act.setChecked(is_on)
                 act.triggered.connect(lambda _=False, _cid=cid: self._toggle_custom_buff(_cid))
                 menu.addAction(act)
 
         menu.addSeparator()
-        act_add = QAction("Add Custom Buff…", menu)
+        act_add = QAction("Add Custom Effect", menu)
         act_add.triggered.connect(self._open_add_custom_buff_dialog)
         menu.addAction(act_add)
 
-        if active_ids or any(isinstance(cb, dict) and cb.get("active", True) for cb in custom_list):
-            act_clear = QAction("Clear All Active Buffs", menu)
-            act_clear.triggered.connect(self._clear_all_play_buffs)
+        if active_conds or active_ids or has_active_custom:
+            act_clear = QAction("Clear All Conditions && Buffs", menu)
+            act_clear.triggered.connect(self._clear_all_play_conditions_and_buffs)
             menu.addAction(act_clear)
 
+        return menu
+
+    def _open_play_buffs_menu(self) -> None:
+        menu = self._build_play_conditions_menu()
         pos = self.btn_play_buffs.mapToGlobal(QPoint(0, self.btn_play_buffs.height() + 4))
         menu.exec(pos)
 
@@ -361,6 +400,20 @@ class PlayBuffsMixin:
                 break
         self._mark_dirty()
         self._sync_playing_live_only()
+
+    def _clear_all_play_conditions_and_buffs(self) -> None:
+        had_conds = bool(self.state.conditions)
+        self.state.conditions.clear()
+        self.state.active_buffs.clear()
+        for cb in self.state.custom_buffs:
+            if isinstance(cb, dict):
+                cb["active"] = False
+        self._append_play_log("Cleared all active conditions and buffs.")
+        self._mark_dirty()
+        if had_conds:
+            self._recalculate_and_refresh()
+        else:
+            self._sync_playing_live_only()
 
     def _clear_all_play_buffs(self) -> None:
         self.state.active_buffs.clear()
@@ -393,31 +446,51 @@ class PlayBuffsMixin:
         self._sync_playing_live_only()
 
     def _sync_playing_buffs_ui(self) -> None:
+        active_conds = list(getattr(self.state, "conditions", None) or [])
         mods = compute_active_buff_modifiers(self.state, self.computed, self.repo)
-        active_cnt = len(mods["active_names"])
+        total_cnt = len(active_conds) + len(mods["active_names"])
         theme = str(getattr(self.config, "theme", "dark")).lower()
+        scale_pct = round(float(getattr(self.config, "ui_scale", 1.0)) * 100)
 
         if hasattr(self, "btn_play_buffs"):
-            self.btn_play_buffs.setText(f"Buffs ({active_cnt})" if active_cnt else "Buffs")
-            self.btn_play_buffs.setObjectName("PrimaryBtn" if active_cnt else "CompactCardBtn")
-            self.btn_play_buffs.style().unpolish(self.btn_play_buffs)
-            self.btn_play_buffs.style().polish(self.btn_play_buffs)
-            apply_button_icon(self.btn_play_buffs, "sparkles", theme=theme, size=14)
-            fit_button(self.btn_play_buffs)
+            btn_text = f"Conditions ({total_cnt})" if total_cnt else "Conditions"
+            obj_name = "PrimaryBtn" if total_cnt else "CompactCardBtn"
+            btn_sig = (btn_text, obj_name, theme, scale_pct)
+            if btn_sig != getattr(self, "_play_buffs_btn_sig", None):
+                self._play_buffs_btn_sig = btn_sig
+                self.btn_play_buffs.setText(btn_text)
+                if self.btn_play_buffs.objectName() != obj_name:
+                    self.btn_play_buffs.setObjectName(obj_name)
+                    self.btn_play_buffs.style().unpolish(self.btn_play_buffs)
+                    self.btn_play_buffs.style().polish(self.btn_play_buffs)
+                apply_button_icon(self.btn_play_buffs, "sparkles", theme=theme, size=14)
+                fit_button(self.btn_play_buffs)
 
         if hasattr(self, "play_buffs_banner") and hasattr(self, "play_buffs_chips_layout"):
             sig = (
+                tuple(active_conds),
                 tuple(self.state.active_buffs),
                 tuple(
                     (cb.get("id"), cb.get("name"), bool(cb.get("active", True)))
                     for cb in self.state.custom_buffs
                     if isinstance(cb, dict)
                 ),
+                theme,
+                scale_pct,
             )
             if sig != getattr(self, "_play_buffs_sig", None):
                 self._play_buffs_sig = sig
                 clear_layout_widgets(self.play_buffs_chips_layout)
-                if active_cnt:
+                if total_cnt:
+                    for cond in active_conds:
+                        chip = QPushButton(cond)
+                        chip.setObjectName("ConditionChip")
+                        apply_button_icon(chip, "x", theme=theme, size=11)
+                        desc = CONDITION_EFFECT_SUMMARIES.get(cond, "")
+                        chip.setToolTip(f"{cond}: {desc}\nClick to remove" if desc else f"Click to remove {cond}")
+                        chip.clicked.connect(lambda _=False, cname=cond: self._remove_play_condition(cname))
+                        fit_button(chip)
+                        self.play_buffs_chips_layout.addWidget(chip)
                     for bid in list(self.state.active_buffs):
                         lbl = _BUFF_BY_ID.get(bid, {}).get("name", bid)
                         chip = QPushButton(lbl)
@@ -435,14 +508,18 @@ class PlayBuffsMixin:
                         chip = QPushButton(cname)
                         chip.setObjectName("ConditionChip")
                         apply_button_icon(chip, "x", theme=theme, size=11)
-                        chip.setToolTip("Click to disable custom buff")
+                        chip.setToolTip("Click to disable custom effect")
                         chip.clicked.connect(lambda _=False, _cid=cid: self._toggle_custom_buff(_cid))
                         fit_button(chip)
                         self.play_buffs_chips_layout.addWidget(chip)
                     self.play_buffs_chips_layout.addStretch()
             if hasattr(self, "lbl_play_buffs_summary"):
-                self.lbl_play_buffs_summary.setText(" • ".join(mods["summary_parts"]))
-            self.play_buffs_banner.setVisible(active_cnt > 0)
+                summary_txt = " • ".join(mods["summary_parts"])
+                if self.lbl_play_buffs_summary.text() != summary_txt:
+                    self.lbl_play_buffs_summary.setText(summary_txt)
+            should_show = total_cnt > 0
+            if self.play_buffs_banner.isHidden() == should_show:
+                self.play_buffs_banner.setVisible(should_show)
 
         if hasattr(self, "play_custom_buffs_layout"):
             cb_sig = tuple(

@@ -96,23 +96,6 @@ from ..icons import apply_button_icon, refresh_themed_icons, svg_pixmap
 from ..ui_helpers import clear_layout_widgets, clear_table_cell_widgets, configure_dropdown_combo, ensure_widgets_fit, fit_button
 from ..widgets.item_icons import _fmt_mod, _item_rarity_info, _spell_level_icon, spell_level_colors
 
-STANDARD_CONDITIONS: tuple[str, ...] = (
-    "Blinded",
-    "Charmed",
-    "Deafened",
-    "Frightened",
-    "Grappled",
-    "Incapacitated",
-    "Invisible",
-    "Paralyzed",
-    "Petrified",
-    "Poisoned",
-    "Prone",
-    "Restrained",
-    "Stunned",
-    "Unconscious",
-)
-
 from .play_dice import (
     _DICE_IN_TEXT_RE,
     _DICE_TERM_RE,
@@ -139,7 +122,12 @@ from .play_dice import (
     extract_first_dice_formula,
     roll_dice_expression,
 )
-from .play_buffs import PlayBuffsMixin, _append_bonus_to_expr, compute_active_buff_modifiers
+from .play_buffs import (
+    STANDARD_CONDITIONS,
+    PlayBuffsMixin,
+    _append_bonus_to_expr,
+    compute_active_buff_modifiers,
+)
 from .play_companions import PlayCompanionsMixin
 from .play_session_notes import PlaySessionNotesMixin, SessionNotesPanel
 
@@ -444,7 +432,13 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         self._play_limited_sig: Optional[tuple] = None
         self._play_ws_sig: Optional[tuple] = None
         self._play_buffs_sig: Optional[tuple] = None
+        self._play_buffs_btn_sig: Optional[tuple] = None
         self._play_custom_buffs_panel_sig: Optional[tuple] = None
+        self._play_spellbook_sig: Optional[tuple] = None
+        self._play_inv_sig: Optional[tuple] = None
+        self._play_actions_sig: Optional[tuple] = None
+        self._play_left_sig: Optional[tuple] = None
+        self._play_insp_btn_sig: Optional[tuple] = None
 
         root = QWidget()
         self.playing_tab_root = root
@@ -692,29 +686,15 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         self.btn_play_log_dialog.clicked.connect(self._open_roll_history_dialog)
         row2.addWidget(self.btn_play_log_dialog)
 
-        self.btn_play_buffs = QPushButton("Buffs")
+        self.btn_play_buffs = QPushButton("Conditions")
         self.btn_play_buffs.setObjectName("CompactCardBtn")
         apply_button_icon(self.btn_play_buffs, "sparkles", size=14)
-        self.btn_play_buffs.setToolTip("Toggle active combat buffs (Rage, Bless, Sneak Attack, Shield, Haste…)")
+        self.btn_play_buffs.setToolTip("Toggle active conditions, combat buffs, and custom effects")
         self.btn_play_buffs.clicked.connect(self._open_play_buffs_menu)
         fit_button(self.btn_play_buffs)
+        self.btn_play_conditions = self.btn_play_buffs
         row2.addWidget(self.btn_play_buffs)
-
-        row2.addSpacing(8)
-        row2.addWidget(QLabel("Conditions:"))
-        self.cmb_play_condition = QComboBox()
-        self.cmb_play_condition.addItem("+ Add…", "")
-        for cond in STANDARD_CONDITIONS:
-            self.cmb_play_condition.addItem(cond, cond)
-        configure_dropdown_combo(self.cmb_play_condition, max_visible=14)
-        self.cmb_play_condition.currentIndexChanged.connect(self._on_play_add_condition)
-        row2.addWidget(self.cmb_play_condition)
-
-        self.play_conditions_host = QWidget()
-        self.play_conditions_layout = QHBoxLayout(self.play_conditions_host)
-        self.play_conditions_layout.setContentsMargins(0, 0, 0, 0)
-        self.play_conditions_layout.setSpacing(4)
-        row2.addWidget(self.play_conditions_host, 1)
+        row2.addStretch(1)
 
         row2.addWidget(QLabel("Exh:"))
         self.spn_play_exhaustion = QSpinBox()
@@ -1736,7 +1716,13 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         self._play_limited_sig = None
         self._play_ws_sig = None
         self._play_buffs_sig = None
+        self._play_buffs_btn_sig = None
         self._play_custom_buffs_panel_sig = None
+        self._play_spellbook_sig = None
+        self._play_inv_sig = None
+        self._play_actions_sig = None
+        self._play_left_sig = None
+        self._play_insp_btn_sig = None
         if hasattr(self, "play_roll_popup"):
             self.play_roll_popup.hide()
         if hasattr(self, "btn_play_log_dialog"):
@@ -1785,6 +1771,13 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
             )
 
     def _sync_playing_scale(self) -> None:
+        self._play_buffs_btn_sig = None
+        self._play_buffs_sig = None
+        self._play_left_sig = None
+        self._play_actions_sig = None
+        self._play_inv_sig = None
+        self._play_spellbook_sig = None
+        self._play_insp_btn_sig = None
         if hasattr(self, "play_vital_pills"):
             self._sync_play_vital_pill_widths()
         if hasattr(self, "tbl_play_skills"):
@@ -1954,12 +1947,18 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         max_insp = 99 if multi_insp else 1
         insp_cnt = max(0, min(max_insp, int(self.state.heroic_inspiration or 0)))
         theme = str(getattr(self.config, "theme", "dark")).lower()
-        self.btn_play_inspiration.setText(f"Inspiration: {insp_cnt}")
-        self.btn_play_inspiration.setObjectName("PrimaryBtn" if insp_cnt > 0 else "")
-        self.btn_play_inspiration.style().unpolish(self.btn_play_inspiration)
-        self.btn_play_inspiration.style().polish(self.btn_play_inspiration)
-        apply_button_icon(self.btn_play_inspiration, "sparkles", theme=theme, size=14)
-        fit_button(self.btn_play_inspiration)
+        scale_pct = round(float(getattr(self.config, "ui_scale", 1.0)) * 100)
+        insp_obj = "PrimaryBtn" if insp_cnt > 0 else ""
+        insp_sig = (insp_cnt, insp_obj, theme, scale_pct)
+        if insp_sig != getattr(self, "_play_insp_btn_sig", None):
+            self._play_insp_btn_sig = insp_sig
+            self.btn_play_inspiration.setText(f"Inspiration: {insp_cnt}")
+            if self.btn_play_inspiration.objectName() != insp_obj:
+                self.btn_play_inspiration.setObjectName(insp_obj)
+                self.btn_play_inspiration.style().unpolish(self.btn_play_inspiration)
+                self.btn_play_inspiration.style().polish(self.btn_play_inspiration)
+            apply_button_icon(self.btn_play_inspiration, "sparkles", theme=theme, size=14)
+            fit_button(self.btn_play_inspiration)
         if hasattr(self, "btn_play_insp_minus"):
             self.btn_play_insp_minus.setVisible(multi_insp)
             self.btn_play_insp_minus.setEnabled(insp_cnt > 0)
@@ -1979,23 +1978,9 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
             cb.blockSignals(False)
 
         exh_val = max(0, min(6, int(self.state.exhaustion_level or 0)))
-        self.spn_play_exhaustion.setValue(exh_val)
+        if self.spn_play_exhaustion.value() != exh_val:
+            self.spn_play_exhaustion.setValue(exh_val)
         self.spn_play_exhaustion.setToolTip(exhaustion_summary(exh_val, self.state.ruleset))
-
-        cond_sig = tuple(self.state.conditions)
-        if cond_sig != self._play_cond_sig:
-            self._play_cond_sig = cond_sig
-            clear_layout_widgets(self.play_conditions_layout)
-            for cond in self.state.conditions:
-                chip = QPushButton(cond)
-                chip.setObjectName("ConditionChip")
-                apply_button_icon(chip, "x", theme=self.config.theme, size=11)
-                desc = CONDITION_EFFECT_SUMMARIES.get(cond, "")
-                chip.setToolTip(f"{cond}: {desc}\nClick to remove" if desc else f"Click to remove {cond}")
-                chip.clicked.connect(lambda _=False, cname=cond: self._remove_play_condition(cname))
-                fit_button(chip)
-                self.play_conditions_layout.addWidget(chip)
-            self.play_conditions_layout.addStretch()
 
         conc_sid = (self.state.concentration_spell_id or "").strip()
         if conc_sid:
@@ -2016,12 +2001,29 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         p_perc = ws["passive_perception"] if ws is not None else c.passive_perception
         p_inv = ws["passive_investigation"] if ws is not None else c.passive_investigation
         p_ins = ws["passive_insight"] if ws is not None else c.passive_insight
-        if hasattr(self, "play_ab_box"):
-            self.play_ab_box.setTitle(f"Abilities — {ws['form'].name}" if ws is not None else "Abilities")
-
         exh_val = max(0, min(6, int(self.state.exhaustion_level or 0)))
         rs = self.state.ruleset
         conds = self.state.conditions
+        ws_id = ws["form"].id if ws is not None else ""
+        scale_pct = round(float(getattr(self.config, "ui_scale", 1.0)) * 100)
+        left_sig = (
+            tuple((ab, ab_totals[ab], ab_mods[ab]) for ab in ABILITIES),
+            tuple((ab, saves_map[ab].bonus, saves_map[ab].proficient) for ab in ABILITIES),
+            tuple((sk, skills_map[sk].bonus, skills_map[sk].proficient, skills_map[sk].expertise) for sk, _ in SKILLS),
+            (p_perc, p_inv, p_ins),
+            ws_id,
+            exh_val,
+            int(getattr(c, "exhaustion_d20_penalty", 0) or 0),
+            rs,
+            tuple(conds),
+            scale_pct,
+        )
+        if left_sig == getattr(self, "_play_left_sig", None):
+            return
+        self._play_left_sig = left_sig
+
+        if hasattr(self, "play_ab_box"):
+            self.play_ab_box.setTitle(f"Abilities — {ws['form'].name}" if ws is not None else "Abilities")
         for ab in ABILITIES:
             ab_tot = ab_totals[ab]
             ab_mod = ab_mods[ab]
@@ -2484,6 +2486,73 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         if not hasattr(self, "tbl_play_spells"):
             return
         is_catalog = self._play_spell_view_mode == "catalog"
+        sc = self.computed.spellcasting
+        search_q = self.txt_play_spell_search.text().strip().lower()
+        lvl_flt = self.cmb_play_spell_level.currentData() or ""
+        tag_flt = self.cmb_play_spell_tag.currentData() or ""
+        sort_col = getattr(self, "_play_spell_sort_col", 1)
+        sort_order = getattr(self, "_play_spell_sort_order", Qt.SortOrder.AscendingOrder)
+        scale_pct = round(float(getattr(self.config, "ui_scale", 1.0)) * 100)
+        granted_ids = tuple(sc.granted_spell_ids) if sc else ()
+        always_prep_ids = tuple(sc.always_prepared_spell_ids) if sc else ()
+        notes_sig = tuple(sorted(self.state.spellbook_notes.items())) if search_q else ()
+
+        if is_catalog:
+            eligible_only = self.chk_play_eligible_only.isChecked()
+            caster_sig = (
+                tuple((ca.source_class_id, ca.spell_list, ca.max_spell_level, tuple(ca.extended_spell_lists)) for ca in sc.casters)
+                if (sc and sc.casters)
+                else ()
+            )
+            sp_sig = (
+                "catalog",
+                search_q,
+                lvl_flt,
+                tag_flt,
+                eligible_only,
+                sort_col,
+                int(sort_order.value),
+                self.state.ruleset,
+                scale_pct,
+                len(self.repo.by_id),
+                tuple(self.state.known_spells),
+                granted_ids,
+                bool(self.state.has_override("allow_extra_spells")),
+                caster_sig,
+                notes_sig,
+            )
+        else:
+            prep_only = self.chk_play_prepared_only.isChecked()
+            regular, pact_lvl, pact_avail, _pact_tot = self._slot_availability()
+            slots_sig = (
+                tuple((lvl, av) for lvl, (av, _t) in sorted(regular.items())),
+                pact_lvl,
+                pact_avail,
+            )
+            sp_sig = (
+                "spellbook",
+                search_q,
+                lvl_flt,
+                tag_flt,
+                prep_only,
+                sort_col,
+                int(sort_order.value),
+                self.state.ruleset,
+                scale_pct,
+                len(self.repo.by_id),
+                granted_ids,
+                always_prep_ids,
+                tuple(self.state.known_spells),
+                tuple(self.state.prepared_spells),
+                (self.state.concentration_spell_id or "").strip(),
+                slots_sig,
+                notes_sig,
+            )
+
+        if sp_sig == getattr(self, "_play_spellbook_sig", None):
+            return
+        self._play_spellbook_sig = sp_sig
+
         sb = self.tbl_play_spells.verticalScrollBar()
         prev_scroll = sb.value() if sb is not None else 0
         row_h = max(30, round(30 * self.config.ui_scale))
@@ -2496,7 +2565,6 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         if is_catalog:
             self.tbl_play_spells.setHorizontalHeaderLabels(["Spell", "Lvl", "School", "Time", "Status", "Add"])
             cat_rows = self._catalog_spell_rows()
-            sc = self.computed.spellcasting
             known_set = set(self.state.known_spells) | set(sc.granted_spell_ids if sc else [])
             self.lbl_play_spell_count.setText(f"{len(cat_rows)} spells")
             self.tbl_play_spells.setRowCount(len(cat_rows))
@@ -2535,7 +2603,6 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         else:
             self.tbl_play_spells.setHorizontalHeaderLabels(["Spell", "Lvl", "Time", "Range", "Prep", "Cast"])
             rows = self._spellbook_rows()
-            regular, pact_lvl, pact_avail, _pact_tot = self._slot_availability()
             self.lbl_play_spell_count.setText(f"{len(rows)} spells")
             self.tbl_play_spells.setRowCount(len(rows))
             for r_idx, (sid, el, lvl_i, is_prep, is_ap) in enumerate(rows):
@@ -2754,6 +2821,37 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         c = self.computed
         ws = self._active_wildshape_overlay()
         exh_pen = int(getattr(c, "exhaustion_d20_penalty", 0) or 0)
+        q_act = self.txt_play_action_search.text().strip().lower() if hasattr(self, "txt_play_action_search") else ""
+        flt_act = self.cmb_play_action_filter.currentData() if hasattr(self, "cmb_play_action_filter") else "important"
+        theme = str(getattr(self.config, "theme", "dark")).lower()
+        scale_pct = round(float(getattr(self.config, "ui_scale", 1.0)) * 100)
+        wpn_sig = tuple(
+            (w.element_id, w.name, w.equipped, w.attuned, w.category, w.magic_bonus, w.enchantment, w.notes)
+            for w in self.state.inventory
+        )
+        act_sig = (
+            wpn_sig,
+            ws["form"].id if ws is not None else "",
+            self.state.ruleset,
+            int(self.state.exhaustion_level or 0),
+            exh_pen,
+            tuple(self.state.conditions),
+            tuple(getattr(self.state, "active_buffs", None) or ()),
+            tuple(sorted((k, int(v or 0)) for k, v in (self.state.feature_uses or {}).items())),
+            tuple((ab, int(c.ability_modifiers.get(ab, 0))) for ab in ABILITIES),
+            int(c.proficiency_bonus or 0),
+            tuple((sa.name, sa.action, sa.usage, sa.source_element_id) for sa in c.sheet_actions),
+            tuple(el.id for el in c.granted_elements),
+            q_act,
+            flt_act,
+            theme,
+            scale_pct,
+            len(self.repo.by_id),
+        )
+        if act_sig == getattr(self, "_play_actions_sig", None):
+            return
+        self._play_actions_sig = act_sig
+
         row_h = max(30, round(30 * self.config.ui_scale))
         max_atk_btn_w = max(58, round(60 * self.config.ui_scale))
         max_dmg_btn_w = max(76, round(78 * self.config.ui_scale))
@@ -3735,12 +3833,16 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         if not hasattr(self, "tbl_play_inventory"):
             return
         for coin, spn in self.play_cur_spins.items():
-            spn.blockSignals(True)
-            spn.setValue(int(self.state.currency.get(coin, 0) or 0))
-            spn.blockSignals(False)
+            val = int(self.state.currency.get(coin, 0) or 0)
+            if spn.value() != val:
+                spn.blockSignals(True)
+                spn.setValue(val)
+                spn.blockSignals(False)
         cap = getattr(self.computed, "carrying_capacity", 150.0)
         enc = getattr(self.computed, "encumbrance_status", "Normal")
-        self.lbl_play_weight.setText(f"{self.computed.total_weight:.1f} / {cap:.0f} lb ({enc})")
+        wt_txt = f"{self.computed.total_weight:.1f} / {cap:.0f} lb ({enc})"
+        if self.lbl_play_weight.text() != wt_txt:
+            self.lbl_play_weight.setText(wt_txt)
 
         q = self.txt_play_inv_search.text().strip().lower() if hasattr(self, "txt_play_inv_search") else ""
         flt = self.cmb_play_inv_filter.currentData() or "all"
@@ -3757,6 +3859,34 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
                 if q not in blob:
                     continue
             visible.append((idx, inv))
+
+        theme = str(getattr(self.config, "theme", "dark")).lower()
+        scale_pct = round(float(getattr(self.config, "ui_scale", 1.0)) * 100)
+        inv_sig = (
+            tuple(
+                (
+                    orig_idx,
+                    inv.name,
+                    inv.quantity,
+                    inv.equipped,
+                    inv.attuned,
+                    inv.charges,
+                    inv.max_charges,
+                    inv.element_id,
+                    inv.category,
+                    inv.enchantment,
+                    inv.notes,
+                    inv.weight,
+                    inv.container,
+                )
+                for orig_idx, inv in visible
+            ),
+            theme,
+            scale_pct,
+        )
+        if inv_sig == getattr(self, "_play_inv_sig", None):
+            return
+        self._play_inv_sig = inv_sig
 
         prev_sel = getattr(self, "_play_selected_inv_idx", -1)
         sel_row = -1
@@ -4330,25 +4460,24 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         self._mark_dirty()
         self._sync_playing_live_only()
 
-    def _on_play_add_condition(self, idx: int) -> None:
-        if self._updating or idx <= 0:
+    def _toggle_play_condition(self, cond: str) -> None:
+        cond_clean = str(cond or "").strip()
+        if not cond_clean:
             return
-        cond = str(self.cmb_play_condition.itemData(idx) or "").strip()
-        self.cmb_play_condition.blockSignals(True)
-        self.cmb_play_condition.setCurrentIndex(0)
-        self.cmb_play_condition.blockSignals(False)
-        if cond and cond not in self.state.conditions:
-            self.state.conditions.append(cond)
-            self._append_play_log(f"Condition added: <b>{html.escape(cond)}</b>")
-            if cond in INCAPACITATING_CONDITIONS and (self.state.concentration_spell_id or "").strip():
-                cel = self.repo.get(self.state.concentration_spell_id)
-                cname = cel.name if cel else self.state.concentration_spell_id
-                self.state.concentration_spell_id = ""
-                self._append_play_log(
-                    f"Lost concentration on <b>{html.escape(cname)}</b> due to {html.escape(cond)}."
-                )
-            self._mark_dirty()
-            self._recalculate_and_refresh()
+        if cond_clean in self.state.conditions:
+            self._remove_play_condition(cond_clean)
+            return
+        self.state.conditions.append(cond_clean)
+        self._append_play_log(f"Condition added: <b>{html.escape(cond_clean)}</b>")
+        if cond_clean in INCAPACITATING_CONDITIONS and (self.state.concentration_spell_id or "").strip():
+            cel = self.repo.get(self.state.concentration_spell_id)
+            cname = cel.name if cel else self.state.concentration_spell_id
+            self.state.concentration_spell_id = ""
+            self._append_play_log(
+                f"Lost concentration on <b>{html.escape(cname)}</b> due to {html.escape(cond_clean)}."
+            )
+        self._mark_dirty()
+        self._recalculate_and_refresh()
 
     def _remove_play_condition(self, cond: str) -> None:
         if cond in self.state.conditions:

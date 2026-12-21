@@ -322,8 +322,7 @@ class V1019FeaturesTests(unittest.TestCase):
                 win._recalculate_and_refresh()
 
                 # Poisoned gives Disadvantage on skill checks & attacks (picks lower of 18, 5 -> 5)
-                idx_pois = win.cmb_play_condition.findData("Poisoned")
-                win.cmb_play_condition.setCurrentIndex(idx_pois)
+                win._toggle_play_condition("Poisoned")
                 self.assertIn("Poisoned", win.state.conditions)
                 res_chk = win._roll_and_log(
                     "Perception", "1d20+3", roll_kind="skill", ability="wisdom", rng=_FixedRng([18, 5])
@@ -339,8 +338,7 @@ class V1019FeaturesTests(unittest.TestCase):
                 self.assertEqual(res_dmg["total"], 5)
 
                 # Paralyzed breaks concentration, sets speed=0, and auto-fails STR/DEX saves
-                idx_para = win.cmb_play_condition.findData("Paralyzed")
-                win.cmb_play_condition.setCurrentIndex(idx_para)
+                win._toggle_play_condition("Paralyzed")
                 self.assertEqual(win.state.concentration_spell_id, "")
                 self.assertEqual(win.computed.speed, 0)
                 res_dex_save = win._roll_and_log(

@@ -49,9 +49,9 @@ class _NoWheelScrollFilter(QObject):
         self._app = parent if isinstance(parent, QApplication) else QApplication.instance()
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # type: ignore[override]
-        et = event.type()
-        if self._suspend_depth > 0 and et != _WHEEL_EVENT:
+        if self._suspend_depth > 0:
             return False
+        et = event.type()
         if et not in _HANDLED_EVENTS:
             return False
 

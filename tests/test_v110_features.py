@@ -549,6 +549,56 @@ class TestV110GuiIntegration(unittest.TestCase):
                 win.apply_theme("dark", persist=False)
                 self.assertEqual(win.notes_session_panel._theme, "dark")
                 self.assertEqual(win.play_session_notes_panel._theme, "dark")
+
+                # 12. Unified Conditions & Buffs menu + banner chips
+                from aurora_borealis.ui.tabs.play_buffs import BUILTIN_COMBAT_BUFFS, STANDARD_CONDITIONS
+
+                win.state.conditions = []
+                win.state.active_buffs = []
+                win.state.custom_buffs = [{"id": "cb_test", "name": "Frost Aura", "ac": 1, "active": False}]
+                win.state.concentration_spell_id = "ID_SPL_BLESS"
+                win._recalculate_and_refresh()
+                self.assertEqual(win.btn_play_buffs.text(), "Conditions")
+                self.assertTrue(win.play_buffs_banner.isHidden())
+
+                menu = win._build_play_conditions_menu()
+                action_texts = [a.text() for a in menu.actions() if a.text()]
+                for cond in STANDARD_CONDITIONS:
+                    self.assertIn(cond, action_texts)
+                for b in BUILTIN_COMBAT_BUFFS:
+                    self.assertIn(b["name"], action_texts)
+                self.assertIn("Frost Aura", action_texts)
+                self.assertIn("Add Custom Effect", action_texts)
+                menu.deleteLater()
+
+                win._toggle_play_condition("Prone")
+                win._toggle_play_buff("bless")
+                self.assertEqual(win.btn_play_buffs.text(), "Conditions (2)")
+                self.assertFalse(win.play_buffs_banner.isHidden())
+                self.assertEqual(win.play_buffs_chips_layout.count(), 3)  # 2 chips + stretch
+
+                menu2 = win._build_play_conditions_menu()
+                self.assertIn("Clear All Conditions && Buffs", [a.text() for a in menu2.actions()])
+                menu2.deleteLater()
+
+                win._toggle_play_condition("Stunned")
+                self.assertEqual(win.state.concentration_spell_id, "")
+                self.assertEqual(win.btn_play_buffs.text(), "Conditions (3)")
+
+                win._clear_all_play_conditions_and_buffs()
+                self.assertEqual(win.state.conditions, [])
+                self.assertEqual(win.state.active_buffs, [])
+                self.assertEqual(win.btn_play_buffs.text(), "Conditions")
+                self.assertTrue(win.play_buffs_banner.isHidden())
+
+                # 13. Perf guard: HP damage & repeated recalc preserve cached spellbook/inventory sigs
+                win._recalculate_and_refresh()
+                sp_sig_before = win._play_spellbook_sig
+                inv_sig_before = win._play_inv_sig
+                win.state.current_hp = max(1, win.computed.max_hp)
+                win._apply_play_damage(2)
+                self.assertEqual(win._play_spellbook_sig, sp_sig_before)
+                self.assertEqual(win._play_inv_sig, inv_sig_before)
             finally:
                 win._dirty = False
                 win.close()

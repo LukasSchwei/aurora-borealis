@@ -89,6 +89,8 @@ class CharacterSelectView(QWidget):
         self._ui_scale: float = 1.0
         self._last_cols: int = 4
         self._cards: list[QWidget] = []
+        self._card_cache: dict[tuple, QFrame] = {}
+        self._last_render_sig: Optional[tuple] = None
         self._folder_path: str = ""
         self._element_count: int = 0
         self._dup_count: int = 0
@@ -99,8 +101,27 @@ class CharacterSelectView(QWidget):
         self._resize_timer.timeout.connect(self._relayout_cards)
         self._build_ui()
 
+    def _clear_card_cache(self, keep_keys: Optional[set[tuple]] = None) -> None:
+        if keep_keys is None:
+            for card in self._card_cache.values():
+                card.hide()
+                card.setParent(None)
+                card.deleteLater()
+            self._card_cache.clear()
+        else:
+            stale = [k for k in self._card_cache if k not in keep_keys]
+            for k in stale:
+                card = self._card_cache.pop(k)
+                card.hide()
+                card.setParent(None)
+                card.deleteLater()
+        self._last_render_sig = None
+
     def set_theme(self, theme: str) -> None:
-        self._theme = "light" if str(theme).lower() == "light" else "dark"
+        next_theme = "light" if str(theme).lower() == "light" else "dark"
+        if next_theme != self._theme:
+            self._theme = next_theme
+            self._last_render_sig = None
         refresh_themed_icons(self, self._theme)
 
     def _build_ui(self) -> None:
@@ -330,7 +351,7 @@ class CharacterSelectView(QWidget):
         for btn in (self.btn_all, self.btn_fav, self.btn_comp):
             btn.style().unpolish(btn)
             btn.style().polish(btn)
-        refresh_themed_icons(self, self._theme)
+            refresh_themed_icons(btn, self._theme)
         self._render_cards()
 
     def set_ui_scale(self, scale: float) -> None:
@@ -338,6 +359,7 @@ class CharacterSelectView(QWidget):
         if abs(clamped - self._ui_scale) < 1e-4:
             return
         self._ui_scale = clamped
+        self._clear_card_cache()
         self._render_cards()
 
     def _card_size(self) -> int:
@@ -373,16 +395,6 @@ class CharacterSelectView(QWidget):
         self.grid_host.setUpdatesEnabled(True)
 
     def _render_cards(self) -> None:
-        self.grid_host.setUpdatesEnabled(False)
-        while self.grid.count():
-            item = self.grid.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-        self._cards.clear()
-
         q = self.txt_search.text().strip().lower()
         rs_filter = (self.cmb_filter_ruleset.currentData() or "").strip().lower()
         cls_filter = (self.cmb_filter_class.currentData() or "").strip().lower()
@@ -433,14 +445,66 @@ class CharacterSelectView(QWidget):
 
         card_sz = self._card_size()
         cols = self._compute_columns()
+        is_companion_filter = self._filter_mode == "comp" or rs_filter == "companion"
+
+        def _summary_key(s: CharacterSummary) -> tuple:
+            return (
+                str(s.path),
+                s.modified_ts,
+                bool(s.favorite),
+                s.name,
+                int(s.level),
+                s.class_name,
+                s.race,
+                s.ruleset,
+                (getattr(s, "campaign", "") or "").strip(),
+                s.portrait_path,
+                len(s.portrait_base64 or ""),
+                s.entry_kind,
+                card_sz,
+                self._theme,
+            )
+
+        filtered_keys = [_summary_key(s) for s in filtered]
+        render_sig = (tuple(filtered_keys), card_sz, cols, self._theme, is_companion_filter)
+        if render_sig == self._last_render_sig:
+            return
+        self._last_render_sig = render_sig
         self._last_cols = cols
+
+        valid_all_keys = {_summary_key(s) for s in self._summaries}
+        cached_widgets = set(self._card_cache.values())
+
+        self.grid_host.setUpdatesEnabled(False)
+        while self.grid.count():
+            item = self.grid.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                if w not in cached_widgets:
+                    w.deleteLater()
+        self._cards.clear()
+
+        # Prune stale cached cards no longer present in summaries
+        for stale_key in [k for k in self._card_cache if k not in valid_all_keys]:
+            stale_card = self._card_cache.pop(stale_key)
+            stale_card.hide()
+            stale_card.setParent(None)
+            stale_card.deleteLater()
+
         self.grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
 
-        for summary in filtered:
-            self._cards.append(self._make_card(summary, card_sz))
+        for summary, key in zip(filtered, filtered_keys):
+            card = self._card_cache.get(key)
+            if card is None:
+                card = self._make_card(summary, card_sz)
+                refit_buttons(card)
+                self._card_cache[key] = card
+            card.show()
+            self._cards.append(card)
 
         # Dashed "+" only card at the end (no text)
-        is_companion_filter = self._filter_mode == "comp" or rs_filter == "companion"
         new_btn = QPushButton("")
         new_btn.setObjectName("NewCharDashedCard")
         new_btn.setToolTip(
@@ -464,7 +528,6 @@ class CharacterSelectView(QWidget):
         for idx, card in enumerate(self._cards):
             r, c = divmod(idx, cols)
             self.grid.addWidget(card, r, c)
-        refit_buttons(self.grid_host)
         self.grid_host.setUpdatesEnabled(True)
 
     def _make_card(self, s: CharacterSummary, card_sz: int) -> QFrame:

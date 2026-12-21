@@ -523,10 +523,11 @@ class PlayingTabAndPerfTests(unittest.TestCase):
                 # Conditions & Inspiration
                 win.btn_play_inspiration.click()
                 self.assertTrue(win.state.heroic_inspiration)
-                idx_prone = win.cmb_play_condition.findData("Prone")
-                self.assertGreater(idx_prone, 0)
-                win.cmb_play_condition.setCurrentIndex(idx_prone)
+                self.assertFalse(hasattr(win, "cmb_play_condition"))
+                win._toggle_play_condition("Prone")
                 self.assertIn("Prone", win.state.conditions)
+                self.assertTrue(win.btn_play_buffs.text().startswith("Conditions ("))
+                self.assertFalse(win.play_buffs_banner.isHidden())
 
                 # Spellbook & Spell Tracking: Cantrip (0 slots), Ritual (0 slots), Leveled, Upcast, Pact, Concentration
                 self.assertTrue(win._cast_spell_by_id("ID_SPL_FIRE_BOLT"))

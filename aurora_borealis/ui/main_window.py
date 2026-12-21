@@ -169,11 +169,12 @@ class MainWindow(
         self._applied_scale = clamped_scale
         install_aurora_proxy_style(QApplication.instance(), self.config.theme)
         set_global_ui_scale(QApplication.instance(), clamped_scale)
-        apply_widget_stylesheet(self, get_stylesheet(self.config.theme, clamped_scale))
 
         self._build_shortcuts()
         with suspend_style_events(QApplication.instance()):
             self._build_screens()
+            apply_widget_stylesheet(self, get_stylesheet(self.config.theme, clamped_scale))
+            ensure_widgets_fit(self, include_buttons=False)
         self._sync_theme_views(self.config.theme)
         self.title_bar.set_scale_value(clamped_scale)
         self._rescale_fixed_widgets(clamped_scale)
@@ -306,7 +307,6 @@ class MainWindow(
         self.screen_stack.addWidget(self.companion_view)
         self.screen_stack.currentChanged.connect(self._sync_hub_tabs)
         self._sync_hub_tabs()
-        ensure_widgets_fit(self, include_buttons=False)
         self._update_status_summary()
         self._position_resize_grips()
 
@@ -323,11 +323,13 @@ class MainWindow(
         is_hub = any(cur is page for _btn, page in hub_map)
         self.hub_tab_bar.setVisible(is_hub)
         for btn, page in hub_map:
-            btn.setProperty("active", cur is page)
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-            refresh_themed_icons(btn, self.config.theme)
-            fit_button(btn)
+            want_active = cur is page
+            if bool(btn.property("active")) != want_active:
+                btn.setProperty("active", want_active)
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+                refresh_themed_icons(btn, self.config.theme)
+                fit_button(btn)
 
     def _on_homebrew_pack_saved(self, saved_path: Path) -> None:
         self.reload_repository()
@@ -356,8 +358,13 @@ class MainWindow(
         self._sync_dice_roller_theme(normalized)
         if hasattr(self, "_sync_playing_live_only"):
             self._play_buffs_sig = None
+            self._play_buffs_btn_sig = None
             self._play_custom_buffs_panel_sig = None
             self._play_cond_sig = None
+            self._play_inv_sig = None
+            self._play_actions_sig = None
+            self._play_spellbook_sig = None
+            self._play_left_sig = None
             self._sync_playing_live_only()
 
     def apply_theme(self, theme: str, persist: bool = True) -> None:
@@ -366,9 +373,10 @@ class MainWindow(
         set_aurora_proxy_theme(QApplication.instance(), normalized)
         self.setUpdatesEnabled(False)
         try:
-            apply_widget_stylesheet(self, get_stylesheet(normalized, self.config.ui_scale))
-            self._sync_theme_views(normalized)
-            refresh_spinbox_margins(self, self.config.ui_scale)
+            with suspend_style_events(QApplication.instance()):
+                apply_widget_stylesheet(self, get_stylesheet(normalized, self.config.ui_scale))
+                self._sync_theme_views(normalized)
+                refresh_spinbox_margins(self, self.config.ui_scale)
         finally:
             self.setUpdatesEnabled(True)
         if persist:
@@ -401,22 +409,23 @@ class MainWindow(
         set_global_ui_scale(QApplication.instance(), clamped)
         self.setUpdatesEnabled(False)
         try:
-            apply_widget_stylesheet(self, get_stylesheet(self.config.theme, clamped))
-            if hasattr(self, "title_bar"):
-                self.title_bar.set_scale_value(clamped)
-            self._rescale_fixed_widgets(clamped)
-            if hasattr(self, "select_view") and hasattr(self.select_view, "set_ui_scale"):
-                if self.screen_stack.currentWidget() is self.select_view:
-                    self.select_view.set_ui_scale(clamped)
-                    self._select_view_scale_dirty = False
-                else:
-                    self._select_view_scale_dirty = True
-            if hasattr(self, "settings_view"):
-                self.settings_view.sync_from_config(
-                    self.config,
-                    element_count=len(self.repo.by_id),
-                    dup_count=len(self.repo.duplicates),
-                )
+            with suspend_style_events(QApplication.instance()):
+                apply_widget_stylesheet(self, get_stylesheet(self.config.theme, clamped))
+                if hasattr(self, "title_bar"):
+                    self.title_bar.set_scale_value(clamped)
+                self._rescale_fixed_widgets(clamped)
+                if hasattr(self, "select_view") and hasattr(self.select_view, "set_ui_scale"):
+                    if self.screen_stack.currentWidget() is self.select_view:
+                        self.select_view.set_ui_scale(clamped)
+                        self._select_view_scale_dirty = False
+                    else:
+                        self._select_view_scale_dirty = True
+                if hasattr(self, "settings_view"):
+                    self.settings_view.sync_from_config(
+                        self.config,
+                        element_count=len(self.repo.by_id),
+                        dup_count=len(self.repo.duplicates),
+                    )
         finally:
             self.setUpdatesEnabled(True)
         if persist:
@@ -829,11 +838,13 @@ class MainWindow(
         if hasattr(self, "sidebar_panel"):
             self.sidebar_panel.setVisible(index != 10)
         for i, btn in enumerate(self.nav_buttons):
-            btn.setProperty("active", i == index)
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-            refresh_themed_icons(btn, self.config.theme)
-            fit_button(btn)
+            want_active = i == index
+            if bool(btn.property("active")) != want_active:
+                btn.setProperty("active", want_active)
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+                refresh_themed_icons(btn, self.config.theme)
+                fit_button(btn)
 
         saved_map = self._tab_scroll_positions.get(index)
         new_page = self.builder_tabs_stack.widget(index)

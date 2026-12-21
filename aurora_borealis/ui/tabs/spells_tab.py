@@ -260,24 +260,31 @@ class SpellsTabMixin:
         sc = self.computed.spellcasting
         cantrip_cnt, leveled_cnt, combined = self._spell_counts()
 
-        prev_filter = self.cmb_spell_caster.currentData() or "__eligible__"
-        self.cmb_spell_caster.blockSignals(True)
-        self.cmb_spell_caster.clear()
-        if sc and sc.casters:
-            self.cmb_spell_caster.addItem("Eligible Class / Subclass Spells", "__eligible__")
-            for caster in sc.casters:
-                sub_tag = f" ({caster.subclass_name})" if caster.subclass_name else ""
-                self.cmb_spell_caster.addItem(
-                    f"{caster.source_class_name}{sub_tag} List",
-                    f"caster::{caster.source_class_id}",
-                )
-            self.cmb_spell_caster.addItem("All Spells", "__all__")
-            idx = self.cmb_spell_caster.findData(prev_filter)
-            self.cmb_spell_caster.setCurrentIndex(idx if idx >= 0 else 0)
-        else:
-            self.cmb_spell_caster.addItem("All Spells", "__all__")
-            self.cmb_spell_caster.setCurrentIndex(0)
-        self.cmb_spell_caster.blockSignals(False)
+        caster_combo_sig = (
+            tuple((c.source_class_id, c.source_class_name, c.subclass_name) for c in sc.casters)
+            if (sc and sc.casters)
+            else None
+        )
+        if caster_combo_sig != getattr(self, "_spell_caster_combo_sig", "__unset__"):
+            self._spell_caster_combo_sig = caster_combo_sig
+            prev_filter = self.cmb_spell_caster.currentData() or "__eligible__"
+            self.cmb_spell_caster.blockSignals(True)
+            self.cmb_spell_caster.clear()
+            if sc and sc.casters:
+                self.cmb_spell_caster.addItem("Eligible Class / Subclass Spells", "__eligible__")
+                for caster in sc.casters:
+                    sub_tag = f" ({caster.subclass_name})" if caster.subclass_name else ""
+                    self.cmb_spell_caster.addItem(
+                        f"{caster.source_class_name}{sub_tag} List",
+                        f"caster::{caster.source_class_id}",
+                    )
+                self.cmb_spell_caster.addItem("All Spells", "__all__")
+                idx = self.cmb_spell_caster.findData(prev_filter)
+                self.cmb_spell_caster.setCurrentIndex(idx if idx >= 0 else 0)
+            else:
+                self.cmb_spell_caster.addItem("All Spells", "__all__")
+                self.cmb_spell_caster.setCurrentIndex(0)
+            self.cmb_spell_caster.blockSignals(False)
         self._refresh_spell_catalog()
 
         if sc:
@@ -422,6 +429,20 @@ class SpellsTabMixin:
             )
         else:
             row_entries.sort(key=lambda r: (r[2], r[3].lower()), reverse=reverse)
+
+        known_sig = (
+            tuple(
+                (sid, lvl_num, name_str, school, is_rit, is_conc, src_label, is_ap, is_pr)
+                for sid, _el, lvl_num, name_str, school, is_rit, is_conc, src_label, is_ap, is_pr in row_entries
+            ),
+            round(float(getattr(self.config, "ui_scale", 1.0)) * 100),
+            sort_col,
+            int(sort_order.value),
+            known_filter,
+        )
+        if known_sig == getattr(self, "_known_spells_table_sig", None):
+            return
+        self._known_spells_table_sig = known_sig
 
         prev_sel_row = self.tbl_spells.currentRow()
         prev_sel_sid = ""

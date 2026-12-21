@@ -788,9 +788,11 @@ class OverviewTabMixin:
 
     def _sync_overview_and_selectors(self) -> None:
         is_55e = self.state.ruleset == "5.5e"
-        self.tab_race.set_title("Species" if is_55e else "Race")
-        self.nav_buttons[1].setText("Species" if is_55e else "Race")
-        fit_button(self.nav_buttons[1])
+        race_label = "Species" if is_55e else "Race"
+        self.tab_race.set_title(race_label)
+        if self.nav_buttons[1].text() != race_label:
+            self.nav_buttons[1].setText(race_label)
+            fit_button(self.nav_buttons[1])
 
         self.bg_asi_group.setVisible(is_55e)
         self.rules_55e_group.setVisible(is_55e)
@@ -823,24 +825,31 @@ class OverviewTabMixin:
 
         bg_el = self.repo.get(self.state.background_id)
         allowed = get_55e_background_abilities(bg_el)
+        allowed_sig = tuple(allowed)
         self.lbl_bg_asi_allowed.setText(
             f"Allowed abilities: {', '.join(ABILITY_ABBR[a] for a in allowed)}"
         )
         self.cmb_asi_plus2.blockSignals(True)
         self.cmb_asi_plus1.blockSignals(True)
-        self.cmb_asi_plus2.clear()
-        self.cmb_asi_plus1.clear()
-        for ab in allowed:
-            self.cmb_asi_plus2.addItem(ab.capitalize(), ab)
-            self.cmb_asi_plus1.addItem(ab.capitalize(), ab)
+        if allowed_sig != getattr(self, "_bg_asi_allowed_sig", None):
+            self._bg_asi_allowed_sig = allowed_sig
+            self.cmb_asi_plus2.clear()
+            self.cmb_asi_plus1.clear()
+            for ab in allowed:
+                self.cmb_asi_plus2.addItem(ab.capitalize(), ab)
+                self.cmb_asi_plus1.addItem(ab.capitalize(), ab)
 
         is_111 = list(self.state.background_asi.values()).count(1) == 3
-        self.btn_asi_21.setObjectName("" if is_111 else "PrimaryBtn")
-        self.btn_asi_111.setObjectName("PrimaryBtn" if is_111 else "")
-        self.btn_asi_21.style().unpolish(self.btn_asi_21)
-        self.btn_asi_21.style().polish(self.btn_asi_21)
-        self.btn_asi_111.style().unpolish(self.btn_asi_111)
-        self.btn_asi_111.style().polish(self.btn_asi_111)
+        obj_21 = "" if is_111 else "PrimaryBtn"
+        obj_111 = "PrimaryBtn" if is_111 else ""
+        if self.btn_asi_21.objectName() != obj_21:
+            self.btn_asi_21.setObjectName(obj_21)
+            self.btn_asi_21.style().unpolish(self.btn_asi_21)
+            self.btn_asi_21.style().polish(self.btn_asi_21)
+        if self.btn_asi_111.objectName() != obj_111:
+            self.btn_asi_111.setObjectName(obj_111)
+            self.btn_asi_111.style().unpolish(self.btn_asi_111)
+            self.btn_asi_111.style().polish(self.btn_asi_111)
         self.cmb_asi_plus2.setEnabled(not is_111)
         self.cmb_asi_plus1.setEnabled(not is_111)
 
@@ -1083,6 +1092,25 @@ class OverviewTabMixin:
 
         if not is_rolled:
             return
+
+        hp_rows_sig = (
+            tuple(
+                (
+                    int(rd["level"]),
+                    str(rd["class_name"]),
+                    str(rd["hit_die"]),
+                    int(rd["hd_num"]),
+                    int(rd["roll"]),
+                    int(rd["con_mod"]),
+                    int(rd["total"]),
+                )
+                for rd in rows
+            ),
+            round(float(getattr(self.config, "ui_scale", 1.0)) * 100),
+        )
+        if hp_rows_sig == getattr(self, "_hp_rolls_table_sig", None):
+            return
+        self._hp_rolls_table_sig = hp_rows_sig
 
         clear_table_cell_widgets(self.tbl_hp_rolls, (3,))
         self.tbl_hp_rolls.setRowCount(0)
