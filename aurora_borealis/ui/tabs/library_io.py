@@ -102,7 +102,17 @@ class LibraryIOMixin(UpdaterMixin):
             self._redo_stack.clear()
         self._last_undo_snapshot = snap
 
-    def undo_character(self) -> bool:
+    def undo_character(self, from_shortcut: bool = False) -> bool:
+        if from_shortcut:
+            from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit
+
+            fw = QApplication.focusWidget()
+            if isinstance(fw, QLineEdit) and not fw.isReadOnly() and fw.isUndoAvailable():
+                fw.undo()
+                return True
+            if isinstance(fw, QPlainTextEdit) and not fw.isReadOnly() and fw.document().isUndoAvailable():
+                fw.undo()
+                return True
         if self._undo_timer.isActive():
             self._undo_timer.stop()
             self._commit_undo_snapshot()
@@ -128,7 +138,17 @@ class LibraryIOMixin(UpdaterMixin):
         self.statusBar().showMessage("Undid last change")
         return True
 
-    def redo_character(self) -> bool:
+    def redo_character(self, from_shortcut: bool = False) -> bool:
+        if from_shortcut:
+            from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit
+
+            fw = QApplication.focusWidget()
+            if isinstance(fw, QLineEdit) and not fw.isReadOnly() and fw.isRedoAvailable():
+                fw.redo()
+                return True
+            if isinstance(fw, QPlainTextEdit) and not fw.isReadOnly() and fw.document().isRedoAvailable():
+                fw.redo()
+                return True
         if not self._redo_stack:
             return False
         try:
@@ -165,6 +185,7 @@ class LibraryIOMixin(UpdaterMixin):
         self._redo_stack: list[bytes] = []
         self._last_undo_snapshot: Optional[bytes] = None
         self._in_undo_redo: bool = False
+        self._library_dirty: bool = False
 
     def _set_save_status(self, status: str, label: Optional[str] = None) -> None:
         if not hasattr(self, "btn_save"):
@@ -516,6 +537,8 @@ class LibraryIOMixin(UpdaterMixin):
                 self.state.companions[idx] = self.companion_view.comp.to_dict()
                 self._mark_dirty()
                 self._sync_companions_tab()
+                if hasattr(self, "_sync_playing_companions_tab"):
+                    self._sync_playing_companions_tab()
         self.refresh_library()
 
     def _on_companion_back(self) -> None:
@@ -526,6 +549,8 @@ class LibraryIOMixin(UpdaterMixin):
                 self.state.companions[idx] = self.companion_view.comp.to_dict()
                 self._mark_dirty()
                 self._sync_companions_tab()
+                if hasattr(self, "_sync_playing_companions_tab"):
+                    self._sync_playing_companions_tab()
             self.show_builder()
             return
         self.show_character_select()
@@ -626,7 +651,11 @@ class LibraryIOMixin(UpdaterMixin):
             save_dnd5e(self.state, self.repo, self.computed, target_file)
             self.current_file = target_file
             self._dirty = False
-            self.refresh_library()
+            if silent and self.screen_stack.currentWidget() is not self.select_view:
+                self._library_dirty = True
+            else:
+                self._library_dirty = False
+                self.refresh_library()
             if silent:
                 self._set_save_status("saved", "Auto-saved")
                 self.statusBar().showMessage(f"Auto-saved {self.current_file}")

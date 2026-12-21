@@ -4064,8 +4064,14 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
                 parts.append("Beast Traits: " + ", ".join(ws["traits"]))
         if c.senses:
             parts.append("Senses: " + ", ".join(f"{k.title()} {v} ft" for k, v in c.senses.items()))
-        if c.damage_resistances:
-            parts.append("Resistances: " + ", ".join(c.damage_resistances))
+        buff_res = compute_active_buff_modifiers(self.state, c, self.repo)["resistances"]
+        all_res = list(c.damage_resistances)
+        existing_low = {r.strip().lower() for r in all_res}
+        for rname in buff_res:
+            if rname.strip().lower() not in existing_low:
+                all_res.append(f"{rname} (Buff)")
+        if all_res:
+            parts.append("Resistances: " + ", ".join(all_res))
         if c.damage_immunities:
             parts.append("Immunities: " + ", ".join(c.damage_immunities))
         if c.condition_immunities:
@@ -4119,27 +4125,32 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         saves_map = ws["saving_throws"] if ws is not None else self.computed.saving_throws
         sv = saves_map.get("constitution")
         con_bonus = sv.bonus if sv is not None else 0
-        res = self._roll_and_log(
-            f"Concentration Save — {spell_name} (DC {dc})",
-            f"1d20{_fmt_mod(con_bonus)}",
-            roll_kind="save",
-            ability="constitution",
-            rng=rng,
-        )
-        if res is not None:
-            if res.get("auto_fail") or int(res.get("total", 0)) < dc:
+
+        def _handle_conc_result(r: dict) -> None:
+            if r.get("auto_fail") or int(r.get("total", 0)) < dc:
                 self.state.concentration_spell_id = ""
-                rolled_txt = res.get("display_total", res["total"])
+                rolled_txt = r.get("display_total", r["total"])
                 self._append_play_log(
                     f"<b style='color:#f87171;'>Concentration lost</b> on <b>{html.escape(spell_name)}</b> "
                     f"(rolled {rolled_txt} vs DC {dc})."
                 )
             else:
+                self.state.concentration_spell_id = conc_sid
                 self._append_play_log(
                     f"Maintained concentration on <b>{html.escape(spell_name)}</b> "
-                    f"(rolled {res['total']} vs DC {dc})."
+                    f"(rolled {r['total']} vs DC {dc})."
                 )
-        return res
+            self._mark_dirty()
+            self._sync_playing_live_only()
+
+        return self._roll_and_log(
+            f"Concentration Save — {spell_name} (DC {dc})",
+            f"1d20{_fmt_mod(con_bonus)}",
+            roll_kind="save",
+            ability="constitution",
+            on_result=_handle_conc_result,
+            rng=rng,
+        )
 
     def _apply_play_damage(self, amount: int, *, rng: Optional[random.Random] = None) -> None:
         dmg = max(0, int(amount))
@@ -4873,59 +4884,67 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
         roll_kind: str = "custom",
         ability: str = "",
         is_melee: bool = False,
+        apply_player_mods: bool = True,
+        override_conditions: Optional[list[str]] = None,
+        on_result: Optional[Callable[[dict], None]] = None,
         rng: Optional[random.Random] = None,
     ) -> Optional[dict]:
         notes: list[str] = []
-        buff_mods = compute_active_buff_modifiers(self.state, self.computed, self.repo)
         effective_expr = expr
         buff_adv = False
-        if roll_kind == "attack":
-            if buff_mods["attack_bonus"] or buff_mods["attack_dice"]:
-                effective_expr = _append_bonus_to_expr(
-                    effective_expr, buff_mods["attack_bonus"], buff_mods["attack_dice"]
+        if apply_player_mods:
+            buff_mods = compute_active_buff_modifiers(self.state, self.computed, self.repo)
+            if roll_kind == "attack":
+                if buff_mods["attack_bonus"] or buff_mods["attack_dice"]:
+                    effective_expr = _append_bonus_to_expr(
+                        effective_expr, buff_mods["attack_bonus"], buff_mods["attack_dice"]
+                    )
+                    notes.append("Buffs: Attack mod")
+                if buff_mods["adv_attacks"]:
+                    buff_adv = True
+                    notes.append("Reckless Attack (Adv)")
+            elif roll_kind == "damage":
+                dmg_flat = int(buff_mods["damage_bonus"]) + (
+                    int(buff_mods["melee_damage_bonus"]) if is_melee else 0
                 )
-                notes.append("Buffs: Attack mod")
-            if buff_mods["adv_attacks"]:
-                buff_adv = True
-                notes.append("Reckless Attack (Adv)")
-        elif roll_kind == "damage":
-            dmg_flat = int(buff_mods["damage_bonus"]) + (
-                int(buff_mods["melee_damage_bonus"]) if is_melee else 0
-            )
-            if dmg_flat or buff_mods["damage_dice"]:
-                effective_expr = _append_bonus_to_expr(
-                    effective_expr, dmg_flat, buff_mods["damage_dice"]
-                )
-                notes.append("Buffs: Damage mod")
-        elif roll_kind == "save":
-            if buff_mods["save_bonus"] or buff_mods["save_dice"]:
-                effective_expr = _append_bonus_to_expr(
-                    effective_expr, buff_mods["save_bonus"], buff_mods["save_dice"]
-                )
-                notes.append("Buffs: Save mod")
-            if ability == "strength" and buff_mods["adv_str_saves"]:
-                buff_adv = True
-                notes.append("Rage (Adv STR Save)")
-            if ability == "dexterity" and buff_mods["adv_dex_saves"]:
-                buff_adv = True
-                notes.append("Haste (Adv DEX Save)")
-        elif roll_kind in ("ability_check", "skill"):
-            if buff_mods["check_bonus"] or buff_mods["check_dice"]:
-                effective_expr = _append_bonus_to_expr(
-                    effective_expr, buff_mods["check_bonus"], buff_mods["check_dice"]
-                )
-                notes.append("Buffs: Check mod")
-            if ability == "strength" and buff_mods["adv_str_checks"]:
-                buff_adv = True
-                notes.append("Rage (Adv STR Check)")
+                if dmg_flat or buff_mods["damage_dice"]:
+                    effective_expr = _append_bonus_to_expr(
+                        effective_expr, dmg_flat, buff_mods["damage_dice"]
+                    )
+                    notes.append("Buffs: Damage mod")
+            elif roll_kind == "save":
+                if buff_mods["save_bonus"] or buff_mods["save_dice"]:
+                    effective_expr = _append_bonus_to_expr(
+                        effective_expr, buff_mods["save_bonus"], buff_mods["save_dice"]
+                    )
+                    notes.append("Buffs: Save mod")
+                if ability == "strength" and buff_mods["adv_str_saves"]:
+                    buff_adv = True
+                    notes.append("Rage (Adv STR Save)")
+                if ability == "dexterity" and buff_mods["adv_dex_saves"]:
+                    buff_adv = True
+                    notes.append("Haste (Adv DEX Save)")
+            elif roll_kind in ("ability_check", "skill"):
+                if buff_mods["check_bonus"] or buff_mods["check_dice"]:
+                    effective_expr = _append_bonus_to_expr(
+                        effective_expr, buff_mods["check_bonus"], buff_mods["check_dice"]
+                    )
+                    notes.append("Buffs: Check mod")
+                if ability == "strength" and buff_mods["adv_str_checks"]:
+                    buff_adv = True
+                    notes.append("Rage (Adv STR Check)")
 
         if ignore_adv or roll_kind == "damage":
             effective_mode = "normal"
         else:
             mod_info = evaluate_roll_modifiers(
                 ruleset=self.state.ruleset,
-                exhaustion_level=self.state.exhaustion_level,
-                conditions=self.state.conditions,
+                exhaustion_level=self.state.exhaustion_level if apply_player_mods else 0,
+                conditions=(
+                    self.state.conditions
+                    if (apply_player_mods and override_conditions is None)
+                    else list(override_conditions or [])
+                ),
                 roll_kind=roll_kind,
                 ability=ability,
                 manual_mode=self._play_roll_mode,
@@ -4950,12 +4969,22 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
                     f"<b>{html.escape(label)}</b> → <b style='color:#f87171;'>AUTO-FAIL</b> "
                     f"<span style='color:#9aa0a6;'>{html.escape(note_txt)}</span>"
                 )
+                if on_result is not None:
+                    on_result(res)
                 if hasattr(self, "play_roll_popup"):
                     self.play_roll_popup.show_roll(
                         label,
                         res,
                         on_reroll=lambda: self._roll_and_log(
-                            label, expr, ignore_adv=ignore_adv, roll_kind=roll_kind, ability=ability, is_melee=is_melee
+                            label,
+                            expr,
+                            ignore_adv=ignore_adv,
+                            roll_kind=roll_kind,
+                            ability=ability,
+                            is_melee=is_melee,
+                            apply_player_mods=apply_player_mods,
+                            override_conditions=override_conditions,
+                            on_result=on_result,
                         ),
                     )
                 return res
@@ -4991,6 +5020,8 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
             f"<b>{html.escape(label)}</b> ({html.escape(res['expression'])}) → "
             f"<b>{shown_total}</b> <span style='color:#9aa0a6;'>{html.escape(str(shown_detail))}</span>{nat}{note_html}"
         )
+        if on_result is not None:
+            on_result(res)
         if hasattr(self, "play_roll_popup"):
             def _do_insp_reroll() -> None:
                 if int(self.state.heroic_inspiration or 0) <= 0:
@@ -5000,7 +5031,15 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
                     f"Spent 1 Inspiration to re-roll <b>{html.escape(label)}</b>."
                 )
                 self._roll_and_log(
-                    label, expr, ignore_adv=ignore_adv, roll_kind=roll_kind, ability=ability
+                    label,
+                    expr,
+                    ignore_adv=ignore_adv,
+                    roll_kind=roll_kind,
+                    ability=ability,
+                    is_melee=is_melee,
+                    apply_player_mods=apply_player_mods,
+                    override_conditions=override_conditions,
+                    on_result=on_result,
                 )
 
             has_insp = int(self.state.heroic_inspiration or 0) > 0
@@ -5008,7 +5047,15 @@ class PlayingTabMixin(PlayCompanionsMixin, PlayBuffsMixin, PlaySessionNotesMixin
                 label,
                 res,
                 on_reroll=lambda: self._roll_and_log(
-                    label, expr, ignore_adv=ignore_adv, roll_kind=roll_kind, ability=ability
+                    label,
+                    expr,
+                    ignore_adv=ignore_adv,
+                    roll_kind=roll_kind,
+                    ability=ability,
+                    is_melee=is_melee,
+                    apply_player_mods=apply_player_mods,
+                    override_conditions=override_conditions,
+                    on_result=on_result,
                 ),
                 on_insp_reroll=_do_insp_reroll if has_insp else None,
             )

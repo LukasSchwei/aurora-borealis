@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from ...companions import (
     CompanionState,
+    _resolve_companion_pb_expr,
     compute_companion_stats,
     render_companion_sheet_html,
 )
@@ -364,9 +365,12 @@ class PlayCompanionsMixin:
         clear_table_cell_widgets(self.tbl_play_comp_actions, (1, 2))
         self.tbl_play_comp_actions.setRowCount(len(comp.actions))
         row_h = 30
+        comp_pb = int(stats["proficiency"])
+        comp_sp_atk = int(comp.owner_spell_attack)
+        comp_conds = list(comp.conditions)
         for r_idx, act in enumerate(comp.actions):
             self.tbl_play_comp_actions.setItem(r_idx, 0, QTableWidgetItem(act.name or "Action"))
-            atk_txt = str(act.attack_bonus or "").strip()
+            atk_txt = _resolve_companion_pb_expr(str(act.attack_bonus or "").strip(), comp_pb, comp_sp_atk)
             if atk_txt:
                 m_atk = re.search(r"([+-]?\d+)", atk_txt)
                 btn_atk = QPushButton(atk_txt)
@@ -374,8 +378,12 @@ class PlayCompanionsMixin:
                 if m_atk:
                     ab_val = int(m_atk.group(1))
                     btn_atk.clicked.connect(
-                        lambda _=False, cn=comp.name, an=act.name, bv=ab_val: self._roll_and_log(
-                            f"{cn}: {an} Attack", f"1d20{_fmt_mod(bv)}", roll_kind="attack"
+                        lambda _=False, cn=comp.name, an=act.name, bv=ab_val, cc=comp_conds: self._roll_and_log(
+                            f"{cn}: {an} Attack",
+                            f"1d20{_fmt_mod(bv)}",
+                            roll_kind="attack",
+                            apply_player_mods=False,
+                            override_conditions=cc,
                         )
                     )
                 else:
@@ -388,16 +396,21 @@ class PlayCompanionsMixin:
                 dash.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.tbl_play_comp_actions.setItem(r_idx, 1, dash)
 
-            dmg_txt = str(act.damage or "").strip()
+            dmg_txt = _resolve_companion_pb_expr(str(act.damage or "").strip(), comp_pb, comp_sp_atk)
             if dmg_txt:
-                m_dmg = re.search(r"(\d+d\d+(?:\s*[+-]\s*\d+)?)", dmg_txt, re.IGNORECASE)
+                m_dmg = re.search(r"(\d+d\d+(?:\s*[+-]\s*\d+)*)", dmg_txt, re.IGNORECASE)
                 btn_dmg = QPushButton(dmg_txt)
                 btn_dmg.setObjectName("PlayTableDmgBtn")
                 if m_dmg:
                     expr = m_dmg.group(1).replace(" ", "")
                     btn_dmg.clicked.connect(
-                        lambda _=False, cn=comp.name, an=act.name, ex=expr: self._roll_and_log(
-                            f"{cn}: {an} Damage", ex, ignore_adv=True, roll_kind="damage"
+                        lambda _=False, cn=comp.name, an=act.name, ex=expr, cc=comp_conds: self._roll_and_log(
+                            f"{cn}: {an} Damage",
+                            ex,
+                            ignore_adv=True,
+                            roll_kind="damage",
+                            apply_player_mods=False,
+                            override_conditions=cc,
                         )
                     )
                 else:
@@ -423,6 +436,8 @@ class PlayCompanionsMixin:
         self.state.companions[idx]["temp_hp"] = max(0, int(value))
         self._mark_dirty()
         self._render_play_companion_detail(idx)
+        if hasattr(self, "_sync_companions_tab"):
+            self._sync_companions_tab()
 
     def _apply_play_comp_damage(self, amount: int) -> None:
         idx = self._selected_play_companion_index()
@@ -447,6 +462,8 @@ class PlayCompanionsMixin:
         )
         self._mark_dirty()
         self._sync_playing_companions_tab()
+        if hasattr(self, "_sync_companions_tab"):
+            self._sync_companions_tab()
 
     def _apply_play_comp_heal(self, amount: int) -> None:
         idx = self._selected_play_companion_index()
@@ -465,6 +482,8 @@ class PlayCompanionsMixin:
         )
         self._mark_dirty()
         self._sync_playing_companions_tab()
+        if hasattr(self, "_sync_companions_tab"):
+            self._sync_companions_tab()
 
     def _restore_play_comp_full_hp(self) -> None:
         idx = self._selected_play_companion_index()
@@ -480,6 +499,8 @@ class PlayCompanionsMixin:
         )
         self._mark_dirty()
         self._sync_playing_companions_tab()
+        if hasattr(self, "_sync_companions_tab"):
+            self._sync_companions_tab()
 
     def _on_play_comp_add_condition(self, combo_idx: int) -> None:
         if self._updating or combo_idx <= 0:
@@ -501,6 +522,8 @@ class PlayCompanionsMixin:
             )
             self._mark_dirty()
             self._render_play_companion_detail(idx)
+            if hasattr(self, "_sync_companions_tab"):
+                self._sync_companions_tab()
 
     def _remove_play_comp_condition(self, cname: str) -> None:
         idx = self._selected_play_companion_index()
@@ -510,6 +533,8 @@ class PlayCompanionsMixin:
         self.state.companions[idx]["conditions"] = conds
         self._mark_dirty()
         self._render_play_companion_detail(idx)
+        if hasattr(self, "_sync_companions_tab"):
+            self._sync_companions_tab()
 
     def _roll_play_comp_initiative(self) -> None:
         idx = self._selected_play_companion_index()
@@ -523,6 +548,8 @@ class PlayCompanionsMixin:
             f"1d20{_fmt_mod(dex_mod)}",
             roll_kind="initiative",
             ability="dexterity",
+            apply_player_mods=False,
+            override_conditions=list(comp.conditions),
         )
 
     def _roll_play_comp_save(self, ability: str) -> None:
@@ -537,4 +564,6 @@ class PlayCompanionsMixin:
             f"1d20{_fmt_mod(sv)}",
             roll_kind="save",
             ability=ability,
+            apply_player_mods=False,
+            override_conditions=list(comp.conditions),
         )

@@ -208,9 +208,9 @@ class MainWindow(
             ("Ctrl+N", self.new_character_with_dialog), ("Ctrl+O", self.open_dialog),
             ("Ctrl+S", self.save_character), ("Ctrl+Shift+S", self.save_character_as),
             ("Ctrl+P", self.export_pdf_dialog),
-            ("Ctrl+Z", self.undo_character),
-            ("Ctrl+Y", self.redo_character),
-            ("Ctrl+Shift+Z", self.redo_character),
+            ("Ctrl+Z", lambda: self.undo_character(from_shortcut=True)),
+            ("Ctrl+Y", lambda: self.redo_character(from_shortcut=True)),
+            ("Ctrl+Shift+Z", lambda: self.redo_character(from_shortcut=True)),
         ]
         for seq, slot in shortcuts:
             act = QAction(self)
@@ -346,12 +346,19 @@ class MainWindow(
             getattr(self, "homebrew_view", None),
             getattr(self, "settings_view", None),
             getattr(self, "companion_view", None),
+            getattr(self, "notes_session_panel", None),
+            getattr(self, "play_session_notes_panel", None),
         ):
             if view is not None and hasattr(view, "set_theme"):
                 view.set_theme(normalized)
         for panel in self.findChildren(ChoiceCatalogPanel):
             panel.set_theme(normalized)
         self._sync_dice_roller_theme(normalized)
+        if hasattr(self, "_sync_playing_live_only"):
+            self._play_buffs_sig = None
+            self._play_custom_buffs_panel_sig = None
+            self._play_cond_sig = None
+            self._sync_playing_live_only()
 
     def apply_theme(self, theme: str, persist: bool = True) -> None:
         normalized = "light" if str(theme).lower() == "light" else "dark"
@@ -521,6 +528,7 @@ class MainWindow(
     def show_character_select(self) -> None:
         if not self.confirm_leave_character():
             return
+        self._library_dirty = False
         self.refresh_library()
         if self._select_view_scale_dirty and hasattr(self.select_view, "set_ui_scale"):
             self.select_view.set_ui_scale(self.config.ui_scale)

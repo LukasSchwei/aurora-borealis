@@ -124,6 +124,8 @@ class CompanionsTabMixin:
         self.state.companions.append(comp.to_dict())
         self._mark_dirty()
         self._sync_companions_tab()
+        if hasattr(self, "_sync_playing_companions_tab"):
+            self._sync_playing_companions_tab()
 
     def _import_companion_to_character(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -139,6 +141,8 @@ class CompanionsTabMixin:
             self.state.companions.append(comp.to_dict())
             self._mark_dirty()
             self._sync_companions_tab()
+            if hasattr(self, "_sync_playing_companions_tab"):
+                self._sync_playing_companions_tab()
         except Exception as exc:
             QMessageBox.warning(self, "Import Companion Failed", str(exc))
 
@@ -198,3 +202,5 @@ class CompanionsTabMixin:
             self.state.companions.pop(row)
             self._mark_dirty()
             self._sync_companions_tab()
+            if hasattr(self, "_sync_playing_companions_tab"):
+                self._sync_playing_companions_tab()

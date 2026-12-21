@@ -261,6 +261,8 @@ class SettingsView(QWidget):
         self.btn_rates_dec.clicked.connect(
             lambda: self._apply_currency_preset({"cp_per_sp": 100, "sp_per_gp": 100, "ep_per_gp": 2, "gp_per_pp": 100})
         )
+        fit_button(self.btn_rates_std)
+        fit_button(self.btn_rates_dec)
         cur_hdr.addWidget(self.btn_rates_std)
         cur_hdr.addWidget(self.btn_rates_dec)
         cur_l.addLayout(cur_hdr)

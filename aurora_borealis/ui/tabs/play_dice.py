@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...models import ABILITIES, ComputedCharacter
+from ...models import ABILITIES, ABILITY_ABBR, ComputedCharacter
 from ...paths import get_assets_dir
 from ..icons import apply_button_icon, svg_pixmap
 from ..ui_helpers import ensure_widgets_fit, fit_button
@@ -113,8 +113,7 @@ def roll_dice_expression(
     roll_mode = mode if mode in ("normal", "adv", "dis") else "normal"
     is_single_d20 = (
         roll_mode in ("adv", "dis")
-        and sum(cnt for _s, cnt, sd in terms if sd > 0) == 1
-        and any(sd == 20 for _s, _cnt, sd in terms)
+        and sum(cnt for _s, cnt, sd in terms if sd == 20) == 1
     )
 
     detail_parts: list[str] = []
@@ -126,7 +125,7 @@ def roll_dice_expression(
     nat_tag = ""
 
     if is_single_d20:
-        for sign, cnt, sd in terms:
+        for idx, (sign, cnt, sd) in enumerate(terms):
             if sd == 20 and cnt == 1:
                 r1 = gen.randint(1, 20)
                 r2 = gen.randint(1, 20)
@@ -142,6 +141,12 @@ def roll_dice_expression(
                     nat_tag = "Nat 20!"
                 elif chosen == 1:
                     nat_tag = "Nat 1!"
+            elif sd > 0:
+                rolls = [gen.randint(1, sd) for _ in range(cnt)]
+                sub = sum(rolls)
+                total += sign * sub
+                prefix = "" if (idx == 0 and sign > 0) else ("+" if sign > 0 else "-")
+                detail_parts.append(f"{prefix}{rolls}")
             else:
                 flat = -sd
                 total += sign * flat

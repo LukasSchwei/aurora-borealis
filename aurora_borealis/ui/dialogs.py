@@ -1470,6 +1470,7 @@ class CurrencyConverterDialog(QDialog):
         if ok:
             self._currency = new_cur
             self._refresh_balances()
+            self._update_preview()
 
     def _do_consolidate(self) -> None:
         self._currency = self._consolidate(
@@ -1478,6 +1479,7 @@ class CurrencyConverterDialog(QDialog):
             keep_ep=self.chk_keep_ep.isChecked(),
         )
         self._refresh_balances()
+        self._update_preview()
         self.lbl_status.setText("Consolidated coins into larger denominations.")
 
     def updated_currency(self) -> dict[str, int]:

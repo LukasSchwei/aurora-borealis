@@ -267,6 +267,7 @@ class EquipmentTabMixin:
         self.btn_sell_inventory = QPushButton("Sell (50%)")
         self.btn_sell_inventory.setToolTip("Sell 1 unit of selected item for 50% of its catalog cost")
         self.btn_sell_inventory.clicked.connect(self._sell_selected_inventory)
+        fit_button(self.btn_sell_inventory)
         btn_rem_eq = QPushButton("Remove Selected Item")
         btn_rem_eq.setObjectName("DangerBtn")
         btn_rem_eq.clicked.connect(self._remove_selected_inventory)

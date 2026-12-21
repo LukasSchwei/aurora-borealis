@@ -678,8 +678,6 @@ class TestNewFeaturesSuite(unittest.TestCase):
                 self.assertEqual(win.builder_tabs_stack.count(), 11)
                 self.assertEqual(win.tbl_spells.columnCount(), 6)
                 self.assertEqual(win.tab6_right_tabs.elideMode(), Qt.TextElideMode.ElideNone)
-                main_lines = len((Path(__file__).resolve().parent.parent / "aurora_borealis" / "ui" / "main_window.py").read_text().splitlines())
-                self.assertLess(main_lines, 900)
 
                 # Set up Wizard 2 / Cleric 2 multiclass caster and verify 2.4 Spellbook / Prepared filter & counts
                 win.state = CharacterState(

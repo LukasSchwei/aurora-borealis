@@ -41,10 +41,11 @@ from aurora_borealis.homebrew import (
 )
 from aurora_borealis.library import scan_characters_folder
 from aurora_borealis.loader import ContentRepository
-from aurora_borealis.models import CharacterState, ClassLevel, InventoryItem
+from aurora_borealis.models import CharacterState, ClassLevel, ComputedCharacter, InventoryItem, SpellcastingSummary
 from aurora_borealis.persistence import load_dnd5e, save_dnd5e
 from aurora_borealis.ui.main_window import MainWindow
 from aurora_borealis.ui.tabs.play_buffs import compute_active_buff_modifiers
+from aurora_borealis.ui.tabs.play_dice import _resolve_textual_dice_bonus, roll_dice_expression
 
 
 def _get_app() -> QApplication:
@@ -343,6 +344,37 @@ class TestV110CoreFeatures(unittest.TestCase):
             for s in summaries:
                 self.assertEqual(s.campaign, "Icewind Dale")
 
+    def test_dice_adv_dis_with_bonus_dice_and_abbrev_spellcasting(self) -> None:
+        res_adv = roll_dice_expression("1d20+5+1d4", mode="adv", rng=FixedRng([4, 17, 3]))
+        self.assertEqual(res_adv["raw_d20"], 17)
+        self.assertEqual(res_adv["total"], 25)  # 17 + 5 + 3
+        self.assertIn("[Adv: 4, 17 → 17]", res_adv["detail"])
+        self.assertIn("+[3]", res_adv["detail"])
+
+        res_dis = roll_dice_expression("1d20+5+1d4", mode="dis", rng=FixedRng([4, 17, 2]))
+        self.assertEqual(res_dis["raw_d20"], 4)
+        self.assertEqual(res_dis["total"], 11)  # 4 + 5 + 2
+        self.assertIn("[Dis: 4, 17 → 4]", res_dis["detail"])
+
+        from types import SimpleNamespace
+
+        comp_char = SimpleNamespace(
+            ability_modifiers={"intelligence": 4, "wisdom": 2, "charisma": 1},
+            proficiency_bonus=2,
+            total_level=1,
+            spellcasting=SpellcastingSummary(
+                caster_name="Wizard",
+                ability="INT",
+                ability_mod=4,
+                save_dc=14,
+                attack_bonus=6,
+                prepare=True,
+                spell_list="Wizard",
+            ),
+        )
+        bonus = _resolve_textual_dice_bonus("+ your spellcasting ability modifier", comp_char)
+        self.assertEqual(bonus, 4)
+
 
 class TestV110GuiIntegration(unittest.TestCase):
     def test_playing_concentration_buffs_companions_undo_and_filters(self) -> None:
@@ -386,9 +418,21 @@ class TestV110GuiIntegration(unittest.TestCase):
                 win._apply_play_damage(10, rng=FixedRng([18]))
                 self.assertEqual(win.state.concentration_spell_id, "ID_SPELL_BLESS")
 
-                # Low roll drops concentration
+                # Low roll drops concentration; Inspiration reroll passing restores it
+                win.state.heroic_inspiration = 1
                 win._apply_play_damage(10, rng=FixedRng([1]))
                 self.assertEqual(win.state.concentration_spell_id, "")
+                cb_reroll = getattr(win.play_roll_popup, "_insp_reroll_cb", None)
+                self.assertIsNotNone(cb_reroll)
+                # Verify callback restores concentration when a passing result comes back
+                orig_roll_fn = win._roll_and_log
+                win._roll_and_log = lambda *args, **kwargs: orig_roll_fn(*args, rng=FixedRng([18]), **kwargs)
+                try:
+                    cb_reroll()
+                finally:
+                    win._roll_and_log = orig_roll_fn
+                self.assertEqual(win.state.concentration_spell_id, "ID_SPELL_BLESS")
+                self.assertEqual(win.state.heroic_inspiration, 0)
 
                 # 2. Combat buffs affect AC, speed, and rolls
                 base_ac = int(win.play_vital_vals["ac"].text())
@@ -436,6 +480,75 @@ class TestV110GuiIntegration(unittest.TestCase):
                 win.refresh_library()
                 cidx = win.select_view.cmb_filter_campaign.findData("curse of strahd")
                 self.assertGreater(cidx, 0)
+
+                # 7. Rage resistances appear in Playing -> Features defenses label
+                self.assertIn("Bludgeoning (Buff)", win.lbl_play_defenses.text())
+
+                # 8. Scaling Companion resolves PB/Spell Attack & isolates rolls from player buffs
+                win.state.active_buffs = ["rage", "gwm_ss", "bless"]
+                scaling_comp = CompanionState(
+                    name="Primal Beast",
+                    companion_type="Primal Companion",
+                    owner_proficiency=4,
+                    owner_spell_attack=8,
+                    scale_with_owner=True,
+                    ac=13,
+                    max_hp=30,
+                    current_hp=30,
+                    actions=[CompanionAction("Maul", "Spell Attack", "1d8 + 2 + PB", "Force")],
+                )
+                win.state.companions = [scaling_comp.to_dict()]
+                win._sync_playing_companions_tab()
+                win._render_play_companion_detail(0)
+                atk_btn = win.tbl_play_comp_actions.cellWidget(0, 1)
+                dmg_btn = win.tbl_play_comp_actions.cellWidget(0, 2)
+                self.assertIsNotNone(atk_btn)
+                self.assertIsNotNone(dmg_btn)
+                self.assertEqual(atk_btn.text(), "+8")
+                self.assertEqual(dmg_btn.text(), "1d8 + 6")
+
+                # Companion roll must NOT inherit player's Rage (+3), Power Attack (-5/+10), or Bless (+1d4)
+                comp_res = win._roll_and_log(
+                    "Primal Beast: Maul Damage",
+                    "1d8+2+4",
+                    ignore_adv=True,
+                    roll_kind="damage",
+                    apply_player_mods=False,
+                    rng=FixedRng([5]),
+                )
+                self.assertIsNotNone(comp_res)
+                self.assertEqual(comp_res["total"], 11)  # 5 + 2 + 4 only
+
+                # 9. CompanionsTabMixin syncs Playing -> Companions tab visibility
+                win.lst_char_companions.setCurrentRow(0)
+                win._remove_selected_companion()
+                self.assertEqual(win.play_right_tabs.indexOf(win._play_companions_tab_widget), -1)
+                win._add_companion_from_template()
+                self.assertGreaterEqual(win.play_right_tabs.indexOf(win._play_companions_tab_widget), 0)
+
+                # 10. Silent auto-save writes atomically and defers Library refresh
+                win.screen_stack.setCurrentWidget(win.builder_view)
+                win.current_file = cpath
+                win._library_dirty = False
+                win._dirty = True
+                refresh_calls: list[int] = []
+                orig_refresh = win.refresh_library
+                win.refresh_library = lambda: refresh_calls.append(1)
+                try:
+                    self.assertTrue(win.save_character(silent=True))
+                    self.assertEqual(refresh_calls, [])
+                    self.assertTrue(win._library_dirty)
+                    self.assertTrue(cpath.is_file())
+                finally:
+                    win.refresh_library = orig_refresh
+
+                # 11. Theme toggle syncs SessionNotesPanel & Playing tab cleanly
+                win.apply_theme("light", persist=False)
+                self.assertEqual(win.notes_session_panel._theme, "light")
+                self.assertEqual(win.play_session_notes_panel._theme, "light")
+                win.apply_theme("dark", persist=False)
+                self.assertEqual(win.notes_session_panel._theme, "dark")
+                self.assertEqual(win.play_session_notes_panel._theme, "dark")
             finally:
                 win._dirty = False
                 win.close()
