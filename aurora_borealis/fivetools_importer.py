@@ -136,9 +136,16 @@ def render_5etools_text(text: str) -> str:
             return f"(Recharge {html.escape(display)})" if display else "(Recharge 6)"
         return html.escape(display)
 
-    escaped = html.escape(text)
-    # Restore {@...} markers that only contain text before running _TAG_RE
-    return _TAG_RE.sub(_repl, text)
+    parts: list[str] = []
+    pos = 0
+    for match in _TAG_RE.finditer(text):
+        if match.start() > pos:
+            parts.append(html.escape(text[pos : match.start()]))
+        parts.append(_repl(match))
+        pos = match.end()
+    if pos < len(text):
+        parts.append(html.escape(text[pos:]))
+    return "".join(parts)
 
 
 def render_5etools_entries(entries: Any) -> str:
@@ -176,7 +183,47 @@ def render_5etools_entries(entries: Any) -> str:
                 out.append(render_5etools_entries(item.get("entries", [])))
             elif etype == "table":
                 if item.get("caption"):
-                    out.append(f"<p><b>{html.escape(str(item['caption']))}</b></p>")
+                    out.append(f"<p><b>{render_5etools_text(str(item['caption']))}</b></p>")
+                out.append("<table>")
+                col_labels = item.get("colLabels")
+                if isinstance(col_labels, list) and col_labels:
+                    hdr_cells = "".join(
+                        f"<th>{render_5etools_text(str(lbl))}</th>" for lbl in col_labels
+                    )
+                    out.append(f"<thead><tr>{hdr_cells}</tr></thead>")
+                rows = item.get("rows")
+                if isinstance(rows, list) and rows:
+                    out.append("<tbody>")
+                    for row in rows:
+                        raw_cells = row.get("row", []) if isinstance(row, dict) else row
+                        if not isinstance(raw_cells, list):
+                            continue
+                        cell_parts: list[str] = []
+                        for cell in raw_cells:
+                            if isinstance(cell, str):
+                                cell_parts.append(f"<td>{render_5etools_text(cell)}</td>")
+                            elif isinstance(cell, dict):
+                                if "roll" in cell and isinstance(cell["roll"], dict):
+                                    rinfo = cell["roll"]
+                                    if "exact" in rinfo:
+                                        cell_parts.append(f"<td>{html.escape(str(rinfo['exact']))}</td>")
+                                    elif "min" in rinfo and "max" in rinfo:
+                                        cell_parts.append(
+                                            f"<td>{html.escape(str(rinfo['min']))}–{html.escape(str(rinfo['max']))}</td>"
+                                        )
+                                    else:
+                                        cell_parts.append(f"<td>{html.escape(str(rinfo))}</td>")
+                                elif "entry" in cell:
+                                    cell_parts.append(f"<td>{render_5etools_text(str(cell['entry']))}</td>")
+                                elif "entries" in cell:
+                                    cell_parts.append(f"<td>{render_5etools_entries(cell['entries'])}</td>")
+                                else:
+                                    cell_parts.append(f"<td>{html.escape(str(cell))}</td>")
+                            else:
+                                cell_parts.append(f"<td>{html.escape(str(cell))}</td>")
+                        out.append(f"<tr>{''.join(cell_parts)}</tr>")
+                    out.append("</tbody>")
+                out.append("</table>")
             elif "entries" in item:
                 if name:
                     out.append(f"<h4>{html.escape(str(name))}</h4>")

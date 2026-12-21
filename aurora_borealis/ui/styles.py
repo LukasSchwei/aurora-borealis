@@ -914,6 +914,15 @@ QLabel#RulesetPill {{
     font-size: {pt(9.0)};
     font-weight: 700;
 }}
+QLabel#CampaignPill {{
+    background-color: {t["card_elev"]};
+    color: {t["text"]};
+    border: 1px solid {t["border"]};
+    border-radius: {px(10)};
+    padding: {px(2)} {px(8)};
+    font-size: {pt(8.2)};
+    font-weight: 600;
+}}
 QLabel#SaveStatusPill {{
     background-color: {t["card_elev"]};
     color: {t["text_muted"]};
@@ -987,6 +996,11 @@ QFrame#ConcentrationBanner {{
 QFrame#WildShapeBanner {{
     background-color: {t["accent_soft"]};
     border: 1.5px solid {t["accent"]};
+    border-radius: {px(10)};
+}}
+QFrame#BuffsBanner {{
+    background-color: {t["card_elev"]};
+    border: 1px solid {t["accent_border"]};
     border-radius: {px(10)};
 }}
 QPushButton#PlayRollBtn {{

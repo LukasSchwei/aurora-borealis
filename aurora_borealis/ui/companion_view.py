@@ -409,6 +409,12 @@ class CompanionEditorView(QWidget):
         self.txt_owner.textChanged.connect(self._on_meta_changed)
         tl.addRow("Owner / Master:", self.txt_owner)
 
+        self.txt_comp_campaign = QLineEdit()
+        self.txt_comp_campaign.setMinimumWidth(0)
+        self.txt_comp_campaign.setPlaceholderText("Optional campaign / group tag")
+        self.txt_comp_campaign.textChanged.connect(self._on_meta_changed)
+        tl.addRow("Campaign / Group:", self.txt_comp_campaign)
+
         self.chk_scale = QCheckBox("Scale with Owner Level && PB")
         self.chk_scale.stateChanged.connect(self._on_meta_changed)
         tl.addRow(self.chk_scale)
@@ -920,6 +926,7 @@ class CompanionEditorView(QWidget):
             if idx >= 0:
                 self.cmb_template.setCurrentIndex(idx)
             self._set_line_edit_safe(self.txt_owner, c.owner_name)
+            self._set_line_edit_safe(self.txt_comp_campaign, c.campaign)
             self.chk_scale.setChecked(c.scale_with_owner)
             self.spn_owner_lvl.setValue(max(1, min(20, c.owner_level)))
             self.spn_owner_pb.setValue(max(2, min(6, c.owner_proficiency)))
@@ -1063,6 +1070,7 @@ class CompanionEditorView(QWidget):
         c.speed = self.txt_speed.text().strip() or "30 ft."
         c.hit_dice = self.txt_hit_dice.text().strip() or "1d8"
         c.owner_name = self.txt_owner.text().strip()
+        c.campaign = self.txt_comp_campaign.text().strip()
         c.scale_with_owner = self.chk_scale.isChecked()
         c.owner_level = self.spn_owner_lvl.value()
         c.owner_proficiency = self.spn_owner_pb.value()

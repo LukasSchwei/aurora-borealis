@@ -34,28 +34,36 @@
 </p>
 
 ### Character Builder & D&D 5e / 5.5e Rules
-- **Character & Companion Library**: Automatically scans your OS Documents folder (`Aurora Borealis/Characters`) for `.dnd5e`, `.dnd55e`, and `.dndcomp` sheets with portrait cards, favorites, ruleset/companion filters, and live search.
-- **Full D&D 5.5e (2024 PHB) Engine**: Supports Weapon Masteries, Heavy weapon STR/DEX 13+ checks, Divine & Primal Orders, Level 3 standardized subclasses, Level 19+ Epic Boons, 2024 Origin Feats, Exhaustion (0–6), Heroic Inspiration, and 2024 prepared spell counts.
+- **Character & Companion Library**: Automatically scans your OS Documents folder (`Aurora Borealis/Characters`) for `.dnd5e`, `.dnd55e`, and `.dndcomp` sheets with portrait cards, favorites, **campaign/group tags**, ruleset/class/campaign/companion filters, and live search.
+- **Full D&D 5.5e (2024 PHB) Engine**: Supports Weapon Masteries, Heavy weapon STR/DEX 13+ checks, Divine & Primal Orders, Level 3 standardized subclasses, Level 19+ Epic Boons, 2024 Origin Feats, Exhaustion (0–6), Heroic Inspiration (single or multi-point), and 2024 prepared spell counts.
 - **Legacy Aurora Compatibility**: Opens classic Aurora Builder `.dnd5e` files seamlessly (including `registered`-only elements, cross-pack ID resolution, multiclass `rndhp`, portraits, equipment adorners, roleplay notes, and `<append>` extensions).
-- **10-Tab Builder & Full Overview**: Dedicated Overview sheet (portrait, vitals, abilities/saves, weapons, spellcasting, categorized proficiencies, features, inventory, and details), 2-step ASI selector (`+2`, `+1 / +1`, or `Feat`), custom Deity entry, and preserved scroll positions across tabs.
+- **10-Tab Builder & Full Overview**: Dedicated Overview sheet (portrait, vitals, abilities/saves, weapons, spellcasting, categorized proficiencies, features, inventory, and details), 2-step ASI selector (`+2`, `+1 / +1`, or `Feat`), custom Deity entry, **structured Session Log** (dated Session/NPC/Quest/Location/Loot entries with search & filtering), **Undo/Redo** (`Ctrl+Z` / `Ctrl+Y`), and optional **Auto-Save** with atomic writes.
 - **Multiclassing, Rolled HP & Guided Level-Up**: Combine classes up to level 20 with PHB prerequisites (and manual override), per-level Average/Rolled HP tracking, combined multiclass spell slots, Pact Magic, 1/3-casters, and a **5-Step Level-Up Wizard** with before/after diff review.
-- **Smart Equipment & Spell Catalogs**: Filter by proficiency/castability, rarity, attunement rules (including high-level Artificer slots), magic/infused gear customization (`+1`/`+2`/`+3`), and searchable feature/proficiency lists.
+- **Smart Equipment, Currency Converter & Encumbrance**: Filter by proficiency/castability, rarity, attunement rules (including high-level Artificer slots), magic/infused gear customization (`+1`/`+2`/`+3`), auto-generated **Spell Scrolls**, starting gold & unpackable adventuring packs, **50% resale**, **Currency Converter** with **custom conversion rates in Settings**, and optional **Variant Encumbrance (5× / 10× / 15× STR)**.
 - **Animal Forms (Wild Shape)**: ~52 Beast & Elemental forms with 5e/5.5e Druid & Circle of the Moon eligibility rules, transformed stat blocks, and a **Custom Animal Form** editor.
+
+### Interactive Playing Tab (Live Play)
+- **Live Vitals, Conditions & Auto Concentration**: Interactive HP bar with Temp HP overlay, Damage/Heal inputs, Short/Long Rests (configurable Hit Dice spending), Death Saves, Conditions & Exhaustion roll modifiers, and **automatic Concentration CON saves (`DC = max(10, dmg // 2)`)** on damage.
+- **Live Wild Shape & Live Companions**: Transform directly inside the Playing tab with live stat/AC/HP/attack swapping and overflow damage handling, and manage attached **Companions** live (HP, Temp HP, conditions, saves, initiative, and clickable attack/damage rolls).
+- **Combat Buff Toggles & Custom Effects**: Toggle built-in effects (*Rage*, *Reckless Attack*, *Sneak Attack*, *Bless*, *Guidance*, *Shield*, *Shield of Faith*, *Haste*, *Power Attack -5/+10*, *Bardic Inspiration*) or create persistent custom buffs that dynamically adjust AC, Speed, and dice rolls.
+- **Animated SVG Dice Roller & Spellbook**: Polyhedral SVG dice (`d4`–`d100`) with modeless Dice Roller, roll history log, color-coded spell slots, upcast formula rolling, Ritual/Concentration badges, custom resource trackers, and synced structured Session Notes.
 
 ### Companion Editor (`.dndcomp`)
 - **Templates & Master Scaling**: Start from built-in 5e/5.5e templates (*Primal Companion*, *Steel Defender*, *Homunculus Servant*, *Eldritch Cannon*, *Drake Companion*, *Wildfire Spirit*, *Otherworldly Steed*, *Find Steed*, *Chain Familiars*, *Sidekick*, *Mount*, or *Custom*) with automatic AC/HP/PB scaling.
-- **Live HP Tracker & Vitals**: 6-pill vitals bar (AC, Max HP, Initiative, Speed, PB, Passive Perception) plus an interactive HP progress bar with `-5`, `-1`, `+1`, `+5`, and `Full` quick controls.
+- **Live HP Tracker & Vitals**: 6-pill vitals bar (AC, Max HP, Initiative, Speed, PB, Passive Perception) plus an interactive HP progress bar with `-5`, `-1`, `+1`, `+5`, and `Full` quick controls, campaign/group tag, and live conditions.
 - **Interactive Skills, Saves & Traits/Actions Studio**: Live ability modifiers and saving throw totals, 18-skill proficiency checklist, quick trait/action presets, duplicate & reorder controls, and a multiline detail editor paired with a live theme-aware stat-block sheet.
 
 ### Visual Homebrew Studio
-- **Multi-Element Pack Authoring**: Build complete Aurora XML packs containing Races, Archetypes, Feats, Spells, Weapons, Armor, Magic Items, Backgrounds, Features, and Racial Traits from starter templates or blank entries.
-- **Full Rules, Grants & Selects**: Visually edit `<stat>` bonuses, `<grant>` elements, and `<select>` player choices alongside spell/equipment/race setters and `<sheet>` action cards.
+- **Multi-Element Pack Authoring**: Build complete Aurora XML packs containing **Classes**, Races, **Subraces**, Archetypes, Feats, Spells, Weapons, Armor, Magic Items, Backgrounds, **Languages**, **Deities**, Features, and Racial Traits from starter templates or blank entries.
+- **Clone Existing Elements**: Search any loaded element across all content packs and clone it directly into your homebrew pack as a starting template.
+- **Full Rules, Grants & Selects**: Visually edit `<stat>` bonuses, `<grant>` elements, and `<select>` player choices alongside type-specific setters (Class Hit Die, Deity Domains/Pantheon, Language Script/Exotic, Spell/Equipment/Race properties) and `<sheet>` action cards.
 - **XML Studio & Live Preview**: Real-time XML syntax highlighting and validation, bidirectional **Sync XML to Form**, one-click clipboard copy, and a styled **Live Preview** tab.
 
-### Content Sources & Official PDF Export
-- **Content Sources Manager**: Sync official Aurora Legacy GitHub indexes (`core.index`, `supplements.index`, `unearthed-arcana.index`), convert **5e.tools** JSON datasets (from GitHub or a local `data/` folder), or import external XML directories with duplicate detection and disk-cached loading.
+### Content Sources, Auto-Updater & Official PDF Export
+- **Content Sources Manager**: Sync official Aurora Legacy GitHub indexes (`core.index`, `supplements.index`, `unearthed-arcana.index`), convert **5e.tools** JSON datasets (including full HTML-escaped descriptions and rendered tables), or import external XML directories with duplicate detection and disk-cached loading.
 - **Official AcroForm PDF Export**: Exports filled 3-page 5e sheets, 2-page 2024 vector-overlay 5.5e sheets, and AcroForm Companion sheets via `qpdf` with an automatic pure-Python `pypdf` fallback.
-- **Native Desktop Polish**: 100% custom themed SVG icons, Dark & Light themes, 5 UI zoom stages (`80%` – `120%`), centralized Rule Overrides, and `.aurorapack` character bundle import/export.
+- **Built-in Auto-Updater**: Checks GitHub Releases on startup (or manually in Settings) with automatic AppImage / Windows MSI update installation and optional relaunch.
+- **Native Desktop Polish**: 100% custom themed SVG icons, frameless resizable window with Windows snapping, Dark & Light themes, 5 UI zoom stages (`80%` – `120%`), centralized Rule Overrides, and `.aurorapack` character bundle import/export.
 
 ---
 
@@ -128,6 +136,8 @@ Or launch straight from the repository via **`aurora-borealis.bat`**.
 | `Ctrl+O` | Open Character / Companion / Bundle |
 | `Ctrl+S` | Save |
 | `Ctrl+Shift+S` | Save As |
+| `Ctrl+Z` | Undo |
+| `Ctrl+Y` / `Ctrl+Shift+Z` | Redo |
 | `Ctrl+P` | Export PDF |
 
 ### Data & Configuration Paths

@@ -16,6 +16,28 @@ UI_ZOOM_STAGES: tuple[tuple[float, str], ...] = (
     (1.2, "Extra Large"),
 )
 
+DEFAULT_CURRENCY_RATES: dict[str, int] = {
+    "cp_per_sp": 10,
+    "sp_per_gp": 10,
+    "ep_per_gp": 2,
+    "gp_per_pp": 10,
+}
+
+
+def normalize_currency_rates(raw: object) -> dict[str, int]:
+    """Normalize currency conversion rate settings into clamped positive ints."""
+    out = dict(DEFAULT_CURRENCY_RATES)
+    if not isinstance(raw, dict):
+        return out
+    for key, default_val in DEFAULT_CURRENCY_RATES.items():
+        if key in raw:
+            try:
+                val = int(raw[key])
+            except (TypeError, ValueError):
+                val = default_val
+            out[key] = max(1, min(10000, val))
+    return out
+
 
 def snap_ui_scale(scale: float) -> float:
     """Snap any UI scale float to the nearest supported zoom stage."""
@@ -61,6 +83,11 @@ class AppConfig:
     auto_check_updates: bool = True
     auto_restart_after_update: bool = False
     skipped_update_version: str = ""
+    auto_save_enabled: bool = False
+    variant_encumbrance: bool = False
+    currency_conversion_rates: dict[str, int] = field(
+        default_factory=lambda: dict(DEFAULT_CURRENCY_RATES)
+    )
     default_rule_overrides: dict[str, bool] = field(default_factory=dict)
 
 
@@ -102,6 +129,9 @@ def load_config(config_path: Path) -> AppConfig:
         auto_check_updates=bool(raw.get("auto_check_updates", True)),
         auto_restart_after_update=bool(raw.get("auto_restart_after_update", False)),
         skipped_update_version=str(raw.get("skipped_update_version") or "").strip(),
+        auto_save_enabled=bool(raw.get("auto_save_enabled", False)),
+        variant_encumbrance=bool(raw.get("variant_encumbrance", False)),
+        currency_conversion_rates=normalize_currency_rates(raw.get("currency_conversion_rates")),
         default_rule_overrides=default_rule_overrides,
     )
 

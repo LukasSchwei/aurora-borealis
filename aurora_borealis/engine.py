@@ -1359,8 +1359,9 @@ def resolve_sheet_placeholders(
 class RulesEngine:
     """Evaluates CharacterState against ContentRepository."""
 
-    def __init__(self, repo: ContentRepository) -> None:
+    def __init__(self, repo: ContentRepository, variant_encumbrance: bool = False) -> None:
         self.repo = repo
+        self.variant_encumbrance = bool(variant_encumbrance)
 
     @staticmethod
     def selection_key(source_id: str, rule_type: str, rule_name: str, level: int, index: int) -> str:
@@ -2503,7 +2504,9 @@ class RulesEngine:
                 return acc
         return None
 
-    def evaluate(self, state: CharacterState) -> ComputedCharacter:
+    def evaluate(
+        self, state: CharacterState, variant_encumbrance: Optional[bool] = None
+    ) -> ComputedCharacter:
         class_entries = state.normalized_classes()
         total_level = (
             sum(c.level for c in class_entries)
@@ -2926,7 +2929,30 @@ class RulesEngine:
             carried_weight += w * max(0, item.quantity)
         total_weight = carried_weight
 
-        encumbrance_status = "Over Capacity" if carried_weight > carrying_capacity else "Normal"
+        use_variant = (
+            bool(self.variant_encumbrance)
+            if variant_encumbrance is None
+            else bool(variant_encumbrance)
+        )
+        if use_variant:
+            enc_light = float(ability_totals["strength"]) * 5.0 * size_mult
+            enc_heavy = float(ability_totals["strength"]) * 10.0 * size_mult
+            if carried_weight > carrying_capacity:
+                encumbrance_status = "Over Capacity"
+                if speed > 0:
+                    speed = max(5, speed - 20)
+            elif carried_weight > enc_heavy:
+                encumbrance_status = "Heavily Encumbered (-20 ft)"
+                if speed > 0:
+                    speed = max(5, speed - 20)
+            elif carried_weight > enc_light:
+                encumbrance_status = "Encumbered (-10 ft)"
+                if speed > 0:
+                    speed = max(5, speed - 10)
+            else:
+                encumbrance_status = "Normal"
+        else:
+            encumbrance_status = "Over Capacity" if carried_weight > carrying_capacity else "Normal"
 
         # Movement Speeds, Senses, Damage Resistances/Immunities & Condition Immunities
         speeds: dict[str, int] = {"walk": speed}

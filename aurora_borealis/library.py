@@ -31,6 +31,7 @@ class CharacterSummary:
     ac: int = 10
     speed: int = 30
     entry_kind: str = "character"  # "character" or "companion"
+    campaign: str = ""
 
 
 def _extract_portrait_from_node(node: Optional[etree._Element]) -> tuple[str, str]:
@@ -108,6 +109,7 @@ def scan_characters_folder(
             ac_s = (disp.findtext("ac") if disp is not None else None) or "10"
             p_path = (disp.findtext("portrait") if disp is not None else None) or ""
             p_b64 = (disp.findtext("portrait-data") if disp is not None else None) or ""
+            campaign = ((disp.findtext("campaign") if disp is not None else None) or "").strip()
             is_fav = dnd_path.name in favs or str(dnd_path) in favs
             entry = CharacterSummary(
                 path=dnd_path,
@@ -126,6 +128,7 @@ def scan_characters_folder(
                 ac=int(ac_s) if ac_s.isdigit() else 10,
                 speed=30,
                 entry_kind="companion",
+                campaign=campaign,
             )
             _SUMMARY_CACHE[dnd_path] = (stat.st_mtime_ns, stat.st_size, False, entry)
             summaries.append(entry)
@@ -146,12 +149,14 @@ def scan_characters_folder(
         hp = 0
         ac = 10
         speed = 30
+        campaign = ""
 
         if disp is not None:
             name = (disp.findtext("name") or "").strip()
             race = (disp.findtext("race") or "").strip()
             class_name = (disp.findtext("class") or "").strip()
             background = (disp.findtext("background") or "").strip()
+            campaign = (disp.findtext("campaign") or "").strip()
             lvl_txt = (disp.findtext("level") or "").strip()
             if lvl_txt.isdigit():
                 level = max(1, min(20, int(lvl_txt)))
@@ -172,6 +177,8 @@ def scan_characters_folder(
         if inp is not None:
             if not name:
                 name = (inp.findtext("name") or "").strip()
+            if not campaign:
+                campaign = (inp.findtext("campaign") or "").strip()
             if ruleset == "5e":
                 rs_inp = (inp.findtext("ruleset") or "").strip()
                 if rs_inp in ("5e", "5.5e"):
@@ -231,6 +238,7 @@ def scan_characters_folder(
             hp=hp,
             ac=ac,
             speed=speed,
+            campaign=campaign,
         )
         _SUMMARY_CACHE[dnd_path] = (stat.st_mtime_ns, stat.st_size, xml_fav, entry)
         summaries.append(entry)

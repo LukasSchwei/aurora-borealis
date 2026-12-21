@@ -12,13 +12,13 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from ...bundle import BUNDLE_EXTENSION, export_character_bundle, import_character_bundle
 from ...companions import create_companion_from_template, export_companion_pdf, load_dndcomp
-from ...config import save_config
+from ...config import normalize_currency_rates, save_config
 from ...extractor import extract_msi_assets
 from ...library import delete_character, duplicate_character, scan_characters_folder
 from ...models import CharacterState, ComputedCharacter
 from ...paths import get_default_characters_dir, get_os_downloads_dir
 from ...pdf_export import export_character_pdf, validate_character_for_pdf
-from ...persistence import default_character_extension, load_dnd5e, save_dnd5e
+from ...persistence import default_character_extension, load_dnd5e, parse_character_xml, save_dnd5e, serialize_character_xml
 from ..dialogs import DuplicateReportDialog, NewCharacterDialog
 from ..homebrew_editor import HomebrewEditorDialog
 from ..icons import apply_button_icon
@@ -33,6 +33,138 @@ class LibraryIOMixin(UpdaterMixin):
         if hasattr(self, "_save_flash_timer") and self._save_flash_timer.isActive():
             self._save_flash_timer.stop()
         self._set_save_status("unsaved")
+
+    def _on_default_overrides_changed(self, overrides: dict) -> None:
+        self.config.default_rule_overrides = {str(k): bool(v) for k, v in overrides.items() if v}
+        self._save_config()
+
+    def _on_settings_attunement_changed(self, enabled: bool) -> None:
+        self.config.enforce_attunement = bool(enabled)
+        self._save_config()
+        self._sync_equipment_tab()
+
+    def _on_settings_short_rest_hit_dice_changed(self, enabled: bool) -> None:
+        self.config.short_rest_use_hit_dice = bool(enabled)
+        self._save_config()
+        if hasattr(self, "_sync_playing_short_rest_tooltip"):
+            self._sync_playing_short_rest_tooltip()
+
+    def _on_settings_auto_save_changed(self, enabled: bool) -> None:
+        self.config.auto_save_enabled = bool(enabled)
+        self._save_config()
+        if enabled and self._dirty and self.current_file is not None:
+            self._auto_save_timer.start()
+        elif not enabled:
+            self._auto_save_timer.stop()
+
+    def _on_settings_variant_encumbrance_changed(self, enabled: bool) -> None:
+        self.config.variant_encumbrance = bool(enabled)
+        self.engine.variant_encumbrance = bool(enabled)
+        self._save_config()
+        self._recalculate_and_refresh()
+
+    def _on_settings_currency_rates_changed(self, rates: dict) -> None:
+        self.config.currency_conversion_rates = normalize_currency_rates(rates)
+        self._save_config()
+
+    def _on_auto_save_timeout(self) -> None:
+        if (
+            getattr(self.config, "auto_save_enabled", False)
+            and self._dirty
+            and self.current_file is not None
+            and not self._in_undo_redo
+        ):
+            self.save_character(silent=True)
+
+    def _reset_undo_history(self) -> None:
+        if hasattr(self, "_undo_timer"):
+            self._undo_timer.stop()
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        try:
+            self._last_undo_snapshot = serialize_character_xml(
+                self.state, self.repo, self.computed
+            )
+        except Exception:
+            self._last_undo_snapshot = None
+
+    def _commit_undo_snapshot(self) -> None:
+        if self._in_undo_redo:
+            return
+        try:
+            snap = serialize_character_xml(self.state, self.repo, self.computed)
+        except Exception:
+            return
+        if self._last_undo_snapshot is not None and snap != self._last_undo_snapshot:
+            self._undo_stack.append(self._last_undo_snapshot)
+            if len(self._undo_stack) > 40:
+                self._undo_stack.pop(0)
+            self._redo_stack.clear()
+        self._last_undo_snapshot = snap
+
+    def undo_character(self) -> bool:
+        if self._undo_timer.isActive():
+            self._undo_timer.stop()
+            self._commit_undo_snapshot()
+        if not self._undo_stack:
+            return False
+        try:
+            cur_snap = serialize_character_xml(self.state, self.repo, self.computed)
+        except Exception:
+            cur_snap = self._last_undo_snapshot
+        prev_snap = self._undo_stack.pop()
+        if cur_snap is not None:
+            self._redo_stack.append(cur_snap)
+        self._in_undo_redo = True
+        try:
+            self.state = parse_character_xml(prev_snap, self.repo, source_label="undo")
+            self._last_undo_snapshot = prev_snap
+            self._choices_sig = None
+            self._recalculate_and_refresh()
+        finally:
+            self._in_undo_redo = False
+        self._dirty = True
+        self._on_character_marked_dirty()
+        self.statusBar().showMessage("Undid last change")
+        return True
+
+    def redo_character(self) -> bool:
+        if not self._redo_stack:
+            return False
+        try:
+            cur_snap = serialize_character_xml(self.state, self.repo, self.computed)
+        except Exception:
+            cur_snap = self._last_undo_snapshot
+        next_snap = self._redo_stack.pop()
+        if cur_snap is not None:
+            self._undo_stack.append(cur_snap)
+        self._in_undo_redo = True
+        try:
+            self.state = parse_character_xml(next_snap, self.repo, source_label="redo")
+            self._last_undo_snapshot = next_snap
+            self._choices_sig = None
+            self._recalculate_and_refresh()
+        finally:
+            self._in_undo_redo = False
+        self._dirty = True
+        self._on_character_marked_dirty()
+        self.statusBar().showMessage("Redid change")
+        return True
+
+    def _init_live_timers(self) -> None:
+        from PySide6.QtCore import QTimer
+        self._auto_save_timer = QTimer(self)
+        self._auto_save_timer.setSingleShot(True)
+        self._auto_save_timer.setInterval(2000)
+        self._auto_save_timer.timeout.connect(self._on_auto_save_timeout)
+        self._undo_timer = QTimer(self)
+        self._undo_timer.setSingleShot(True)
+        self._undo_timer.setInterval(300)
+        self._undo_timer.timeout.connect(self._commit_undo_snapshot)
+        self._undo_stack: list[bytes] = []
+        self._redo_stack: list[bytes] = []
+        self._last_undo_snapshot: Optional[bytes] = None
+        self._in_undo_redo: bool = False
 
     def _set_save_status(self, status: str, label: Optional[str] = None) -> None:
         if not hasattr(self, "btn_save"):
@@ -318,6 +450,8 @@ class LibraryIOMixin(UpdaterMixin):
         self._dirty = True
         self._set_save_status("unsaved")
         self._recalculate_and_refresh()
+        if hasattr(self, "_reset_undo_history"):
+            self._reset_undo_history()
         self._switch_builder_tab(0)
         self.show_builder()
 
@@ -344,6 +478,8 @@ class LibraryIOMixin(UpdaterMixin):
         self._dirty = True
         self._set_save_status("unsaved")
         self._recalculate_and_refresh()
+        if hasattr(self, "_reset_undo_history"):
+            self._reset_undo_history()
         self._switch_builder_tab(0)
         self.show_builder()
 
@@ -450,14 +586,18 @@ class LibraryIOMixin(UpdaterMixin):
             self._dirty = False
             self._set_save_status("saved", "Saved")
             self._recalculate_and_refresh()
+            if hasattr(self, "_reset_undo_history"):
+                self._reset_undo_history()
             self._switch_builder_tab(0)
             self.show_builder()
             self.statusBar().showMessage(f"Opened {p}")
         except Exception as exc:
             QMessageBox.critical(self, "Open Failed", f"Could not load {path}:\n{exc}")
 
-    def save_character(self) -> bool:
+    def save_character(self, silent: bool = False) -> bool:
         if self.current_file is None:
+            if silent:
+                return False
             folder = self._characters_dir()
             folder.mkdir(parents=True, exist_ok=True)
             conflict = self._find_character_name_conflict(self.state.name)
@@ -471,26 +611,32 @@ class LibraryIOMixin(UpdaterMixin):
                 return False
             target_file = folder / _safe_filename(self.state.name, self.state.ruleset)
         else:
-            conflict = self._find_character_name_conflict(self.state.name, exclude_path=self.current_file)
-            if conflict is not None:
-                QMessageBox.warning(
-                    self,
-                    "Duplicate Character Name",
-                    f"Another character named '{self.state.name}' already exists ({conflict.name}).\n"
-                    "Please choose a unique character name before saving.",
-                )
-                return False
+            if not silent:
+                conflict = self._find_character_name_conflict(self.state.name, exclude_path=self.current_file)
+                if conflict is not None:
+                    QMessageBox.warning(
+                        self,
+                        "Duplicate Character Name",
+                        f"Another character named '{self.state.name}' already exists ({conflict.name}).\n"
+                        "Please choose a unique character name before saving.",
+                    )
+                    return False
             target_file = self.current_file
         try:
             save_dnd5e(self.state, self.repo, self.computed, target_file)
             self.current_file = target_file
             self._dirty = False
             self.refresh_library()
-            self._show_saved_feedback()
-            self.statusBar().showMessage(f"Saved {self.current_file}")
+            if silent:
+                self._set_save_status("saved", "Auto-saved")
+                self.statusBar().showMessage(f"Auto-saved {self.current_file}")
+            else:
+                self._show_saved_feedback()
+                self.statusBar().showMessage(f"Saved {self.current_file}")
             return True
         except Exception as exc:
-            QMessageBox.critical(self, "Save Failed", str(exc))
+            if not silent:
+                QMessageBox.critical(self, "Save Failed", str(exc))
             return False
 
     def save_character_as(self) -> None:
@@ -541,7 +687,7 @@ class LibraryIOMixin(UpdaterMixin):
                 QMessageBox.critical(self, "PDF Export Failed", str(exc))
 
     def open_homebrew_editor(self) -> None:
-        dlg = HomebrewEditorDialog(self.custom_dir, parent=self)
+        dlg = HomebrewEditorDialog(self.custom_dir, repo=self.repo, parent=self)
         if dlg.exec() == dlg.DialogCode.Accepted:
             self.reload_repository()
             if dlg.saved_path:
@@ -593,6 +739,7 @@ class LibraryIOMixin(UpdaterMixin):
         self.refresh_library()
         self.github_view.set_duplicate_count(len(self.repo.duplicates))
         if hasattr(self, "homebrew_view"):
+            self.homebrew_view.set_repository(self.repo)
             self.homebrew_view.refresh_packs()
         self._update_status_summary()
 

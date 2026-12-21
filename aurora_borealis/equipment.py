@@ -6,6 +6,7 @@ import random
 import re
 from typing import Optional
 
+from .config import normalize_currency_rates
 from .loader import ContentRepository
 from .models import CharacterState, Element, InventoryItem
 
@@ -16,6 +17,19 @@ COIN_TO_CP: dict[str, int] = {
     "gp": 100,
     "pp": 1000,
 }
+
+
+def coin_values_in_cp(rates: Optional[dict[str, int]] = None) -> dict[str, int]:
+    """Return denomination values expressed in copper pieces for the given conversion rates."""
+    if rates is None:
+        return dict(COIN_TO_CP)
+    r = normalize_currency_rates(rates)
+    cp = 1
+    sp = r["cp_per_sp"] * cp
+    gp = r["sp_per_gp"] * sp
+    ep = max(1, gp // r["ep_per_gp"])
+    pp = r["gp_per_pp"] * gp
+    return {"cp": cp, "sp": sp, "ep": ep, "gp": gp, "pp": pp}
 
 STARTING_EQUIPMENT_NOTE_PREFIX = "Starting Equipment ("
 
@@ -300,9 +314,12 @@ BACKGROUND_STARTING_GOLD: dict[str, int] = {
 }
 
 
-def currency_total_cp(currency: dict[str, int]) -> int:
+def currency_total_cp(
+    currency: dict[str, int], rates: Optional[dict[str, int]] = None
+) -> int:
+    vals = coin_values_in_cp(rates)
     total = 0
-    for coin, mult in COIN_TO_CP.items():
+    for coin, mult in vals.items():
         try:
             total += max(0, int(currency.get(coin, 0))) * mult
         except (TypeError, ValueError):
@@ -310,11 +327,17 @@ def currency_total_cp(currency: dict[str, int]) -> int:
     return total
 
 
-def currency_total_gp(currency: dict[str, int]) -> float:
-    return currency_total_cp(currency) / 100.0
+def currency_total_gp(
+    currency: dict[str, int], rates: Optional[dict[str, int]] = None
+) -> float:
+    vals = coin_values_in_cp(rates)
+    gp_val = float(vals.get("gp", 100) or 100)
+    return currency_total_cp(currency, rates=rates) / gp_val
 
 
-def element_cost_cp(el: Optional[Element]) -> int:
+def element_cost_cp(
+    el: Optional[Element], rates: Optional[dict[str, int]] = None
+) -> int:
     """Parse an Element's cost & currency setters into copper pieces (cp)."""
     if el is None:
         return 0
@@ -337,37 +360,43 @@ def element_cost_cp(el: Optional[Element]) -> int:
                 break
     if not cur:
         cur = "gp"
-    mult = COIN_TO_CP.get(cur, 100)
+    vals = coin_values_in_cp(rates)
+    mult = vals.get(cur, vals["gp"])
     return max(0, int(round(amount * mult)))
 
 
-def format_cp(cost_cp: int) -> str:
+def format_cp(cost_cp: int, rates: Optional[dict[str, int]] = None) -> str:
     if cost_cp <= 0:
         return "0 gp"
-    if cost_cp % 100 == 0:
-        return f"{cost_cp // 100} gp"
-    if cost_cp % 10 == 0:
-        return f"{cost_cp // 10} sp"
+    vals = coin_values_in_cp(rates)
+    gp_v = vals["gp"]
+    sp_v = vals["sp"]
+    if gp_v > 0 and cost_cp % gp_v == 0:
+        return f"{cost_cp // gp_v} gp"
+    if sp_v > 0 and cost_cp % sp_v == 0:
+        return f"{cost_cp // sp_v} sp"
     return f"{cost_cp} cp"
 
 
-def deduct_currency(currency: dict[str, int], cost_cp: int) -> tuple[bool, dict[str, int]]:
+def deduct_currency(
+    currency: dict[str, int],
+    cost_cp: int,
+    rates: Optional[dict[str, int]] = None,
+) -> tuple[bool, dict[str, int]]:
     """Deduct cost_cp from currency denominations, converting higher coins when needed."""
+    vals = coin_values_in_cp(rates)
     clean = {coin: max(0, int(currency.get(coin, 0))) for coin in ("cp", "sp", "ep", "gp", "pp")}
     if cost_cp <= 0:
         return True, clean
-    total_cp = currency_total_cp(clean)
+    total_cp = currency_total_cp(clean, rates=rates)
     if total_cp < cost_cp:
         return False, clean
 
-    # Try exact subtraction without breaking coins when possible, else normalize remainder cleanly
     rem_cp = total_cp - cost_cp
-    # Preserve denomination proportions if we didn't need to break larger coins?
-    # Deduct greedily from cp -> sp -> ep -> gp -> pp if exact, otherwise break lowest sufficient coin.
     work = dict(clean)
     need = cost_cp
     for coin in ("cp", "sp", "ep", "gp", "pp"):
-        val = COIN_TO_CP[coin]
+        val = vals[coin]
         if need <= 0:
             break
         if work[coin] > 0 and (need % val == 0 or coin == "cp"):
@@ -379,11 +408,9 @@ def deduct_currency(currency: dict[str, int], cost_cp: int) -> tuple[bool, dict[
     if need == 0:
         return True, work
 
-    # Break coins starting from smallest denomination that can cover remainder, or normalize change
     out = dict(clean)
-    # Break whole coins from smallest -> largest until we have enough cp/change
     for coin in ("cp", "sp", "ep", "gp", "pp"):
-        val = COIN_TO_CP[coin]
+        val = vals[coin]
         avail = out[coin] * val
         if avail >= need:
             coins_used = (need + val - 1) // val
@@ -392,7 +419,7 @@ def deduct_currency(currency: dict[str, int], cost_cp: int) -> tuple[bool, dict[
             for ch_coin in ("pp", "gp", "ep", "sp", "cp"):
                 if ch_coin == "ep":
                     continue
-                ch_val = COIN_TO_CP[ch_coin]
+                ch_val = vals[ch_coin]
                 if change >= ch_val:
                     cnt = change // ch_val
                     out[ch_coin] += cnt
@@ -401,12 +428,123 @@ def deduct_currency(currency: dict[str, int], cost_cp: int) -> tuple[bool, dict[
         need -= avail
         out[coin] = 0
 
-    # Fallback full normalization into gp/sp/cp
-    gp = rem_cp // 100
-    rem_cp %= 100
-    sp = rem_cp // 10
-    cp = rem_cp % 10
+    gp = rem_cp // vals["gp"]
+    rem_cp %= vals["gp"]
+    sp = rem_cp // vals["sp"]
+    cp = rem_cp % vals["sp"]
     return True, {"cp": cp, "sp": sp, "ep": 0, "gp": gp, "pp": 0}
+
+
+def convert_currency(
+    currency: dict[str, int],
+    from_coin: str,
+    to_coin: str,
+    amount: int,
+    rates: Optional[dict[str, int]] = None,
+) -> tuple[bool, dict[str, int], str]:
+    """Convert *amount* of *from_coin* into *to_coin* using configured rates."""
+    vals = coin_values_in_cp(rates)
+    clean = {coin: max(0, int(currency.get(coin, 0))) for coin in ("cp", "sp", "ep", "gp", "pp")}
+    fc = (from_coin or "").strip().lower()
+    tc = (to_coin or "").strip().lower()
+    if fc not in vals or tc not in vals:
+        return False, clean, "Invalid coin denomination."
+    if fc == tc:
+        return False, clean, "Choose two different coin types."
+    amt = max(0, int(amount or 0))
+    if amt <= 0:
+        return False, clean, "Amount must be greater than zero."
+    if clean[fc] < amt:
+        return False, clean, f"Not enough {fc.upper()} (have {clean[fc]}, need {amt})."
+
+    total_cp = amt * vals[fc]
+    gained = total_cp // vals[tc]
+    rem_cp = total_cp % vals[tc]
+    if gained <= 0:
+        needed = (vals[tc] + vals[fc] - 1) // vals[fc]
+        return False, clean, f"Need at least {needed} {fc.upper()} to convert into 1 {tc.upper()}."
+
+    out = dict(clean)
+    out[fc] -= amt
+    out[tc] += gained
+
+    rem_parts: list[str] = []
+    if rem_cp > 0:
+        if rem_cp % vals[fc] == 0:
+            back = rem_cp // vals[fc]
+            out[fc] += back
+            rem_parts.append(f"{back} {fc.upper()}")
+            rem_cp = 0
+        else:
+            for rcoin in ("gp", "sp", "cp"):
+                rval = vals[rcoin]
+                if rem_cp >= rval:
+                    cnt = rem_cp // rval
+                    out[rcoin] += cnt
+                    rem_cp -= cnt * rval
+                    rem_parts.append(f"{cnt} {rcoin.upper()}")
+    rem_note = f" (change: {', '.join(rem_parts)})" if rem_parts else ""
+    return True, out, f"Converted {amt} {fc.upper()} → {gained} {tc.upper()}{rem_note}."
+
+
+def consolidate_currency(
+    currency: dict[str, int],
+    rates: Optional[dict[str, int]] = None,
+    keep_ep: bool = False,
+) -> dict[str, int]:
+    """Exchange lower denominations up into the largest possible coins."""
+    vals = coin_values_in_cp(rates)
+    clean = {coin: max(0, int(currency.get(coin, 0))) for coin in ("cp", "sp", "ep", "gp", "pp")}
+    kept_ep = clean["ep"] if keep_ep else 0
+    pool = (
+        clean["cp"] * vals["cp"]
+        + clean["sp"] * vals["sp"]
+        + clean["gp"] * vals["gp"]
+        + clean["pp"] * vals["pp"]
+        + (0 if keep_ep else clean["ep"] * vals["ep"])
+    )
+    out = {"cp": 0, "sp": 0, "ep": kept_ep, "gp": 0, "pp": 0}
+    for coin in ("pp", "gp", "sp", "cp"):
+        val = vals[coin]
+        if pool >= val:
+            cnt = pool // val
+            out[coin] = cnt
+            pool -= cnt * val
+    return out
+
+
+def add_currency_cp(
+    currency: dict[str, int],
+    add_cp: int,
+    rates: Optional[dict[str, int]] = None,
+) -> dict[str, int]:
+    """Credit *add_cp* copper pieces to *currency* using gp/sp/cp denominations."""
+    vals = coin_values_in_cp(rates)
+    out = {coin: max(0, int(currency.get(coin, 0))) for coin in ("cp", "sp", "ep", "gp", "pp")}
+    rem = max(0, int(add_cp or 0))
+    if rem <= 0:
+        return out
+    for coin in ("gp", "sp", "cp"):
+        val = vals[coin]
+        if rem >= val:
+            cnt = rem // val
+            out[coin] += cnt
+            rem -= cnt * val
+    return out
+
+
+def sell_item_value_cp(
+    inv: InventoryItem,
+    el: Optional[Element],
+    rates: Optional[dict[str, int]] = None,
+    ratio: float = 0.5,
+) -> int:
+    """Return resale value in copper pieces for one unit of an inventory item."""
+    _ = inv
+    base_cp = element_cost_cp(el, rates=rates)
+    if base_cp <= 0:
+        return 0
+    return max(0, int(round(base_cp * ratio)))
 
 
 def get_character_containers(state: CharacterState) -> list[dict]:

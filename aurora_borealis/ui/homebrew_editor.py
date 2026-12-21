@@ -45,6 +45,7 @@ from ..homebrew import (
     HOMEBREW_STARTER_TEMPLATES,
     build_homebrew_element,
     delete_homebrew_pack,
+    element_to_homebrew_spec,
     list_homebrew_files,
     make_homebrew_id,
     make_template_spec,
@@ -55,13 +56,17 @@ from ..homebrew import (
     serialize_homebrew_elements,
     validate_homebrew_xml,
 )
+from ..loader import ContentRepository
+from ..models import Element
 from ..paths import get_os_downloads_dir
 from .icons import apply_button_icon, refresh_themed_icons
 from .ui_helpers import ensure_widgets_fit
 
 
 _SUPPORTS_HINTS: dict[str, str] = {
+    "Class": "Optional tags, e.g. Martial, Arcane, Divine",
     "Race": "e.g. Humanoid, Fey",
+    "Subrace": "Parent race name, e.g. Elf, Dwarf, Gnome",
     "Archetype": "Parent class name, e.g. Fighter, Wizard, Paladin",
     "Feat": "Optional prerequisites or category tags",
     "Spell": "Class lists, e.g. Wizard, Sorcerer, Bard",
@@ -69,6 +74,8 @@ _SUPPORTS_HINTS: dict[str, str] = {
     "Weapon": "e.g. Martial, Melee, Finesse",
     "Armor": "e.g. Light Armor, Medium Armor, Heavy Armor",
     "Background": "Optional tags or campaign setting",
+    "Language": "e.g. Standard, Exotic",
+    "Deity": "Optional setting or pantheon tags",
     "Class Feature": "Parent class or feature slot",
     "Archetype Feature": "Parent archetype or feature slot",
     "Racial Trait": "Parent race name",
@@ -136,14 +143,107 @@ class _XmlSyntaxHighlighter(QSyntaxHighlighter):
                 self.setFormat(m.capturedStart(), m.capturedLength(), fmt)
 
 
+class CloneElementDialog(QDialog):
+    """Search and pick any loaded ContentRepository element to clone as a homebrew template."""
+
+    def __init__(self, repo: ContentRepository, parent=None) -> None:
+        super().__init__(parent)
+        self._repo = repo
+        self._selected: Optional[Element] = None
+        self.setWindowTitle("Clone Existing Element")
+        self.setMinimumSize(640, 480)
+
+        lay = QVBoxLayout(self)
+        flt = QHBoxLayout()
+        self.txt_search = QLineEdit()
+        self.txt_search.setPlaceholderText("Search element name, source, or ID…")
+        self.txt_search.textChanged.connect(self._refresh)
+        self.cmb_filter_type = QComboBox()
+        self.cmb_filter_type.addItem("All Types", "")
+        for et in HOMEBREW_ELEMENT_TYPES:
+            self.cmb_filter_type.addItem(et, et)
+        self.cmb_filter_type.currentIndexChanged.connect(self._refresh)
+        flt.addWidget(self.txt_search, 2)
+        flt.addWidget(self.cmb_filter_type, 1)
+        lay.addLayout(flt)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        self.lst_elems = QListWidget()
+        self.lst_elems.currentRowChanged.connect(self._on_selected)
+        self.lst_elems.itemDoubleClicked.connect(lambda _it: self.accept())
+        self.preview = QTextBrowser()
+        split.addWidget(self.lst_elems)
+        split.addWidget(self.preview)
+        split.setSizes([280, 340])
+        lay.addWidget(split, 1)
+
+        btns = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        ok_btn = btns.button(QDialogButtonBox.StandardButton.Ok)
+        if ok_btn is not None:
+            ok_btn.setText("Clone Element")
+            ok_btn.setObjectName("PrimaryBtn")
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+        self._refresh()
+        ensure_widgets_fit(self)
+
+    def _refresh(self) -> None:
+        q = self.txt_search.text().strip().lower()
+        tfilter = str(self.cmb_filter_type.currentData() or "")
+        self.lst_elems.blockSignals(True)
+        self.lst_elems.clear()
+        elems = [
+            el for el in self._repo.by_id.values()
+            if el.type in HOMEBREW_ELEMENT_TYPES
+            and (not tfilter or el.type == tfilter)
+            and (not q or q in f"{el.name} {el.source} {el.id}".lower())
+        ]
+        elems.sort(key=lambda e: (e.name.lower(), e.type.lower()))
+        for el in elems[:400]:
+            it = QListWidgetItem(f"{el.name} [{el.type}] — {el.source}")
+            it.setData(Qt.ItemDataRole.UserRole, el.id)
+            self.lst_elems.addItem(it)
+        self.lst_elems.blockSignals(False)
+        if self.lst_elems.count() > 0:
+            self.lst_elems.setCurrentRow(0)
+            self._on_selected(0)
+        else:
+            self._selected = None
+            self.preview.setHtml("<p>No matching elements found.</p>")
+
+    def _on_selected(self, row: int) -> None:
+        if 0 <= row < self.lst_elems.count():
+            eid = str(self.lst_elems.item(row).data(Qt.ItemDataRole.UserRole) or "")
+            el = self._repo.get(eid)
+            self._selected = el
+            if el is not None:
+                spec = element_to_homebrew_spec(el)
+                self.preview.setHtml(render_homebrew_preview_html(spec))
+                return
+        self._selected = None
+
+    def selected_element(self) -> Optional[Element]:
+        return self._selected
+
+
 class HomebrewEditorWidget(QWidget):
     """Embeddable GUI wizard & XML studio for creating Aurora XML homebrew packs."""
 
     pack_saved = Signal(Path)
 
-    def __init__(self, custom_dir: Path, show_save_button: bool = True, parent=None) -> None:
+    def __init__(
+        self,
+        custom_dir: Path,
+        show_save_button: bool = True,
+        repo: Optional[ContentRepository] = None,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
         self.custom_dir = Path(custom_dir)
+        self._repo = repo
         self.saved_path: Optional[Path] = None
         self._specs: list[dict] = []
         self._current_idx: int = -1
@@ -170,6 +270,11 @@ class HomebrewEditorWidget(QWidget):
         if hasattr(self, "_xml_highlighter"):
             self._xml_highlighter.set_theme(self._theme)
         self._refresh_live_preview()
+
+    def set_repository(self, repo: Optional[ContentRepository]) -> None:
+        self._repo = repo
+        if hasattr(self, "btn_clone_existing"):
+            self.btn_clone_existing.setEnabled(bool(repo and repo.by_id))
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -264,6 +369,12 @@ class HomebrewEditorWidget(QWidget):
         btn_add.clicked.connect(self._add_element_from_picker)
         tpl_col.addWidget(self.cmb_template)
         tpl_col.addWidget(btn_add)
+        self.btn_clone_existing = QPushButton("Clone Existing")
+        apply_button_icon(self.btn_clone_existing, "copy", theme=self._theme, size=14)
+        self.btn_clone_existing.setToolTip("Clone any loaded element as a starting template")
+        self.btn_clone_existing.setEnabled(bool(self._repo and self._repo.by_id))
+        self.btn_clone_existing.clicked.connect(self._clone_existing_element)
+        tpl_col.addWidget(self.btn_clone_existing)
         ll.addLayout(tpl_col)
 
         l_btns = QHBoxLayout()
@@ -482,6 +593,73 @@ class HomebrewEditorWidget(QWidget):
         rc_grid.addWidget(QLabel("Base Speed (ft):"))
         rc_grid.addWidget(self.spn_race_speed)
         sf.addWidget(self._race_row_w)
+
+        # Class setters widget
+        self._class_row_w = QWidget()
+        cl_grid = QGridLayout(self._class_row_w)
+        cl_grid.setContentsMargins(0, 0, 0, 0)
+        cl_grid.setSpacing(6)
+        self.cmb_class_hd = QComboBox()
+        self.cmb_class_hd.addItems(["d6", "d8", "d10", "d12"])
+        self.cmb_class_hd.currentIndexChanged.connect(self._on_form_edited)
+        self.txt_class_primary = QLineEdit()
+        self.txt_class_primary.setPlaceholderText("e.g. Strength or Dexterity")
+        self.txt_class_primary.textChanged.connect(self._on_form_edited)
+        self.txt_class_short = QLineEdit()
+        self.txt_class_short.setPlaceholderText("Short one-line class summary")
+        self.txt_class_short.textChanged.connect(self._on_form_edited)
+        cl_grid.addWidget(QLabel("Hit Die:"), 0, 0)
+        cl_grid.addWidget(self.cmb_class_hd, 0, 1)
+        cl_grid.addWidget(QLabel("Primary Ability:"), 0, 2)
+        cl_grid.addWidget(self.txt_class_primary, 0, 3)
+        cl_grid.addWidget(QLabel("Summary:"), 1, 0)
+        cl_grid.addWidget(self.txt_class_short, 1, 1, 1, 3)
+        sf.addWidget(self._class_row_w)
+
+        # Deity setters widget
+        self._deity_row_w = QWidget()
+        dt_grid = QGridLayout(self._deity_row_w)
+        dt_grid.setContentsMargins(0, 0, 0, 0)
+        dt_grid.setSpacing(6)
+        self.txt_deity_align = QLineEdit()
+        self.txt_deity_align.setPlaceholderText("e.g. NG, LG, CN")
+        self.txt_deity_domains = QLineEdit()
+        self.txt_deity_domains.setPlaceholderText("e.g. Light, Life, Tempest")
+        self.txt_deity_symbol = QLineEdit()
+        self.txt_deity_symbol.setPlaceholderText("Holy symbol description")
+        self.txt_deity_pantheon = QLineEdit()
+        self.txt_deity_pantheon.setPlaceholderText("e.g. Forgotten Realms, Homebrew")
+        for w in (self.txt_deity_align, self.txt_deity_domains, self.txt_deity_symbol, self.txt_deity_pantheon):
+            w.textChanged.connect(self._on_form_edited)
+        dt_grid.addWidget(QLabel("Alignment:"), 0, 0)
+        dt_grid.addWidget(self.txt_deity_align, 0, 1)
+        dt_grid.addWidget(QLabel("Domains:"), 0, 2)
+        dt_grid.addWidget(self.txt_deity_domains, 0, 3)
+        dt_grid.addWidget(QLabel("Symbol:"), 1, 0)
+        dt_grid.addWidget(self.txt_deity_symbol, 1, 1)
+        dt_grid.addWidget(QLabel("Pantheon:"), 1, 2)
+        dt_grid.addWidget(self.txt_deity_pantheon, 1, 3)
+        sf.addWidget(self._deity_row_w)
+
+        # Language setters widget
+        self._lang_row_w = QWidget()
+        lg_grid = QGridLayout(self._lang_row_w)
+        lg_grid.setContentsMargins(0, 0, 0, 0)
+        lg_grid.setSpacing(6)
+        self.txt_lang_script = QLineEdit()
+        self.txt_lang_script.setPlaceholderText("e.g. Common, Elvish, Dwarvish")
+        self.txt_lang_speakers = QLineEdit()
+        self.txt_lang_speakers.setPlaceholderText("e.g. Elves, merchants")
+        self.chk_lang_exotic = QCheckBox("Exotic Language")
+        self.txt_lang_script.textChanged.connect(self._on_form_edited)
+        self.txt_lang_speakers.textChanged.connect(self._on_form_edited)
+        self.chk_lang_exotic.stateChanged.connect(self._on_form_edited)
+        lg_grid.addWidget(QLabel("Script:"), 0, 0)
+        lg_grid.addWidget(self.txt_lang_script, 0, 1)
+        lg_grid.addWidget(QLabel("Speakers:"), 0, 2)
+        lg_grid.addWidget(self.txt_lang_speakers, 0, 3)
+        lg_grid.addWidget(self.chk_lang_exotic, 1, 0, 1, 4)
+        sf.addWidget(self._lang_row_w)
 
         # Quick Primary Stat Bonus (synced with Rules Tab row 0)
         row_stat = QHBoxLayout()
@@ -893,6 +1071,19 @@ class HomebrewEditorWidget(QWidget):
             spd_raw = str(setters.get("speed", "0"))
             self.spn_race_speed.setValue(int(spd_raw) if spd_raw.isdigit() else 0)
 
+            self.cmb_class_hd.setCurrentText(str(setters.get("hd", "d8")))
+            self.txt_class_primary.setText(str(setters.get("primary", "")))
+            self.txt_class_short.setText(str(setters.get("short", "")))
+
+            self.txt_deity_align.setText(str(setters.get("alignment", "")))
+            self.txt_deity_domains.setText(str(setters.get("domains", "")))
+            self.txt_deity_symbol.setText(str(setters.get("symbol", "")))
+            self.txt_deity_pantheon.setText(str(setters.get("pantheon", "")))
+
+            self.txt_lang_script.setText(str(setters.get("script", "")))
+            self.txt_lang_speakers.setText(str(setters.get("speakers", "")))
+            self.chk_lang_exotic.setChecked(str(setters.get("exotic", "")).lower() == "true")
+
             stats = sp.get("stats") or []
             if stats and isinstance(stats[0], dict):
                 self.cmb_stat_name.setCurrentText(str(stats[0].get("name", "")))
@@ -939,9 +1130,26 @@ class HomebrewEditorWidget(QWidget):
         self._spell_row_w.setVisible(et == "Spell")
         self._equip_row_w.setVisible(et in ("Weapon", "Armor", "Magic Item", "Item"))
         self._race_row_w.setVisible(et == "Race")
+        self._class_row_w.setVisible(et == "Class")
+        self._deity_row_w.setVisible(et == "Deity")
+        self._lang_row_w.setVisible(et == "Language")
         hint = _SUPPORTS_HINTS.get(et)
         if hint:
             self.txt_supports.setPlaceholderText(hint)
+
+    def _clone_existing_element(self) -> None:
+        if self._repo is None or not self._repo.by_id:
+            return
+        dlg = CloneElementDialog(self._repo, parent=self)
+        if dlg.exec() == dlg.DialogCode.Accepted:
+            el = dlg.selected_element()
+            if el is not None:
+                spec = element_to_homebrew_spec(el)
+                self._specs.append(spec)
+                new_idx = len(self._specs) - 1
+                self._refresh_list(select_row=new_idx)
+                self._on_row_selected(new_idx)
+                self._set_dirty(True)
 
     def _regenerate_id(self) -> None:
         et = self.cmb_type.currentText()
@@ -980,8 +1188,11 @@ class HomebrewEditorWidget(QWidget):
             "rarity", "category", "weight", "cost", "attunement", "stealth",
         )
         race_keys = ("size", "speed")
+        class_keys = ("hd", "primary", "short")
+        deity_keys = ("alignment", "domains", "symbol", "pantheon")
+        lang_keys = ("script", "speakers", "exotic")
 
-        for k in spell_keys + equip_keys + race_keys:
+        for k in spell_keys + equip_keys + race_keys + class_keys + deity_keys + lang_keys:
             setters.pop(k, None)
 
         if et == "Spell":
@@ -1034,6 +1245,31 @@ class HomebrewEditorWidget(QWidget):
                 setters["size"] = self.cmb_race_size.currentText()
             if self.spn_race_speed.value() > 0:
                 setters["speed"] = str(self.spn_race_speed.value())
+
+        if et == "Class":
+            setters["hd"] = self.cmb_class_hd.currentText()
+            if self.txt_class_primary.text().strip():
+                setters["primary"] = self.txt_class_primary.text().strip()
+            if self.txt_class_short.text().strip():
+                setters["short"] = self.txt_class_short.text().strip()
+
+        if et == "Deity":
+            if self.txt_deity_align.text().strip():
+                setters["alignment"] = self.txt_deity_align.text().strip()
+            if self.txt_deity_domains.text().strip():
+                setters["domains"] = self.txt_deity_domains.text().strip()
+            if self.txt_deity_symbol.text().strip():
+                setters["symbol"] = self.txt_deity_symbol.text().strip()
+            if self.txt_deity_pantheon.text().strip():
+                setters["pantheon"] = self.txt_deity_pantheon.text().strip()
+
+        if et == "Language":
+            if self.txt_lang_script.text().strip():
+                setters["script"] = self.txt_lang_script.text().strip()
+            if self.txt_lang_speakers.text().strip():
+                setters["speakers"] = self.txt_lang_speakers.text().strip()
+            if self.chk_lang_exotic.isChecked():
+                setters["exotic"] = "true"
 
         # Preserve rows 1+ of stats while keeping row 0 synced with quick stat bonus fields
         stats = [dict(st) for st in (cur.get("stats") or []) if isinstance(st, dict)]
@@ -1328,7 +1564,12 @@ class HomebrewEditorWidget(QWidget):
 class HomebrewEditorDialog(QDialog):
     """Modal dialog wrapper around HomebrewEditorWidget for in-editor access."""
 
-    def __init__(self, custom_dir: Path, parent=None) -> None:
+    def __init__(
+        self,
+        custom_dir: Path,
+        repo: Optional[ContentRepository] = None,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
         self.custom_dir = Path(custom_dir)
         self.setWindowTitle("Visual Homebrew XML Studio")
@@ -1336,7 +1577,9 @@ class HomebrewEditorDialog(QDialog):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 6, 6, 10)
-        self.editor = HomebrewEditorWidget(self.custom_dir, show_save_button=False, parent=self)
+        self.editor = HomebrewEditorWidget(
+            self.custom_dir, show_save_button=False, repo=repo, parent=self
+        )
         root.addWidget(self.editor, 1)
 
         buttons = QDialogButtonBox(

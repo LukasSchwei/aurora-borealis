@@ -138,10 +138,11 @@ class MainWindow(
         self._save_flash_timer = QTimer(self)
         self._save_flash_timer.setSingleShot(True)
         self._save_flash_timer.timeout.connect(self._finish_save_flash)
-
-        # Start new character with NOTHING pre-selected
+        self._init_live_timers()
+        self.engine.variant_encumbrance = bool(getattr(self.config, "variant_encumbrance", False))
         self.state = CharacterState()
         self.computed: ComputedCharacter = self.engine.evaluate(self.state)
+        self._reset_undo_history()
 
         self.setWindowTitle("Aurora Borealis — D&D 5e / 5.5e Character Builder")
         self.setWindowFlags(
@@ -207,6 +208,9 @@ class MainWindow(
             ("Ctrl+N", self.new_character_with_dialog), ("Ctrl+O", self.open_dialog),
             ("Ctrl+S", self.save_character), ("Ctrl+Shift+S", self.save_character_as),
             ("Ctrl+P", self.export_pdf_dialog),
+            ("Ctrl+Z", self.undo_character),
+            ("Ctrl+Y", self.redo_character),
+            ("Ctrl+Shift+Z", self.redo_character),
         ]
         for seq, slot in shortcuts:
             act = QAction(self)
@@ -259,7 +263,7 @@ class MainWindow(
         self.github_view.content_changed.connect(self._on_github_content_changed)
 
         # Screen 2: Homebrew Tab
-        self.homebrew_view = HomebrewEditorWidget(self.custom_dir)
+        self.homebrew_view = HomebrewEditorWidget(self.custom_dir, repo=self.repo)
         self.homebrew_view.pack_saved.connect(self._on_homebrew_pack_saved)
 
         # Screen 3: Settings Tab
@@ -270,6 +274,9 @@ class MainWindow(
         self.settings_view.enforce_attunement_changed.connect(self._on_settings_attunement_changed)
         self.settings_view.short_rest_hit_dice_changed.connect(self._on_settings_short_rest_hit_dice_changed)
         self.settings_view.allow_multiple_inspiration_changed.connect(self._on_settings_multiple_inspiration_changed)
+        self.settings_view.auto_save_changed.connect(self._on_settings_auto_save_changed)
+        self.settings_view.variant_encumbrance_changed.connect(self._on_settings_variant_encumbrance_changed)
+        self.settings_view.currency_rates_changed.connect(self._on_settings_currency_rates_changed)
         self.settings_view.theme_changed.connect(lambda th: self.apply_theme(th, persist=True))
         self.settings_view.scale_changed.connect(lambda sc: self.apply_scale(sc, persist=True))
         self.settings_view.import_custom_folder_requested.connect(self.import_custom_folder)
@@ -325,21 +332,6 @@ class MainWindow(
     def _on_homebrew_pack_saved(self, saved_path: Path) -> None:
         self.reload_repository()
         self.statusBar().showMessage(f"Saved homebrew pack {saved_path.name} and reloaded content")
-
-    def _on_default_overrides_changed(self, overrides: dict) -> None:
-        self.config.default_rule_overrides = {str(k): bool(v) for k, v in overrides.items() if v}
-        self._save_config()
-
-    def _on_settings_attunement_changed(self, enabled: bool) -> None:
-        self.config.enforce_attunement = bool(enabled)
-        self._save_config()
-        self._sync_equipment_tab()
-
-    def _on_settings_short_rest_hit_dice_changed(self, enabled: bool) -> None:
-        self.config.short_rest_use_hit_dice = bool(enabled)
-        self._save_config()
-        if hasattr(self, "_sync_playing_short_rest_tooltip"):
-            self._sync_playing_short_rest_tooltip()
 
     def _sync_theme_views(self, normalized: str) -> None:
         if hasattr(self, "title_bar"):
@@ -599,6 +591,13 @@ class MainWindow(
         if not self._updating:
             self._dirty = True
             self._on_character_marked_dirty()
+            if not self._in_undo_redo:
+                self._undo_timer.start()
+                if (
+                    getattr(self.config, "auto_save_enabled", False)
+                    and self.current_file is not None
+                ):
+                    self._auto_save_timer.start()
 
     def confirm_leave_character(self) -> bool:
         if self.screen_stack.currentWidget() is not self.builder_view:

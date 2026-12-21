@@ -142,6 +142,13 @@ def build_builder_top_bar(win) -> QScrollArea:
     apply_button_icon(win.btn_editor_menu, "menu", size=17)
 
     win.editor_menu = QMenu(win)
+    win.act_editor_undo = QAction("Undo (Ctrl+Z)", win)
+    win.act_editor_undo.triggered.connect(win.undo_character)
+    win.act_editor_redo = QAction("Redo (Ctrl+Y)", win)
+    win.act_editor_redo.triggered.connect(win.redo_character)
+    win.editor_menu.addAction(win.act_editor_undo)
+    win.editor_menu.addAction(win.act_editor_redo)
+    win.editor_menu.addSeparator()
     win.act_editor_rule_overrides = QAction("Rule Overrides…", win)
     win.act_editor_rule_overrides.triggered.connect(win.open_rule_overrides_dialog)
     win.act_editor_build_planner = QAction("Build Planner…", win)

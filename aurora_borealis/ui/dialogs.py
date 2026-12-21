@@ -1325,3 +1325,160 @@ class SpellSwapDialog(QDialog):
     def selected_spell_id(self) -> str:
         cur = self.lst.currentItem()
         return str(cur.data(Qt.ItemDataRole.UserRole) or "") if cur else ""
+
+
+class CurrencyConverterDialog(QDialog):
+    """Convert coins or consolidate up using the configured Settings conversion rates."""
+
+    def __init__(
+        self,
+        currency: dict[str, int],
+        rates: Optional[dict[str, int]] = None,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        from ..config import normalize_currency_rates
+        from ..equipment import coin_values_in_cp, consolidate_currency, convert_currency, currency_total_gp
+
+        self._normalize = normalize_currency_rates
+        self._coin_vals = coin_values_in_cp
+        self._consolidate = consolidate_currency
+        self._convert = convert_currency
+        self._total_gp = currency_total_gp
+
+        self._rates = normalize_currency_rates(rates)
+        self._currency = {
+            coin: max(0, int(currency.get(coin, 0))) for coin in ("cp", "sp", "ep", "gp", "pp")
+        }
+        self.setWindowTitle("Currency Converter")
+        self.setMinimumWidth(440)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        self.lbl_balances = QLabel("")
+        self.lbl_balances.setObjectName("AccentText")
+        self.lbl_balances.setWordWrap(True)
+        lay.addWidget(self.lbl_balances)
+
+        rate_txt = (
+            f"Active Rates (Settings): 1 SP = {self._rates['cp_per_sp']} CP • "
+            f"1 GP = {self._rates['sp_per_gp']} SP • "
+            f"1 GP = {self._rates['ep_per_gp']} EP • "
+            f"1 PP = {self._rates['gp_per_pp']} GP"
+        )
+        lbl_rates = QLabel(rate_txt)
+        lbl_rates.setObjectName("MutedText")
+        lbl_rates.setWordWrap(True)
+        lay.addWidget(lbl_rates)
+
+        conv_row = QHBoxLayout()
+        conv_row.setSpacing(6)
+        self.spn_amount = QSpinBox()
+        self.spn_amount.setRange(1, 999999)
+        self.spn_amount.setValue(10)
+        self.spn_amount.valueChanged.connect(self._update_preview)
+
+        self.cmb_from = QComboBox()
+        self.cmb_from.addItems(["CP", "SP", "EP", "GP", "PP"])
+        self.cmb_from.setCurrentText("SP")
+        self.cmb_from.currentIndexChanged.connect(self._update_preview)
+
+        self.cmb_to = QComboBox()
+        self.cmb_to.addItems(["CP", "SP", "EP", "GP", "PP"])
+        self.cmb_to.setCurrentText("GP")
+        self.cmb_to.currentIndexChanged.connect(self._update_preview)
+
+        self.btn_convert = QPushButton("Convert")
+        self.btn_convert.setObjectName("PrimaryBtn")
+        self.btn_convert.clicked.connect(self._do_convert)
+        conv_row.addWidget(self.spn_amount)
+        conv_row.addWidget(self.cmb_from)
+        conv_row.addWidget(QLabel("→"))
+        conv_row.addWidget(self.cmb_to)
+        conv_row.addWidget(self.btn_convert)
+        lay.addLayout(conv_row)
+
+        self.lbl_preview = QLabel("")
+        self.lbl_preview.setWordWrap(True)
+        lay.addWidget(self.lbl_preview)
+
+        cons_row = QHBoxLayout()
+        self.chk_keep_ep = QCheckBox("Keep EP")
+        self.btn_consolidate = QPushButton("Consolidate Up (Larger Coins)")
+        self.btn_consolidate.clicked.connect(self._do_consolidate)
+        cons_row.addWidget(self.chk_keep_ep)
+        cons_row.addWidget(self.btn_consolidate, 1)
+        lay.addLayout(cons_row)
+
+        self.lbl_status = QLabel("")
+        self.lbl_status.setObjectName("MutedText")
+        self.lbl_status.setWordWrap(True)
+        lay.addWidget(self.lbl_status)
+
+        btns = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        ok_btn = btns.button(QDialogButtonBox.StandardButton.Ok)
+        if ok_btn is not None:
+            ok_btn.setText("Apply")
+            ok_btn.setObjectName("PrimaryBtn")
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+        self._refresh_balances()
+        self._update_preview()
+        ensure_widgets_fit(self)
+
+    def _refresh_balances(self) -> None:
+        parts = [f"{self._currency[c]} {c.upper()}" for c in ("pp", "gp", "ep", "sp", "cp")]
+        tot = self._total_gp(self._currency, rates=self._rates)
+        self.lbl_balances.setText(f"Current: {' • '.join(parts)}  (Total ≈ {tot:.2f} GP)")
+
+    def _update_preview(self) -> None:
+        fc = self.cmb_from.currentText().lower()
+        tc = self.cmb_to.currentText().lower()
+        amt = self.spn_amount.value()
+        vals = self._coin_vals(self._rates)
+        if fc == tc:
+            self.lbl_preview.setText("Choose two different coin types.")
+            return
+        total_cp = amt * vals[fc]
+        gained = total_cp // vals[tc]
+        rem_cp = total_cp % vals[tc]
+        if gained <= 0:
+            needed = (vals[tc] + vals[fc] - 1) // vals[fc]
+            self.lbl_preview.setText(
+                f"Need at least {needed} {fc.upper()} for 1 {tc.upper()}."
+            )
+        else:
+            rem_s = f" (+ {rem_cp} cp remainder)" if rem_cp else ""
+            self.lbl_preview.setText(
+                f"Preview: {amt} {fc.upper()} → {gained} {tc.upper()}{rem_s}"
+            )
+
+    def _do_convert(self) -> None:
+        ok, new_cur, msg = self._convert(
+            self._currency,
+            self.cmb_from.currentText().lower(),
+            self.cmb_to.currentText().lower(),
+            self.spn_amount.value(),
+            rates=self._rates,
+        )
+        self.lbl_status.setText(msg)
+        if ok:
+            self._currency = new_cur
+            self._refresh_balances()
+
+    def _do_consolidate(self) -> None:
+        self._currency = self._consolidate(
+            self._currency,
+            rates=self._rates,
+            keep_ep=self.chk_keep_ep.isChecked(),
+        )
+        self._refresh_balances()
+        self.lbl_status.setText("Consolidated coins into larger denominations.")
+
+    def updated_currency(self) -> dict[str, int]:
+        return dict(self._currency)

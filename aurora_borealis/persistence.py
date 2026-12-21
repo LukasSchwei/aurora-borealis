@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 from pathlib import Path
 from typing import Optional
@@ -246,6 +247,8 @@ def serialize_character_xml(
     etree.SubElement(disp, "hp").text = str(computed.max_hp)
     etree.SubElement(disp, "ac").text = str(computed.armor_class)
     etree.SubElement(disp, "speed").text = str(computed.speed)
+    if state.campaign:
+        etree.SubElement(disp, "campaign").text = state.campaign
     if state.portrait_path:
         etree.SubElement(disp, "portrait").text = state.portrait_path
     if state.portrait_base64:
@@ -265,6 +268,8 @@ def serialize_character_xml(
         etree.SubElement(inp, "deity-custom").text = state.deity_custom
     etree.SubElement(inp, "backstory").text = state.backstory
     etree.SubElement(inp, "notes").text = state.notes
+    if state.campaign:
+        etree.SubElement(inp, "campaign").text = state.campaign
     if state.portrait_path:
         etree.SubElement(inp, "portrait").text = state.portrait_path
     if state.portrait_base64:
@@ -525,6 +530,29 @@ def serialize_character_xml(
             en = etree.SubElement(bp_node, "entry", **attrs)
             en.text = str(entry.get("notes") or "")
 
+    # Structured Session Notes
+    if state.session_notes:
+        sn_root = etree.SubElement(build, "session-notes")
+        for entry in state.session_notes:
+            if not isinstance(entry, dict):
+                continue
+            eid = str(entry.get("id") or "").strip()
+            etitle = str(entry.get("title") or "").strip()
+            edate = str(entry.get("date") or "").strip()
+            ecat = str(entry.get("category") or "Session").strip()
+            econtent = str(entry.get("content") or "")
+            if not (etitle or econtent.strip()):
+                continue
+            en = etree.SubElement(
+                sn_root,
+                "entry",
+                id=eid,
+                title=etitle,
+                date=edate,
+                category=ecat,
+            )
+            en.text = econtent
+
     # Live Play & Spell Tracking State
     has_play_state = (
         state.current_hp is not None
@@ -539,6 +567,8 @@ def serialize_character_xml(
         or any(int(v or 0) > 0 for v in state.feature_uses.values())
         or bool(state.custom_trackers)
         or any(str(v or "").strip() for v in state.spellbook_notes.values())
+        or bool(state.active_buffs)
+        or bool(state.custom_buffs)
     )
     if has_play_state:
         ps_attrs: dict[str, str] = {}
@@ -596,6 +626,29 @@ def serialize_character_xml(
             if sid and ntxt:
                 sn = etree.SubElement(ps_node, "spell-note", id=str(sid))
                 sn.text = ntxt
+        for bid in state.active_buffs:
+            btxt = str(bid or "").strip()
+            if btxt:
+                etree.SubElement(ps_node, "buff", id=btxt)
+        for cb in state.custom_buffs:
+            if not isinstance(cb, dict):
+                continue
+            cb_name = str(cb.get("name") or "").strip()
+            if not cb_name:
+                continue
+            etree.SubElement(
+                ps_node,
+                "custom-buff",
+                id=str(cb.get("id") or "").strip(),
+                name=cb_name,
+                ac=str(int(cb.get("ac", 0) or 0)),
+                speed=str(int(cb.get("speed", 0) or 0)),
+                attack=str(cb.get("attack") or ""),
+                damage=str(cb.get("damage") or ""),
+                save=str(cb.get("save") or ""),
+                check=str(cb.get("check") or ""),
+                active="true" if cb.get("active", True) else "false",
+            )
 
     return etree.tostring(root, encoding="utf-8", xml_declaration=True, pretty_print=True)
 
@@ -609,7 +662,9 @@ def save_dnd5e(
     path = Path(path)
     xml_bytes = serialize_character_xml(state, repo, computed)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(xml_bytes)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_bytes(xml_bytes)
+    os.replace(tmp_path, path)
 
 
 def load_dnd5e(path: Path, repo: ContentRepository) -> CharacterState:
@@ -638,6 +693,7 @@ def parse_character_xml(
     disp_bg_name = ""
     if disp is not None:
         state.name = (disp.findtext("name") or state.name).strip()
+        state.campaign = (disp.findtext("campaign") or "").strip()
         disp_race_name = (disp.findtext("race") or "").strip()
         disp_class_name = (disp.findtext("class") or "").strip()
         disp_bg_name = (disp.findtext("background") or "").strip()
@@ -671,6 +727,8 @@ def parse_character_xml(
             state.ruleset = rs_inp
         state.gender = (inp.findtext("gender") or "").strip()
         state.faith = (inp.findtext("faith") or "").strip()
+        if not state.campaign:
+            state.campaign = (inp.findtext("campaign") or "").strip()
         state.deity_custom = (inp.findtext("deity-custom") or "").strip()
         state.backstory = (
             inp.findtext("backstory")
@@ -1378,6 +1436,23 @@ def parse_character_xml(
                 }
             )
 
+    sn_root = build.find("session-notes")
+    if sn_root is not None:
+        for en in sn_root.findall("entry"):
+            etitle = (en.get("title") or "").strip()
+            econtent = en.text or ""
+            if not (etitle or econtent.strip()):
+                continue
+            state.session_notes.append(
+                {
+                    "id": (en.get("id") or "").strip(),
+                    "title": etitle,
+                    "date": (en.get("date") or "").strip(),
+                    "category": (en.get("category") or "Session").strip() or "Session",
+                    "content": econtent,
+                }
+            )
+
     ps_node = build.find("play-state")
     if ps_node is not None:
         chp_s = (ps_node.get("current-hp") or "").strip()
@@ -1438,5 +1513,28 @@ def parse_character_xml(
             ntxt = (sn_node.text or "").strip()
             if sid and ntxt:
                 state.spellbook_notes[sid] = ntxt
+        for b_node in ps_node.findall("buff"):
+            bid = (b_node.get("id") or "").strip()
+            if bid and bid not in state.active_buffs:
+                state.active_buffs.append(bid)
+        for cb_node in ps_node.findall("custom-buff"):
+            cb_name = (cb_node.get("name") or "").strip()
+            if not cb_name:
+                continue
+            ac_s = (cb_node.get("ac") or "0").strip()
+            sp_s = (cb_node.get("speed") or "0").strip()
+            state.custom_buffs.append(
+                {
+                    "id": (cb_node.get("id") or "").strip(),
+                    "name": cb_name,
+                    "ac": int(ac_s) if ac_s.lstrip("-").isdigit() else 0,
+                    "speed": int(sp_s) if sp_s.lstrip("-").isdigit() else 0,
+                    "attack": (cb_node.get("attack") or "").strip(),
+                    "damage": (cb_node.get("damage") or "").strip(),
+                    "save": (cb_node.get("save") or "").strip(),
+                    "check": (cb_node.get("check") or "").strip(),
+                    "active": (cb_node.get("active") or "true").lower() == "true",
+                }
+            )
 
     return state

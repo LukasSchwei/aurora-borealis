@@ -197,6 +197,8 @@ class CharacterState:
     hair: str = ""
     backstory: str = ""
     notes: str = ""
+    campaign: str = ""
+    session_notes: list[dict] = field(default_factory=list)
     portrait_path: str = ""
     portrait_base64: str = ""
 
@@ -265,6 +267,8 @@ class CharacterState:
     feature_uses: dict[str, int] = field(default_factory=dict)
     custom_trackers: list[dict] = field(default_factory=list)
     spellbook_notes: dict[str, str] = field(default_factory=dict)
+    active_buffs: list[str] = field(default_factory=list)
+    custom_buffs: list[dict] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.heroic_inspiration = max(0, int(self.heroic_inspiration or 0))

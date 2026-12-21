@@ -11,9 +11,12 @@ from typing import Optional
 from lxml import etree
 
 from .loader import ContentRepository
+from .models import Element
 
 HOMEBREW_ELEMENT_TYPES: tuple[str, ...] = (
+    "Class",
     "Race",
+    "Subrace",
     "Archetype",
     "Feat",
     "Spell",
@@ -21,6 +24,8 @@ HOMEBREW_ELEMENT_TYPES: tuple[str, ...] = (
     "Weapon",
     "Armor",
     "Background",
+    "Language",
+    "Deity",
     "Class Feature",
     "Archetype Feature",
     "Racial Trait",
@@ -213,6 +218,102 @@ HOMEBREW_STARTER_TEMPLATES: dict[str, tuple[str, dict]] = {
                 {"type": "Proficiency", "id": "ID_PROFICIENCY_SKILL_NATURE", "level": 1},
             ],
             "selects": [{"type": "Language", "name": "Cartographer Language", "supports": "Standard", "number": 1, "level": 1}],
+        },
+    ),
+    "class": (
+        "Class — Custom Playable Class",
+        {
+            "type": "Class",
+            "name": "Frostblade",
+            "source": "Homebrew",
+            "id": "",
+            "supports": "Martial",
+            "description": "A disciplined warrior who channels winter magic through steel and resolve.",
+            "sheet_action": "",
+            "sheet_usage": "",
+            "sheet_description": "",
+            "setters": {
+                "hd": "d10",
+                "short": "A frost-forged martial warrior combining steel and winter resilience.",
+                "primary": "Strength or Dexterity",
+            },
+            "stats": [],
+            "grants": [
+                {"type": "Proficiency", "id": "ID_PROFICIENCY_SAVINGTHROW_STRENGTH", "level": 1},
+                {"type": "Proficiency", "id": "ID_PROFICIENCY_SAVINGTHROW_CONSTITUTION", "level": 1},
+                {"type": "Proficiency", "id": "ID_PROFICIENCY_ARMOR_PROFICIENCY_LIGHT_ARMOR", "level": 1},
+                {"type": "Proficiency", "id": "ID_PROFICIENCY_ARMOR_PROFICIENCY_MEDIUM_ARMOR", "level": 1},
+                {"type": "Proficiency", "id": "ID_PROFICIENCY_WEAPON_PROFICIENCY_SIMPLE_WEAPONS", "level": 1},
+                {"type": "Proficiency", "id": "ID_PROFICIENCY_WEAPON_PROFICIENCY_MARTIAL_WEAPONS", "level": 1},
+            ],
+            "selects": [
+                {"type": "Proficiency", "name": "Class Skills (Frostblade)", "supports": "Skill", "number": 2, "level": 1},
+            ],
+        },
+    ),
+    "subrace": (
+        "Subrace — Ancestry Variant",
+        {
+            "type": "Subrace",
+            "name": "Glacier Dwarf",
+            "source": "Homebrew",
+            "id": "",
+            "supports": "Dwarf",
+            "description": "Dwarves raised beneath ancient ice shelves develop an enduring chill-warded constitution.",
+            "sheet_action": "",
+            "sheet_usage": "",
+            "sheet_description": "",
+            "setters": {},
+            "stats": [
+                {"name": "wisdom", "value": "1"},
+            ],
+            "grants": [],
+            "selects": [],
+        },
+    ),
+    "language": (
+        "Language — Standard / Exotic",
+        {
+            "type": "Language",
+            "name": "Boreal Cant",
+            "source": "Homebrew",
+            "id": "",
+            "supports": "Standard",
+            "description": "A brisk, rhythmic trade tongue spoken across frozen northern harbors.",
+            "sheet_action": "",
+            "sheet_usage": "",
+            "sheet_description": "",
+            "setters": {
+                "script": "Common",
+                "speakers": "Northern navigators, ice-merchants",
+                "exotic": "false",
+            },
+            "stats": [],
+            "grants": [],
+            "selects": [],
+        },
+    ),
+    "deity": (
+        "Deity — Pantheon Entry",
+        {
+            "type": "Deity",
+            "name": "Solaria, Keeper of Dawn",
+            "source": "Homebrew",
+            "id": "",
+            "supports": "",
+            "description": "Goddess of aurora light, safe passage, and steadfast hope during the longest night.",
+            "sheet_action": "",
+            "sheet_usage": "",
+            "sheet_description": "",
+            "setters": {
+                "alignment": "NG",
+                "domains": "Light, Twilight",
+                "symbol": "A golden lantern crowned with northern ribbons",
+                "pantheon": "Boreal",
+            },
+            "stats": [],
+            "grants": [],
+            "selects": [],
         },
     ),
 }
@@ -672,3 +773,55 @@ def render_homebrew_preview_html(spec: dict, theme: str = "dark") -> str:
     </body>
     </html>
     """
+
+
+def element_to_homebrew_spec(el: Element, source: str = "Homebrew") -> dict:
+    """Convert any loaded ContentRepository Element into a fresh Homebrew spec dict."""
+    clone_name = f"{el.name} (Copy)"
+    clean_source = (source or "Homebrew").strip() or "Homebrew"
+    new_id = make_homebrew_id(el.type, clone_name, clean_source)
+    setters = {str(k): str(v) for k, v in (el.setters or {}).items()}
+    stats = [
+        {
+            "name": st.name,
+            "value": st.value,
+            "bonus": st.bonus,
+            "level": st.level,
+            "maximum": st.maximum,
+        }
+        for st in (el.stat_rules or [])
+    ]
+    grants = [
+        {
+            "type": gr.type,
+            "id": gr.id,
+            "level": gr.level,
+            "requirements": gr.requirements,
+        }
+        for gr in (el.grant_rules or [])
+    ]
+    selects = [
+        {
+            "type": sl.type,
+            "name": sl.name,
+            "supports": sl.supports,
+            "number": sl.number,
+            "level": sl.level,
+        }
+        for sl in (el.select_rules or [])
+    ]
+    return {
+        "type": el.type if el.type in HOMEBREW_ELEMENT_TYPES else "Feat",
+        "name": clone_name,
+        "source": clean_source,
+        "id": new_id,
+        "supports": ", ".join(el.supports or []),
+        "description": el.description_html or "",
+        "sheet_action": el.sheet_action or "",
+        "sheet_usage": el.sheet_usage or "",
+        "sheet_description": el.sheet_description or "",
+        "setters": setters,
+        "stats": stats,
+        "grants": grants,
+        "selects": selects,
+    }

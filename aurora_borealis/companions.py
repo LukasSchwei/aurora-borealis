@@ -44,6 +44,8 @@ class CompanionState:
     owner_spell_attack: int = 5
     owner_ability_mod: int = 3
     scale_with_owner: bool = True
+    campaign: str = ""
+    conditions: list[str] = field(default_factory=list)
     portrait_path: str = ""
     portrait_base64: str = ""
 
@@ -90,6 +92,8 @@ class CompanionState:
             "owner_spell_attack": self.owner_spell_attack,
             "owner_ability_mod": self.owner_ability_mod,
             "scale_with_owner": self.scale_with_owner,
+            "campaign": self.campaign,
+            "conditions": list(self.conditions),
             "portrait_path": self.portrait_path,
             "portrait_base64": self.portrait_base64,
             "ac": self.ac,
@@ -153,6 +157,8 @@ class CompanionState:
             owner_spell_attack=int(data.get("owner_spell_attack", 5)),
             owner_ability_mod=int(data.get("owner_ability_mod", 3)),
             scale_with_owner=bool(data.get("scale_with_owner", True)),
+            campaign=str(data.get("campaign") or ""),
+            conditions=[str(c).strip() for c in data.get("conditions", []) if str(c).strip()],
             portrait_path=str(data.get("portrait_path") or ""),
             portrait_base64=str(data.get("portrait_base64") or ""),
             ac=int(data.get("ac", 13)),
@@ -669,6 +675,8 @@ def save_dndcomp(comp: CompanionState, path: Path) -> None:
     etree.SubElement(disp, "ruleset").text = comp.ruleset or "5e"
     etree.SubElement(disp, "owner").text = comp.owner_name
     etree.SubElement(disp, "level").text = str(comp.owner_level)
+    if comp.campaign:
+        etree.SubElement(disp, "campaign").text = comp.campaign
     etree.SubElement(disp, "ac").text = str(stats["ac"])
     etree.SubElement(disp, "hp").text = str(stats["max_hp"])
     etree.SubElement(disp, "speed").text = comp.speed
@@ -724,6 +732,13 @@ def save_dndcomp(comp: CompanionState, path: Path) -> None:
         )
         an.text = act.description
 
+    if comp.conditions:
+        conds_node = etree.SubElement(body, "conditions")
+        for cond in comp.conditions:
+            c_txt = str(cond or "").strip()
+            if c_txt:
+                etree.SubElement(conds_node, "condition").text = c_txt
+
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(etree.tostring(root, encoding="utf-8", xml_declaration=True, pretty_print=True))
 
@@ -747,6 +762,7 @@ def load_dndcomp(path: Path) -> CompanionState:
         comp.cr = (disp.findtext("cr") or comp.cr).strip()
         comp.ruleset = (disp.findtext("ruleset") or comp.ruleset).strip()
         comp.owner_name = (disp.findtext("owner") or "").strip()
+        comp.campaign = (disp.findtext("campaign") or "").strip()
         lvl_s = (disp.findtext("level") or "1").strip()
         if lvl_s.isdigit():
             comp.owner_level = max(1, min(20, int(lvl_s)))
@@ -810,6 +826,11 @@ def load_dndcomp(path: Path) -> CompanionState:
                 description=(n.text or "").strip(),
             )
             for n in body.findall("actions/action")
+        ]
+        comp.conditions = [
+            (n.text or "").strip()
+            for n in body.findall("conditions/condition")
+            if (n.text or "").strip()
         ]
     return comp
 

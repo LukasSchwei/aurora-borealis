@@ -32,17 +32,20 @@ from PySide6.QtWidgets import (
 from ...engine import compute_max_attuned_items, is_equipment_proficient, parse_weight_lb
 from ...equipment import (
     STARTING_EQUIPMENT_NOTE_PREFIX,
+    add_currency_cp,
     deduct_currency,
     element_cost_cp,
     format_cp,
     get_character_containers,
     get_equipment_pack_contents,
     is_equipment_pack,
+    sell_item_value_cp,
     unpack_equipment_pack,
 )
 from ...models import Element, InventoryItem
 from ...rules_55e import WEAPON_MASTERY_TABLE, get_weapon_mastery
 from ..dialogs import (
+    CurrencyConverterDialog,
     CustomItemDialog,
     MagicGearDialog,
     ManageContainersDialog,
@@ -77,6 +80,12 @@ class EquipmentTabMixin:
             self.cur_spins[coin] = spn
         self.lbl_total_weight = QLabel("Total Weight: 0.0 / 150 lb (Normal)")
         self.lbl_total_weight.setObjectName("AccentText")
+        self.btn_convert_currency = QPushButton("Convert Coins")
+        self.btn_convert_currency.setObjectName("CompactCardBtn")
+        self.btn_convert_currency.setToolTip("Convert coins or consolidate up using Settings conversion rates")
+        self.btn_convert_currency.clicked.connect(self._open_currency_converter)
+        fit_button(self.btn_convert_currency)
+        cur_layout.addWidget(self.btn_convert_currency)
         cur_layout.addStretch()
         cur_layout.addWidget(self.lbl_total_weight)
         layout.addWidget(cur_group)
@@ -255,11 +264,15 @@ class EquipmentTabMixin:
         self.btn_open_pack.setVisible(False)
         self.btn_edit_inventory = QPushButton("Edit Item / Container")
         self.btn_edit_inventory.clicked.connect(self._edit_selected_inventory_item)
+        self.btn_sell_inventory = QPushButton("Sell (50%)")
+        self.btn_sell_inventory.setToolTip("Sell 1 unit of selected item for 50% of its catalog cost")
+        self.btn_sell_inventory.clicked.connect(self._sell_selected_inventory)
         btn_rem_eq = QPushButton("Remove Selected Item")
         btn_rem_eq.setObjectName("DangerBtn")
         btn_rem_eq.clicked.connect(self._remove_selected_inventory)
         inv_btns.addWidget(self.btn_open_pack)
         inv_btns.addWidget(self.btn_edit_inventory)
+        inv_btns.addWidget(self.btn_sell_inventory)
         inv_btns.addWidget(btn_rem_eq)
         inv_layout.addLayout(inv_btns)
 
@@ -893,14 +906,15 @@ class EquipmentTabMixin:
         el = self._selected_catalog_equipment()
         if el is None:
             return
-        cost_cp = element_cost_cp(el)
+        rates = getattr(self.config, "currency_conversion_rates", None)
+        cost_cp = element_cost_cp(el, rates=rates)
         if cost_cp > 0:
-            ok, new_cur = deduct_currency(self.state.currency, cost_cp)
+            ok, new_cur = deduct_currency(self.state.currency, cost_cp, rates=rates)
             if not ok:
                 QMessageBox.warning(
                     self,
                     "Insufficient Funds",
-                    f"{el.name} costs {format_cp(cost_cp)}, which exceeds your current coins.",
+                    f"{el.name} costs {format_cp(cost_cp, rates=rates)}, which exceeds your current coins.",
                 )
                 return
             self.state.currency = new_cur
@@ -967,6 +981,46 @@ class EquipmentTabMixin:
                 self.state.currency["gp"] = self.state.currency.get("gp", 0) + gold_gp
             self._mark_dirty()
             self._recalculate_and_refresh()
+
+    def _open_currency_converter(self) -> None:
+        rates = getattr(self.config, "currency_conversion_rates", None)
+        dlg = CurrencyConverterDialog(self.state.currency, rates=rates, parent=self)
+        if dlg.exec() == dlg.DialogCode.Accepted:
+            self.state.currency = dlg.updated_currency()
+            self._mark_dirty()
+            self._recalculate_and_refresh()
+
+    def _sell_selected_inventory(self) -> None:
+        row = self.tbl_inventory.currentRow()
+        if not (0 <= row < self.tbl_inventory.rowCount()):
+            return
+        name_it = self.tbl_inventory.item(row, 0)
+        orig_idx = name_it.data(Qt.ItemDataRole.UserRole) if name_it else row
+        if not isinstance(orig_idx, int) or not (0 <= orig_idx < len(self.state.inventory)):
+            return
+        inv = self.state.inventory[orig_idx]
+        el = self.repo.get(inv.element_id) if inv.element_id else None
+        rates = getattr(self.config, "currency_conversion_rates", None)
+        gain_cp = sell_item_value_cp(inv, el, rates=rates, ratio=0.5)
+        if gain_cp <= 0:
+            QMessageBox.information(
+                self,
+                "No Resale Value",
+                f"{inv.name} has no catalog price to calculate a 50% resale value.",
+            )
+            return
+        self.state.currency = add_currency_cp(self.state.currency, gain_cp, rates=rates)
+        item_name = inv.name
+        if inv.quantity > 1:
+            inv.quantity -= 1
+        else:
+            self.state.inventory.pop(orig_idx)
+        self._mark_dirty()
+        self._recalculate_and_refresh()
+        if hasattr(self, "statusBar"):
+            self.statusBar().showMessage(
+                f"Sold 1× {item_name} for {format_cp(gain_cp, rates=rates)}."
+            )
 
     def _remove_selected_inventory(self) -> None:
         row = self.tbl_inventory.currentRow()

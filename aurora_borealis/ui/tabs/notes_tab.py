@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -23,6 +24,7 @@ from ...paths import get_os_downloads_dir
 from ...persistence import encode_portrait_file
 from ..dialogs import pixmap_from_portrait
 from ..ui_helpers import configure_dropdown_combo
+from .play_session_notes import SessionNotesPanel
 
 
 class NotesTabMixin:
@@ -73,6 +75,8 @@ class NotesTabMixin:
         self.txt_eyes = QLineEdit()
         self.txt_skin = QLineEdit()
         self.txt_hair = QLineEdit()
+        self.txt_campaign = QLineEdit()
+        self.txt_campaign.setPlaceholderText("Optional campaign or party tag…")
 
         fields = [
             ("Character Name:", self.txt_name, 0, 0),
@@ -87,6 +91,7 @@ class NotesTabMixin:
             ("Eyes:", self.txt_eyes, 4, 2),
             ("Skin:", self.txt_skin, 5, 0),
             ("Hair:", self.txt_hair, 5, 2),
+            ("Campaign / Group:", self.txt_campaign, 6, 0),
         ]
         for label, widget, r, c in fields:
             form.addWidget(QLabel(label), r, c)
@@ -106,9 +111,21 @@ class NotesTabMixin:
 
         notes_box = QGroupBox("Session Notes")
         n_l = QVBoxLayout(notes_box)
+        ntabs = QTabWidget()
+        log_wrap = QWidget()
+        ll = QVBoxLayout(log_wrap)
+        ll.setContentsMargins(6, 6, 6, 6)
+        self.notes_session_panel = SessionNotesPanel()
+        self.notes_session_panel.notes_changed.connect(
+            lambda: self._on_session_notes_changed("notes")
+        )
+        ll.addWidget(self.notes_session_panel, 1)
+        ntabs.addTab(log_wrap, "Structured Log")
+
         self.txt_notes = QPlainTextEdit()
         self.txt_notes.textChanged.connect(self._on_notes_changed)
-        n_l.addWidget(self.txt_notes)
+        ntabs.addTab(self.txt_notes, "Quick Notes")
+        n_l.addWidget(ntabs, 1)
         layout.addWidget(notes_box, 1)
         return tab
 
@@ -160,10 +177,13 @@ class NotesTabMixin:
         self.txt_eyes.setText(self.state.eyes)
         self.txt_skin.setText(self.state.skin)
         self.txt_hair.setText(self.state.hair)
+        self.txt_campaign.setText(self.state.campaign)
         if self.txt_backstory.toPlainText() != self.state.backstory:
             self.txt_backstory.setPlainText(self.state.backstory)
         if self.txt_notes.toPlainText() != self.state.notes:
             self.txt_notes.setPlainText(self.state.notes)
+        if hasattr(self, "notes_session_panel"):
+            self.notes_session_panel.load_entries(self.state.session_notes)
 
     def _on_align_deity_changed(self) -> None:
         if self._updating:
@@ -224,6 +244,7 @@ class NotesTabMixin:
         self.state.eyes = self.txt_eyes.text()
         self.state.skin = self.txt_skin.text()
         self.state.hair = self.txt_hair.text()
+        self.state.campaign = self.txt_campaign.text().strip()
         self.state.backstory = self.txt_backstory.toPlainText()
         self.state.notes = self.txt_notes.toPlainText()
         self.lbl_char_name.setText(self.state.name or "New Adventurer")

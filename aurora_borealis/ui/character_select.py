@@ -108,15 +108,18 @@ class CharacterSelectView(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Clean Library Toolbar (Search, Quick Pills, Filters, ☰ Menu)
+        # Clean Library Toolbar (Row 1: Search, Quick Pills, ☰ Menu; Row 2: Filters)
         sub_bar = QFrame()
         sub_bar.setObjectName("SubBar")
-        sub_layout = QHBoxLayout(sub_bar)
-        sub_layout.setContentsMargins(14, 10, 14, 10)
+        sub_vbox = QVBoxLayout(sub_bar)
+        sub_vbox.setContentsMargins(14, 8, 14, 8)
+        sub_vbox.setSpacing(6)
+
+        sub_layout = QHBoxLayout()
         sub_layout.setSpacing(6)
 
         self.txt_search = QLineEdit()
-        self.txt_search.setPlaceholderText("Search name, race, class…")
+        self.txt_search.setPlaceholderText("Search name, race, class, campaign…")
         self.txt_search.setMinimumWidth(140)
         self.txt_search.textChanged.connect(self._render_cards)
 
@@ -135,8 +138,9 @@ class CharacterSelectView(QWidget):
         sub_layout.addWidget(self.btn_fav)
         sub_layout.addWidget(self.btn_comp)
 
-        # Library Filters (Ruleset, Class, Sort)
-        sub_layout.addSpacing(4)
+        # Library Filters (Ruleset, Class, Campaign, Sort)
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(6)
 
         self.cmb_filter_ruleset = QComboBox()
         self.cmb_filter_ruleset.setToolTip("Filter by Ruleset")
@@ -152,6 +156,12 @@ class CharacterSelectView(QWidget):
         self.cmb_filter_class.addItem("All Classes", "")
         configure_dropdown_combo(self.cmb_filter_class, max_visible=14)
         self.cmb_filter_class.currentIndexChanged.connect(self._render_cards)
+
+        self.cmb_filter_campaign = QComboBox()
+        self.cmb_filter_campaign.setToolTip("Filter by Campaign / Group")
+        self.cmb_filter_campaign.addItem("All Campaigns", "")
+        configure_dropdown_combo(self.cmb_filter_campaign, max_visible=14)
+        self.cmb_filter_campaign.currentIndexChanged.connect(self._render_cards)
 
         self.cmb_sort = QComboBox()
         self.cmb_sort.setToolTip("Sort Library")
@@ -172,12 +182,13 @@ class CharacterSelectView(QWidget):
         self.lbl_filter_count.setObjectName("MutedText")
         self.lbl_filter_count.hide()
 
-        sub_layout.addWidget(self.cmb_filter_ruleset)
-        sub_layout.addWidget(self.cmb_filter_class)
-        sub_layout.addWidget(self.cmb_sort)
-        sub_layout.addWidget(self.btn_reset_filters)
-        sub_layout.addWidget(self.lbl_filter_count)
-        sub_layout.addStretch()
+        filter_row.addWidget(self.cmb_filter_ruleset)
+        filter_row.addWidget(self.cmb_filter_class)
+        filter_row.addWidget(self.cmb_filter_campaign)
+        filter_row.addWidget(self.cmb_sort)
+        filter_row.addWidget(self.btn_reset_filters)
+        filter_row.addWidget(self.lbl_filter_count)
+        filter_row.addStretch()
 
         # Three-lines (☰) Dropdown Menu (Create Character, Create Companion, Import, Refresh)
         self.btn_library_menu = QPushButton("")
@@ -205,6 +216,8 @@ class CharacterSelectView(QWidget):
 
         self.btn_library_menu.clicked.connect(self._open_library_menu)
         sub_layout.addWidget(self.btn_library_menu)
+        sub_vbox.addLayout(sub_layout)
+        sub_vbox.addLayout(filter_row)
 
         root.addWidget(sub_bar)
 
@@ -234,6 +247,9 @@ class CharacterSelectView(QWidget):
         self.cmb_filter_class.blockSignals(True)
         self.cmb_filter_class.setCurrentIndex(0)
         self.cmb_filter_class.blockSignals(False)
+        self.cmb_filter_campaign.blockSignals(True)
+        self.cmb_filter_campaign.setCurrentIndex(0)
+        self.cmb_filter_campaign.blockSignals(False)
         self.cmb_sort.blockSignals(True)
         self.cmb_sort.setCurrentIndex(0)
         self.cmb_sort.blockSignals(False)
@@ -276,6 +292,22 @@ class CharacterSelectView(QWidget):
         self.cmb_filter_class.setCurrentIndex(idx if idx >= 0 else 0)
         self.cmb_filter_class.blockSignals(False)
 
+    def _refresh_campaign_filter_options(self) -> None:
+        prev = self.cmb_filter_campaign.currentData() or ""
+        campaigns: dict[str, str] = {}
+        for s in self._summaries:
+            tag = (getattr(s, "campaign", "") or "").strip()
+            if tag:
+                campaigns.setdefault(tag.lower(), tag)
+        self.cmb_filter_campaign.blockSignals(True)
+        self.cmb_filter_campaign.clear()
+        self.cmb_filter_campaign.addItem("All Campaigns", "")
+        for key in sorted(campaigns.keys()):
+            self.cmb_filter_campaign.addItem(campaigns[key], key)
+        idx = self.cmb_filter_campaign.findData(prev)
+        self.cmb_filter_campaign.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cmb_filter_campaign.blockSignals(False)
+
     def set_characters(self, summaries: list[CharacterSummary]) -> None:
         self._summaries = list(summaries)
         fav_count = sum(1 for s in summaries if s.favorite)
@@ -287,6 +319,7 @@ class CharacterSelectView(QWidget):
         fit_button(self.btn_fav)
         fit_button(self.btn_comp)
         self._refresh_class_filter_options()
+        self._refresh_campaign_filter_options()
         self._render_cards()
 
     def _set_filter(self, mode: str) -> None:
@@ -353,10 +386,12 @@ class CharacterSelectView(QWidget):
         q = self.txt_search.text().strip().lower()
         rs_filter = (self.cmb_filter_ruleset.currentData() or "").strip().lower()
         cls_filter = (self.cmb_filter_class.currentData() or "").strip().lower()
+        camp_filter = (self.cmb_filter_campaign.currentData() or "").strip().lower()
         sort_mode = self.cmb_sort.currentData() or "default"
 
         filtered: list[CharacterSummary] = []
         for s in self._summaries:
+            s_camp = (getattr(s, "campaign", "") or "").strip()
             if self._filter_mode == "fav" and not s.favorite:
                 continue
             if self._filter_mode == "comp" and s.entry_kind != "companion":
@@ -371,7 +406,9 @@ class CharacterSelectView(QWidget):
             if cls_filter:
                 if s.entry_kind == "companion" or cls_filter not in (s.class_name or "").lower():
                     continue
-            if q and q not in f"{s.name} {s.race} {s.class_name} {s.background} {s.ruleset}".lower():
+            if camp_filter and s_camp.lower() != camp_filter:
+                continue
+            if q and q not in f"{s.name} {s.race} {s.class_name} {s.background} {s.ruleset} {s_camp}".lower():
                 continue
             filtered.append(s)
 
@@ -385,7 +422,7 @@ class CharacterSelectView(QWidget):
             filtered.sort(key=lambda s: (-s.modified_ts, s.name.lower()))
 
         has_active_filter = bool(
-            q or rs_filter or cls_filter or self._filter_mode != "all" or sort_mode != "default"
+            q or rs_filter or cls_filter or camp_filter or self._filter_mode != "all" or sort_mode != "default"
         )
         self.btn_reset_filters.setVisible(has_active_filter)
         if has_active_filter:
@@ -494,6 +531,13 @@ class CharacterSelectView(QWidget):
         btn_fav.clicked.connect(lambda: self.toggle_favorite_requested.emit(s.filename))
 
         overlay.addWidget(pill)
+        s_camp = (getattr(s, "campaign", "") or "").strip()
+        if s_camp:
+            camp_pill = QLabel(s_camp)
+            camp_pill.setObjectName("CampaignPill")
+            camp_pill.setMaximumWidth(round(125 * self._ui_scale))
+            camp_pill.setToolTip(f"Campaign: {s_camp}")
+            overlay.addWidget(camp_pill)
         overlay.addStretch()
         overlay.addWidget(btn_fav)
         vbox.addWidget(portrait_btn)

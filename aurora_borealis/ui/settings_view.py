@@ -10,17 +10,19 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from .. import __version__
-from ..config import UI_ZOOM_STAGES, AppConfig, get_zoom_stage_index
+from ..config import DEFAULT_CURRENCY_RATES, UI_ZOOM_STAGES, AppConfig, get_zoom_stage_index, normalize_currency_rates
 from .dialogs import RULE_OVERRIDE_SPECS
 from .icons import apply_button_icon, refresh_themed_icons
 from .ui_helpers import configure_dropdown_combo, ensure_widgets_fit, fit_button
@@ -44,6 +46,9 @@ class SettingsView(QWidget):
     auto_check_updates_changed = Signal(bool)
     auto_restart_after_update_changed = Signal(bool)
     check_updates_now_requested = Signal()
+    auto_save_changed = Signal(bool)
+    variant_encumbrance_changed = Signal(bool)
+    currency_rates_changed = Signal(dict)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -120,6 +125,18 @@ class SettingsView(QWidget):
         folder_row.addWidget(self.btn_open_folder)
         folder_row.addWidget(self.btn_refresh_lib)
         st_l.addLayout(folder_row)
+
+        self.chk_auto_save = QCheckBox("Auto-save open characters after changes")
+        self.chk_auto_save.setStyleSheet("font-weight:bold;")
+        self.chk_auto_save.stateChanged.connect(self._on_auto_save_toggled)
+        as_hint = QLabel(
+            "Automatically saves changes (2 s after editing) to characters that already have a saved file."
+        )
+        as_hint.setObjectName("MutedText")
+        as_hint.setWordWrap(True)
+        as_hint.setContentsMargins(22, 0, 0, 2)
+        st_l.addWidget(self.chk_auto_save)
+        st_l.addWidget(as_hint)
         col.addWidget(storage_card)
 
         # 2. Rule Overrides (Global + New Character Defaults)
@@ -191,6 +208,20 @@ class SettingsView(QWidget):
         ov_l.addWidget(self.chk_allow_multiple_inspiration)
         ov_l.addWidget(insp_hint)
 
+        self.chk_variant_encumbrance = QCheckBox(
+            "Use Variant Encumbrance Rules (5× / 10× / 15× STR)"
+        )
+        self.chk_variant_encumbrance.setStyleSheet("font-weight:bold;")
+        self.chk_variant_encumbrance.stateChanged.connect(self._on_variant_encumbrance_toggled)
+        ve_hint = QLabel(
+            "Applies -10 ft Speed above 5× STR lb (Encumbered) and -20 ft Speed above 10× STR lb (Heavily Encumbered)."
+        )
+        ve_hint.setObjectName("MutedText")
+        ve_hint.setWordWrap(True)
+        ve_hint.setContentsMargins(22, 0, 0, 6)
+        ov_l.addWidget(self.chk_variant_encumbrance)
+        ov_l.addWidget(ve_hint)
+
         for key, label, desc in RULE_OVERRIDE_SPECS:
             chk = QCheckBox(label)
             chk.setStyleSheet("font-weight:bold;")
@@ -203,6 +234,59 @@ class SettingsView(QWidget):
             ov_l.addWidget(hint)
             self._override_checks[key] = chk
         col.addWidget(ov_card)
+
+        # 2b. Currency Conversion Rates
+        cur_card = QFrame()
+        cur_card.setObjectName("SidebarCard")
+        cur_l = QVBoxLayout(cur_card)
+        cur_l.setContentsMargins(16, 14, 16, 14)
+        cur_l.setSpacing(8)
+        cur_hdr = QHBoxLayout()
+        cur_title_col = QVBoxLayout()
+        cur_title_col.setSpacing(2)
+        cur_title_col.addWidget(QLabel("<b>Currency Conversion Rates</b>"))
+        cur_sub = QLabel(
+            "Used by the Currency Converter, Buy (Deduct Coins), and Sell (50%) across all characters."
+        )
+        cur_sub.setObjectName("MutedText")
+        cur_sub.setWordWrap(True)
+        cur_title_col.addWidget(cur_sub)
+        cur_hdr.addLayout(cur_title_col, 1)
+
+        self.btn_rates_std = QPushButton("Standard D&&D (10)")
+        self.btn_rates_std.clicked.connect(
+            lambda: self._apply_currency_preset({"cp_per_sp": 10, "sp_per_gp": 10, "ep_per_gp": 2, "gp_per_pp": 10})
+        )
+        self.btn_rates_dec = QPushButton("Decimal (100)")
+        self.btn_rates_dec.clicked.connect(
+            lambda: self._apply_currency_preset({"cp_per_sp": 100, "sp_per_gp": 100, "ep_per_gp": 2, "gp_per_pp": 100})
+        )
+        cur_hdr.addWidget(self.btn_rates_std)
+        cur_hdr.addWidget(self.btn_rates_dec)
+        cur_l.addLayout(cur_hdr)
+
+        rgrid = QGridLayout()
+        rgrid.setSpacing(8)
+        self._rate_spins: dict[str, QSpinBox] = {}
+        rate_specs = (
+            ("cp_per_sp", "1 SP =", "CP", 0, 0),
+            ("sp_per_gp", "1 GP =", "SP", 0, 3),
+            ("ep_per_gp", "1 GP =", "EP", 1, 0),
+            ("gp_per_pp", "1 PP =", "GP", 1, 3),
+        )
+        for key, prefix, suffix, r, c in rate_specs:
+            spn = QSpinBox()
+            spn.setRange(1, 10000)
+            spn.setValue(DEFAULT_CURRENCY_RATES[key])
+            spn.setMinimumWidth(84)
+            spn.valueChanged.connect(self._on_currency_rates_changed)
+            rgrid.addWidget(QLabel(prefix), r, c)
+            rgrid.addWidget(spn, r, c + 1)
+            rgrid.addWidget(QLabel(suffix), r, c + 2)
+            self._rate_spins[key] = spn
+        rgrid.setColumnStretch(6, 1)
+        cur_l.addLayout(rgrid)
+        col.addWidget(cur_card)
 
         # 3. Appearance
         app_card = QFrame()
@@ -351,6 +435,15 @@ class SettingsView(QWidget):
             self.chk_allow_multiple_inspiration.setChecked(
                 bool(getattr(config, "allow_multiple_inspiration", False))
             )
+            self.chk_auto_save.setChecked(
+                bool(getattr(config, "auto_save_enabled", False))
+            )
+            self.chk_variant_encumbrance.setChecked(
+                bool(getattr(config, "variant_encumbrance", False))
+            )
+            rates = normalize_currency_rates(getattr(config, "currency_conversion_rates", None))
+            for rkey, spn in self._rate_spins.items():
+                spn.setValue(rates[rkey])
             self.chk_auto_updates.setChecked(
                 bool(getattr(config, "auto_check_updates", True))
             )
@@ -409,6 +502,33 @@ class SettingsView(QWidget):
         if self._syncing:
             return
         self.auto_restart_after_update_changed.emit(bool(state))
+
+    def _on_auto_save_toggled(self, state: int) -> None:
+        if self._syncing:
+            return
+        self.auto_save_changed.emit(bool(state))
+
+    def _on_variant_encumbrance_toggled(self, state: int) -> None:
+        if self._syncing:
+            return
+        self.variant_encumbrance_changed.emit(bool(state))
+
+    def _on_currency_rates_changed(self) -> None:
+        if self._syncing:
+            return
+        self.currency_rates_changed.emit(
+            {k: int(spn.value()) for k, spn in self._rate_spins.items()}
+        )
+
+    def _apply_currency_preset(self, preset: dict[str, int]) -> None:
+        self._syncing = True
+        try:
+            for k, spn in self._rate_spins.items():
+                if k in preset:
+                    spn.setValue(int(preset[k]))
+        finally:
+            self._syncing = False
+        self._on_currency_rates_changed()
 
     def set_update_status(self, message: str) -> None:
         self.lbl_update_status.setText(str(message or ""))
